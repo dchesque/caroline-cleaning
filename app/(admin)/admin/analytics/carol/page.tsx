@@ -39,6 +39,7 @@ import { format, parseISO } from 'date-fns'
 import { todayNY } from '@/lib/utils'
 import { fetchAll } from '@/lib/supabase/fetch-all'
 import { toast } from 'sonner'
+import { LoadError } from '@/components/analytics/load-error'
 import { getDateRange, toTimestampBounds, type Period } from '@/lib/date-range'
 import { conversionRate, countLeadsAndConversions, sumByDay } from '@/lib/analytics'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
@@ -59,11 +60,14 @@ export default function CarolPerformancePage() {
         dailyActivity: [],
     })
     const [isLoading, setIsLoading] = useState(true)
+    const [loadError, setLoadError] = useState<string | null>(null)
+    const [reloadKey, setReloadKey] = useState(0)
     const supabase = createClient()
 
     useEffect(() => {
         const fetchData = async () => {
             setIsLoading(true)
+            setLoadError(null)
             // created_at is timestamptz: New York day bounds, end exclusive.
             const range = getDateRange(PERIOD_MAP[period] ?? 'last_30')
             const { from, to } = toTimestampBounds(range)
@@ -165,6 +169,7 @@ export default function CarolPerformancePage() {
             errors.push(...[e1, e2, e4].flatMap(e => e ? [e.message] : []))
             if (errors.length > 0) {
                 toast.error(errors[0])
+                setLoadError(errors[0])
                 setIsLoading(false)
                 return
             }
@@ -192,7 +197,9 @@ export default function CarolPerformancePage() {
         }
 
         fetchData()
-    }, [period])
+    }, [period, reloadKey])
+
+    if (loadError) return <LoadError message={loadError} onRetry={() => setReloadKey(k => k + 1)} />
 
     if (isLoading) {
         return <div className="h-[400px] flex items-center justify-center text-muted-foreground">{common.loading}</div>

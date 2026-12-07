@@ -31,9 +31,9 @@ import { TopMetrics } from '@/components/analytics/top-metrics'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
 
 interface AnalyticsData {
-    revenue: { current: number; change: number }
-    clients: { new: number; change: number }
-    appointments: { total: number; change: number }
+    revenue: { current: number; change: number | null }
+    clients: { new: number; change: number | null }
+    appointments: { total: number; change: number | null }
     chat: { sessions: number; leads: number; conversions: number; conversionRate: number }
     funnel: any[]
 }
@@ -125,15 +125,15 @@ export default function AnalyticsPage() {
 
         const revenueChange = totalLastRevenue > 0
             ? ((totalCurrentRevenue - totalLastRevenue) / totalLastRevenue * 100)
-            : 0
+            : null
 
         const clientsChange = (lastNewClients || 0) > 0
             ? (((newClients || 0) - (lastNewClients || 0)) / (lastNewClients || 1) * 100)
-            : 0
+            : null
 
         const appointmentsChange = (lastAppointments || 0) > 0
             ? (((appointments || 0) - (lastAppointments || 0)) / (lastAppointments || 1) * 100)
-            : 0
+            : null
 
         setAnalytics({
             revenue: {
@@ -212,16 +212,18 @@ export default function AnalyticsPage() {
                             <div>
                                 <p className="text-caption text-muted-foreground">{analyticsT.revenueMth}</p>
                                 <p className="text-h3 font-semibold">{formatCurrency(analytics.revenue.current)}</p>
-                                <div className="flex items-center gap-1 mt-1">
-                                    {analytics.revenue.change >= 0 ? (
-                                        <ArrowUpRight className="w-4 h-4 text-success" />
-                                    ) : (
-                                        <ArrowDownRight className="w-4 h-4 text-destructive" />
-                                    )}
-                                    <span className={`text-caption ${analytics.revenue.change >= 0 ? 'text-success' : 'text-destructive'}`}>
-                                        {Math.abs(analytics.revenue.change).toFixed(1)}% {analyticsT.vsLastMth}
-                                    </span>
-                                </div>
+                                {analytics.revenue.change !== null && (
+                                    <div className="flex items-center gap-1 mt-1">
+                                        {analytics.revenue.change >= 0 ? (
+                                            <ArrowUpRight className="w-4 h-4 text-success" />
+                                        ) : (
+                                            <ArrowDownRight className="w-4 h-4 text-destructive" />
+                                        )}
+                                        <span className={`text-caption ${analytics.revenue.change >= 0 ? 'text-success' : 'text-destructive'}`}>
+                                            {Math.abs(analytics.revenue.change).toFixed(1)}% {analyticsT.vsLastMth}
+                                        </span>
+                                    </div>
+                                )}
                             </div>
                             <div className="p-3 bg-success/10 rounded-lg">
                                 <DollarSign className="w-6 h-6 text-success" />
@@ -237,16 +239,18 @@ export default function AnalyticsPage() {
                             <div>
                                 <p className="text-caption text-muted-foreground">{analyticsT.newClients}</p>
                                 <p className="text-h3 font-semibold">{analytics.clients.new}</p>
-                                <div className="flex items-center gap-1 mt-1">
-                                    {analytics.clients.change >= 0 ? (
-                                        <ArrowUpRight className="w-4 h-4 text-success" />
-                                    ) : (
-                                        <ArrowDownRight className="w-4 h-4 text-destructive" />
-                                    )}
-                                    <span className={`text-caption ${analytics.clients.change >= 0 ? 'text-success' : 'text-destructive'}`}>
-                                        {Math.abs(analytics.clients.change).toFixed(1)}% {analyticsT.vsLastMth}
-                                    </span>
-                                </div>
+                                {analytics.clients.change !== null && (
+                                    <div className="flex items-center gap-1 mt-1">
+                                        {analytics.clients.change >= 0 ? (
+                                            <ArrowUpRight className="w-4 h-4 text-success" />
+                                        ) : (
+                                            <ArrowDownRight className="w-4 h-4 text-destructive" />
+                                        )}
+                                        <span className={`text-caption ${analytics.clients.change >= 0 ? 'text-success' : 'text-destructive'}`}>
+                                            {Math.abs(analytics.clients.change).toFixed(1)}% {analyticsT.vsLastMth}
+                                        </span>
+                                    </div>
+                                )}
                             </div>
                             <div className="p-3 bg-info/10 rounded-lg">
                                 <Users className="w-6 h-6 text-info" />
@@ -262,16 +266,18 @@ export default function AnalyticsPage() {
                             <div>
                                 <p className="text-caption text-muted-foreground">{analyticsT.appointments}</p>
                                 <p className="text-h3 font-semibold">{analytics.appointments.total}</p>
-                                <div className="flex items-center gap-1 mt-1">
-                                    {analytics.appointments.change >= 0 ? (
-                                        <ArrowUpRight className="w-4 h-4 text-success" />
-                                    ) : (
-                                        <ArrowDownRight className="w-4 h-4 text-destructive" />
-                                    )}
-                                    <span className={`text-caption ${analytics.appointments.change >= 0 ? 'text-success' : 'text-destructive'}`}>
-                                        {Math.abs(analytics.appointments.change).toFixed(1)}% {analyticsT.vsLastMth}
-                                    </span>
-                                </div>
+                                {analytics.appointments.change !== null && (
+                                    <div className="flex items-center gap-1 mt-1">
+                                        {analytics.appointments.change >= 0 ? (
+                                            <ArrowUpRight className="w-4 h-4 text-success" />
+                                        ) : (
+                                            <ArrowDownRight className="w-4 h-4 text-destructive" />
+                                        )}
+                                        <span className={`text-caption ${analytics.appointments.change >= 0 ? 'text-success' : 'text-destructive'}`}>
+                                            {Math.abs(analytics.appointments.change).toFixed(1)}% {analyticsT.vsLastMth}
+                                        </span>
+                                    </div>
+                                )}
                             </div>
                             <div className="p-3 bg-warning/10 rounded-lg">
                                 <Calendar className="w-6 h-6 text-warning" />

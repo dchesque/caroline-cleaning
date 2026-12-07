@@ -26,6 +26,7 @@ import {
 import { format, parseISO } from 'date-fns'
 import { todayNY } from '@/lib/utils'
 import { toast } from 'sonner'
+import { LoadError } from '@/components/analytics/load-error'
 import { getDateRange, toTimestampBounds, type Period } from '@/lib/date-range'
 import { conversionRate, countLeadsAndConversions } from '@/lib/analytics'
 import { ptBR } from 'date-fns/locale'
@@ -44,6 +45,8 @@ const PERIOD_MAP: Record<string, Period> = {
 export default function ConversaoPage() {
     const [period, setPeriod] = useState('30d')
     const [isLoading, setIsLoading] = useState(true)
+    const [loadError, setLoadError] = useState<string | null>(null)
+    const [reloadKey, setReloadKey] = useState(0)
     const [data, setData] = useState<any>({
         kpis: {
             totalLeads: 0,
@@ -60,6 +63,7 @@ export default function ConversaoPage() {
     useEffect(() => {
         async function fetchData() {
             setIsLoading(true)
+            setLoadError(null)
 
             // created_at is timestamptz: New York day bounds, end exclusive.
             const range = getDateRange(PERIOD_MAP[period] ?? 'last_30')
@@ -136,13 +140,14 @@ export default function ConversaoPage() {
             const { count: lostCount, error: e5 } = await supabase
                 .from('contact_leads')
                 .select('*', { count: 'exact', head: true })
-                .eq('status', 'arquivado')
+                .eq('status', 'descartado')
                 .gte('created_at', from)
                 .lt('created_at', to)
 
             const failure = leadError || [e1, e2, e3, e4, e5].find(e => e)?.message
             if (failure) {
                 toast.error(failure)
+                setLoadError(failure)
                 setIsLoading(false)
                 return
             }
@@ -166,7 +171,9 @@ export default function ConversaoPage() {
         }
 
         fetchData()
-    }, [period, supabase])
+    }, [period, supabase, reloadKey])
+
+    if (loadError) return <LoadError message={loadError} onRetry={() => setReloadKey(k => k + 1)} />
 
     return (
         <div className="space-y-6">

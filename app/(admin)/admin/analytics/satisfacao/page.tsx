@@ -22,6 +22,7 @@ import {
 } from 'recharts'
 import { format, parseISO } from 'date-fns'
 import { toast } from 'sonner'
+import { LoadError } from '@/components/analytics/load-error'
 import { getDateRange, toTimestampBounds, type Period } from '@/lib/date-range'
 import { ptBR } from 'date-fns/locale'
 
@@ -37,6 +38,8 @@ const PERIOD_MAP: Record<string, Period> = {
 export default function SatisfacaoPage() {
     const [period, setPeriod] = useState('30d')
     const [isLoading, setIsLoading] = useState(true)
+    const [loadError, setLoadError] = useState<string | null>(null)
+    const [reloadKey, setReloadKey] = useState(0)
     const [data, setData] = useState<any>({
         kpis: {
             avgRating: 0,
@@ -53,6 +56,7 @@ export default function SatisfacaoPage() {
     useEffect(() => {
         async function fetchData() {
             setIsLoading(true)
+            setLoadError(null)
 
             // created_at is timestamptz: New York day bounds, end exclusive.
             const { from, to } = toTimestampBounds(getDateRange(PERIOD_MAP[period] ?? 'last_30'))
@@ -67,6 +71,7 @@ export default function SatisfacaoPage() {
 
             if (error) {
                 toast.error(error.message)
+                setLoadError(error.message)
             } else if (feedbackData) {
                 const total = feedbackData.length
                 const sum = feedbackData.reduce((acc, curr) => acc + curr.rating, 0)
@@ -114,7 +119,9 @@ export default function SatisfacaoPage() {
         }
 
         fetchData()
-    }, [period, supabase])
+    }, [period, supabase, reloadKey])
+
+    if (loadError) return <LoadError message={loadError} onRetry={() => setReloadKey(k => k + 1)} />
 
     return (
         <div className="space-y-6">

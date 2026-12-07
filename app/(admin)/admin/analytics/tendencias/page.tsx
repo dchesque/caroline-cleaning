@@ -23,6 +23,7 @@ import {
 } from 'recharts'
 import { format, parseISO } from 'date-fns'
 import { getDateRange, type Period } from '@/lib/date-range'
+import { LoadError } from '@/components/analytics/load-error'
 import { fetchAll } from '@/lib/supabase/fetch-all'
 import { ptBR } from 'date-fns/locale'
 
@@ -38,6 +39,8 @@ const PERIOD_MAP: Record<string, Period> = {
 export default function TendenciasPage() {
     const [period, setPeriod] = useState('30d')
     const [isLoading, setIsLoading] = useState(true)
+    const [loadError, setLoadError] = useState<string | null>(null)
+    const [reloadKey, setReloadKey] = useState(0)
     const [data, setData] = useState<any>({
         kpis: {
             bestDay: '',
@@ -53,6 +56,7 @@ export default function TendenciasPage() {
     useEffect(() => {
         async function fetchData() {
             setIsLoading(true)
+            setLoadError(null)
 
             // data is a DATE column: plain YYYY-MM-DD strings, both ends.
             const { start, end } = getDateRange(PERIOD_MAP[period] ?? 'last_30')
@@ -65,6 +69,7 @@ export default function TendenciasPage() {
                     supabase
                         .from('agendamentos')
                         .select('valor_final, data, tipo')
+                        .neq('status', 'cancelado')
                         .gte('data', start)
                         .lte('data', end)
                         .order('id')
@@ -104,6 +109,7 @@ export default function TendenciasPage() {
             const failure = appointmentsError || atRiskError
             if (failure) {
                 toast.error(failure.message)
+                setLoadError(failure.message)
                 setIsLoading(false)
                 return
             }
@@ -125,7 +131,9 @@ export default function TendenciasPage() {
         }
 
         fetchData()
-    }, [period, supabase])
+    }, [period, supabase, reloadKey])
+
+    if (loadError) return <LoadError message={loadError} onRetry={() => setReloadKey(k => k + 1)} />
 
     return (
         <div className="space-y-6">
@@ -158,7 +166,7 @@ export default function TendenciasPage() {
                 <KPICard
                     title="Melhor Dia"
                     value={data.kpis.bestDay}
-                    subtitle="Maior faturamento médio"
+                    subtitle="Maior total de valor dos serviços"
                     icon={Calendar}
                     iconColor="text-info"
                     iconBgColor="bg-info/10"
