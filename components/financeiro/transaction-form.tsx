@@ -66,7 +66,7 @@ export function TransactionForm({
                 descricao: transaction.descricao || '',
                 valor: transaction.valor.toString(),
                 data: transaction.data,
-                forma_pagamento: transaction.forma_pagamento,
+                forma_pagamento: transaction.forma_pagamento || '',
                 status: transaction.status || 'pendente',
                 cliente_id: transaction.cliente_id || 'null'
             })
@@ -134,12 +134,12 @@ export function TransactionForm({
                 descricao: formData.descricao,
                 valor: valor,
                 data: formData.data,
-                forma_pagamento: formData.forma_pagamento,
+                forma_pagamento: formData.forma_pagamento || null,
                 status: formData.status,
             }
 
-            if (type === 'receita' && formData.cliente_id !== 'null') {
-                payload.cliente_id = formData.cliente_id
+            if (type === 'receita') {
+                payload.cliente_id = formData.cliente_id === 'null' ? null : formData.cliente_id
             }
 
             if (transaction) {

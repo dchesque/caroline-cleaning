@@ -77,6 +77,7 @@ export default function DespesasPage() {
         topCategory: '-',
         dailyAverage: 0
     })
+    const [categories, setCategories] = useState<string[]>([])
     const [chartData, setChartData] = useState<{ name: string; value: number }[]>([])
 
     const fetchTransactions = useCallback(async () => {
@@ -188,9 +189,17 @@ export default function DespesasPage() {
         URL.revokeObjectURL(url)
     }
 
-    const categories = useMemo(() => {
-        return Array.from(new Set(transactions.map(t => t.categoria)))
-    }, [transactions])
+    useEffect(() => {
+        supabase
+            .from('financeiro_categorias')
+            .select('nome')
+            .eq('tipo', 'custo')
+            .order('nome')
+            .then(({ data, error }) => {
+                if (error) toast.error(expT.toast.loadError)
+                else setCategories((data ?? []).map(c => c.nome))
+            })
+    }, [])
 
     return (
         <div className="flex-1 flex flex-col min-h-screen bg-background">

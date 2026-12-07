@@ -1,3 +1,4 @@
+import type { SupabaseClient } from '@supabase/supabase-js'
 import { todayNY } from '@/lib/utils'
 
 export type Period = 'today' | 'week' | 'month' | 'last_month' | 'quarter' | 'year' | 'last_30' | 'last_90'
@@ -54,4 +55,21 @@ function nyDayStart(day: string): string {
 export function toTimestampBounds({ start, end }: { start: string; end: string }): { from: string; to: string } {
   const [y, m, d] = end.split('-').map(Number)
   return { from: nyDayStart(start), to: nyDayStart(iso(new Date(Date.UTC(y, m - 1, d + 1, 12)))) }
+}
+
+/** Single revenue criterion for every screen: tipo receita, status pago, `data` inside the period. */
+export async function fetchRevenueTotal(
+  supabase: SupabaseClient,
+  period: 'month' | 'last_month',
+): Promise<{ total: number; error: string | null }> {
+  const { start, end } = getDateRange(period)
+  const { data, error } = await supabase
+    .from('financeiro')
+    .select('valor')
+    .eq('tipo', 'receita')
+    .eq('status', 'pago')
+    .gte('data', start)
+    .lte('data', end)
+  if (error) return { total: 0, error: error.message }
+  return { total: (data ?? []).reduce((acc, r) => acc + Number(r.valor), 0), error: null }
 }
