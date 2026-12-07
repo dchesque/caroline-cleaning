@@ -145,7 +145,7 @@ export function useLeadChat() {
       // Prevent duplicate messages (user double-tapping send button or rapid retries)
       const lastMessage = messages[messages.length - 1]
       if (lastMessage?.role === 'user' && lastMessage.status !== 'error' && lastMessage.content === trimmed) {
-        console.warn('[use-lead-chat] Duplicate message ignored', { content: trimmed })
+        console.warn('[use-lead-chat] Duplicate message ignored')
         return
       }
 
@@ -167,23 +167,6 @@ export function useLeadChat() {
       const historyForApi = buildLeadHistoryForTest(messages)
 
       try {
-        // Debug: Log the context being sent to server
-        console.log('[use-lead-chat] Sending to API:', {
-          message: content.trim(),
-          contextBeingSent: {
-            name: context.name,
-            phone: context.phone,
-            zip: context.zip,
-            zipConfirmed: context.zipConfirmed,
-            zipRejectedCount: context.zipRejectedCount,
-            offTopicCount: context.offTopicCount,
-            attempts: context.attempts,
-            leadSaved: context.leadSaved,
-            askedClosingQuestion: context.askedClosingQuestion,
-            postSaveInteractionCount: context.postSaveInteractionCount ?? 0,
-          },
-        })
-
         const response = await fetch('/api/lead-chat', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -203,32 +186,8 @@ export function useLeadChat() {
 
         const data = await response.json()
 
-        // Debug: Log the context received from server
-        console.log('[use-lead-chat] Received from API:', {
-          contextReceived: {
-            name: data.context?.name,
-            phone: data.context?.phone,
-            zip: data.context?.zip,
-            zipConfirmed: data.context?.zipConfirmed,
-            zipRejectedCount: data.context?.zipRejectedCount,
-            offTopicCount: data.context?.offTopicCount,
-            attempts: data.context?.attempts,
-            leadSaved: data.context?.leadSaved,
-            askedClosingQuestion: data.context?.askedClosingQuestion,
-            shouldCloseChat: data.context?.shouldCloseChat,
-          },
-        })
-
         // Update context from server response
         if (data.context) {
-          // Log context changes for debugging state sync issues
-          const contextChanges = {
-            zipRejectedCount: { from: context.zipRejectedCount, to: data.context.zipRejectedCount },
-            leadSaved: { from: context.leadSaved, to: data.context.leadSaved },
-            askedClosingQuestion: { from: context.askedClosingQuestion, to: data.context.askedClosingQuestion },
-            postSaveInteractionCount: { from: context.postSaveInteractionCount ?? 0, to: data.context.postSaveInteractionCount ?? 0 },
-          }
-          console.log('[use-lead-chat] Context UPDATE:', contextChanges)
           setContext(data.context as LeadContext)
         }
 

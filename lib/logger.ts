@@ -8,10 +8,29 @@ interface LogEntry {
     context?: Record<string, any>
 }
 
+const SENSITIVE_KEY = /phone|telefone|email|address|endereco|nome|^name$|message|content/i
+const MAX_DEPTH = 8
+
+// Returns a copy with values of personal keys replaced; never mutates the input.
+export function redact(value: unknown, depth = 0, seen = new WeakSet<object>()): unknown {
+    if (value === null || typeof value !== 'object') return value
+    if (value instanceof Error || value instanceof Date) return value
+    if (depth >= MAX_DEPTH) return '[max-depth]'
+    if (seen.has(value)) return '[circular]'
+    seen.add(value)
+    if (Array.isArray(value)) return value.map((v) => redact(v, depth + 1, seen))
+    const out: Record<string, unknown> = {}
+    for (const [k, v] of Object.entries(value)) {
+        out[k] = SENSITIVE_KEY.test(k) ? '[redacted]' : redact(v, depth + 1, seen)
+    }
+    return out
+}
+
 class Logger {
     private isDev = process.env.NODE_ENV === 'development'
 
-    private log(level: LogLevel, message: string, context?: Record<string, any>) {
+    private log(level: LogLevel, message: string, rawContext?: Record<string, any>) {
+        const context = rawContext && (redact(rawContext) as Record<string, any>)
         const entry: LogEntry = {
             level,
             message,

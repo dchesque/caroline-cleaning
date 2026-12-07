@@ -32,10 +32,8 @@ export function ChatBubbleNotification({
             {/* Bubble Container */}
             <div
                 onClick={(e) => {
-                    console.log('[ChatBubble] Container clicked', e.target)
                     onClick?.()
                 }}
-                onMouseDown={(e) => console.log('[ChatBubble] Mouse down on container', e.target)}
                 className={cn(
                     "relative bg-white rounded-2xl shadow-lg border border-pampas",
                     "p-3 pr-8 cursor-pointer",

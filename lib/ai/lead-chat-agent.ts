@@ -291,12 +291,12 @@ async function extractPartialContext(
   ]
 
   logger.info('[lead-chat] extractPartialContext starting', {
-    existingPhone: existing.phone,
-    existingName: existing.name,
-    existingZip: existing.zip,
+    hasPhone: !!existing.phone,
+    hasName: !!existing.name,
+    hasZip: !!existing.zip,
     zipConfirmed: existing.zipConfirmed,
-    messageCount: userTexts.length,
-    currentMessage: currentMessage.substring(0, 50)
+    userTextCount: userTexts.length,
+    textLength: currentMessage.length,
   })
 
   // Phone: newest message first. A valid phone in the CURRENT message also corrects a
@@ -432,7 +432,7 @@ function reconcileToolArgs(
 
   const ctxName = ctx.name ?? extracted.name
   if (ctxName && args.name && ctxName.toLowerCase() !== args.name.toLowerCase()) {
-    logger.warn('[lead-chat] tool name diverges from context', { tool: args.name, ctx: ctxName })
+    logger.warn('[lead-chat] tool name diverges from context')
     reconciled.name = ctxName
   }
 
@@ -522,11 +522,11 @@ async function saveLead(context: LeadContext, sessionId: string, browserContext?
       return null
     }
     if (!context.name || context.name.trim().length < 2) {
-      logger.warn('[lead-chat] invalid name, aborting save', { name: context.name })
+      logger.warn('[lead-chat] invalid name, aborting save', { hasName: !!context.name })
       return null
     }
     if (!context.address || context.address.trim().length < 5) {
-      logger.warn('[lead-chat] invalid address, aborting save', { address: context.address })
+      logger.warn('[lead-chat] invalid address, aborting save', { hasAddress: !!context.address })
       return null
     }
     // zipConfirmed is a browser-supplied flag: ask the service area again.
@@ -756,14 +756,13 @@ export async function processLeadMessage(req: LeadChatRequest): Promise<LeadChat
   // Debug: Log incoming context to track persistence issues
   logger.info('[lead-chat] processLeadMessage START', {
     sessionId: req.sessionId,
-    messageLength: req.message.length,
-    messagePreview: req.message.substring(0, 60),
+    textLength: req.message.length,
     incomingContext: {
-      name: req.context.name,
-      phone: req.context.phone,
-      zip: req.context.zip,
+      hasName: !!req.context.name,
+      hasPhone: !!req.context.phone,
+      hasZip: !!req.context.zip,
       zipConfirmed: req.context.zipConfirmed,
-      address: req.context.address,
+      hasAddress: !!req.context.address,
       leadSaved: req.context.leadSaved,
       zipRejectedCount: req.context.zipRejectedCount,
       offTopicCount: req.context.offTopicCount,
@@ -783,7 +782,6 @@ export async function processLeadMessage(req: LeadChatRequest): Promise<LeadChat
     // If user signaled closing, close the chat regardless of state
     if (isClosingSignal) {
       logger.info('[lead-chat] User signaled closing, ending chat', {
-        signal: sanitized,
         askedClosingQuestion: req.context.askedClosingQuestion,
       })
       return {
@@ -891,7 +889,7 @@ export async function processLeadMessage(req: LeadChatRequest): Promise<LeadChat
   )
 
   logger.info('[lead-chat] After extractPartialContext', {
-    extracted,
+    extractedFields: Object.keys(extracted),
     zipRejected,
     currentZipRejectedCount: updatedContext.zipRejectedCount,
   })
@@ -1105,11 +1103,11 @@ export async function processLeadMessage(req: LeadChatRequest): Promise<LeadChat
           leadId: result.id,
           isNew: result.isNew,
           contextSnapshot: {
-            name: updatedContext.name,
-            phone: updatedContext.phone,
-            zip: updatedContext.zip,
+            hasName: !!updatedContext.name,
+            hasPhone: !!updatedContext.phone,
+            hasZip: !!updatedContext.zip,
             zipConfirmed: updatedContext.zipConfirmed,
-            address: updatedContext.address,
+            hasAddress: !!updatedContext.address,
             leadSaved: updatedContext.leadSaved,
           },
         })
@@ -1138,7 +1136,7 @@ export async function processLeadMessage(req: LeadChatRequest): Promise<LeadChat
     const content = choice.message.content ?? ''
 
     if (looksLikeFalsePromise(content, updatedContext)) {
-      logger.warn('[lead-chat] false-promise detected, forcing save_lead', { content })
+      logger.warn('[lead-chat] false-promise detected, forcing save_lead', { responseLength: content.length })
       const forceStart = Date.now()
       const forced = await openrouter.chat.completions.create({
         model: env.defaultModel,
@@ -1227,9 +1225,9 @@ export async function processLeadMessage(req: LeadChatRequest): Promise<LeadChat
     logger.info('[lead-chat] processLeadMessage END (normal response)', {
       sessionId: req.sessionId,
       outgoingContext: {
-        name: updatedContext.name,
-        phone: updatedContext.phone,
-        zip: updatedContext.zip,
+        hasName: !!updatedContext.name,
+        hasPhone: !!updatedContext.phone,
+        hasZip: !!updatedContext.zip,
         zipConfirmed: updatedContext.zipConfirmed,
         zipRejectedCount: updatedContext.zipRejectedCount,
         offTopicCount: updatedContext.offTopicCount,

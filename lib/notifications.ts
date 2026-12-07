@@ -68,7 +68,7 @@ export async function notify(
 
     const message = templateFn(data);
 
-    logger.info(`[NOTIFICATION] Enviando ${type} para ${recipient} via ${channel}`);
+    logger.info(`[NOTIFICATION] Enviando ${type} via ${channel}`);
 
     const result = await sendSMS(recipient, message, channel === 'whatsapp');
 
