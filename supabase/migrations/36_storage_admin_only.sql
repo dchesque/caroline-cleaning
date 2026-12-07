@@ -3,23 +3,15 @@
 -- What it does, in one transaction (any failed check rolls everything back):
 --   1. drops every INSERT/UPDATE/DELETE/ALL policy on storage.objects that does not call is_admin(),
 --      whatever its name and bucket (restrictive ones are skipped, so the final ASSERT aborts and shows them);
---   2. creates, for company-assets and before-after, one admin-only policy per INSERT, UPDATE and DELETE
+--   2. creates, for company-assets, before-after and public-assets, one admin-only policy per INSERT, UPDATE and DELETE
 --      (role authenticated, bucket_id = '<bucket>' AND public.is_admin());
---   3. if a dropped ALL policy mentioned one of the two buckets and no SELECT policy for it is left,
+--   3. if a dropped ALL policy mentioned one of the three buckets and no SELECT policy for it is left,
 --      recreates the public read for that bucket (an ALL policy also granted reads).
---   Both buckets are public=true (migrations 03 and 29): the public URL serves reads without a SELECT policy.
+--   The buckets are public=true (migrations 03, 29 and schema.sql): the public URL serves reads without a SELECT policy.
 --
 -- PREREQUISITES
---   app/(admin)/admin/conta/page.tsx:119   uploads the avatar to bucket public-assets with the browser client
---                                          (admin panel, any logged-in user). schema.sql created the INSERT policy
---                                          "Authenticated users can upload public assets" for that bucket; this
---                                          migration drops it (the final ASSERT requires every non-SELECT policy on
---                                          storage.objects to be admin-only) and adds none for public-assets, so after
---                                          applying the avatar upload fails for everyone. Move the upload to a route
---                                          on the service-role client (or write a policy for it) before or after applying.
---   buckets contratos and fotos-servico    no write in app/components/lib/hooks. Their authenticated INSERT/UPDATE/DELETE
---                                          policies from schema.sql are dropped here; nothing in the repo needs them
---                                          (server code uses the service-role key, which bypasses RLS).
+--   none. public-assets is covered (the avatar upload in app/(admin)/admin/conta/page.tsx:119 is admin-only).
+--   contratos and fotos-servico lose their authenticated write policies on purpose: no code writes to them.
 BEGIN;
 
 -- Preflight: same as migration 35.
@@ -37,7 +29,7 @@ DO $$
 DECLARE
   r record;
   b text;
-  buckets CONSTANT text[] := ARRAY['company-assets', 'before-after'];
+  buckets CONSTANT text[] := ARRAY['company-assets', 'before-after', 'public-assets'];
   read_lost text[] := ARRAY[]::text[];   -- buckets whose ALL policy (which also granted reads) was dropped
 BEGIN
   -- 1. Drop every non-admin write policy on storage.objects. FOR over a query is a snapshot of the cursor.
@@ -100,7 +92,7 @@ BEGIN
   ASSERT NOT EXISTS (SELECT 1 FROM pg_policies WHERE schemaname='storage' AND tablename='objects' AND cmd <> 'SELECT' AND coalesce(qual,'')||coalesce(with_check,'') !~ 'is_admin'),
          'policy de escrita no storage sem is_admin';
 
-  FOREACH b IN ARRAY ARRAY['company-assets', 'before-after'] LOOP
+  FOREACH b IN ARRAY ARRAY['company-assets', 'before-after', 'public-assets'] LOOP
     FOREACH op IN ARRAY ARRAY['insert', 'update', 'delete'] LOOP
       ASSERT EXISTS (SELECT 1 FROM pg_policies
                      WHERE schemaname = 'storage' AND tablename = 'objects'
