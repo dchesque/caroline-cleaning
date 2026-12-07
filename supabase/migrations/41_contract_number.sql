@@ -48,7 +48,7 @@ BEGIN
   NEW.numero := 'CPC-' || v_ano || '-' || LPAD(v_sequencia::TEXT, 4, '0');
   RETURN NEW;
 END;
-$ LANGUAGE plpgsql SET search_path = public, pg_temp;
+$$ LANGUAGE plpgsql SET search_path = public, pg_temp;
 
 -- Self-check: its own throw-away client and three contracts, then everything is rolled back by raising
 -- 'rollback-ok' inside the block. Any other error (including a failed ASSERT) aborts the migration.
