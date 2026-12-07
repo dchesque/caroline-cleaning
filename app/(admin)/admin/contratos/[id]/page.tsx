@@ -48,17 +48,24 @@ export default async function ContratoDetalhePage({ params }: PageProps) {
         cidade,
         estado,
         zip_code
-      ),
-      recorrencias (*)
+      )
     `)
         .eq('id', id)
         .single()
 
     if (error || !contract) notFound()
 
+    // recorrencias has no FK to contratos, so it cannot be embedded: query by cliente_id.
+    const { data: recorrencias, error: recError } = await supabase
+        .from('recorrencias')
+        .select('*')
+        .eq('cliente_id', contract.cliente_id)
+    if (recError) console.error('[contratos] recorrencias query failed', recError.code)
+    const recurrences = recorrencias ?? []
+
     const statusConfig = STATUS_CONTRACT[contract.status as keyof typeof STATUS_CONTRACT]
     const getLabel = (array: any[], value: string) => array.find(i => i.value === value)?.label || value
-    const recurrence = contract.recorrencias?.[0]
+    const recurrence = recurrences[0]
 
     return (
         <div className="space-y-6">
@@ -312,7 +319,7 @@ export default async function ContratoDetalhePage({ params }: PageProps) {
                     </Card>
 
                     {/* Recurrence Status */}
-                    {contract.recorrencias?.length > 0 && (
+                    {recurrences.length > 0 && (
                         <Card>
                             <CardHeader>
                                 <CardTitle className="flex items-center gap-2 text-h4">
@@ -321,7 +328,7 @@ export default async function ContratoDetalhePage({ params }: PageProps) {
                                 </CardTitle>
                             </CardHeader>
                             <CardContent>
-                                {contract.recorrencias.map((rec: any) => (
+                                {recurrences.map((rec: any) => (
                                     <div key={rec.id} className="flex items-center justify-between">
                                         <span className="text-body-sm">
                                             {getLabel(FREQUENCIES, rec.frequencia)} - {getLabel(WEEKDAYS, rec.dia_preferido)}
