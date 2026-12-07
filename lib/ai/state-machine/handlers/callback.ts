@@ -6,10 +6,8 @@ import { fireServerConversion } from '@/lib/tracking/server'
 /**
  * ASK_CALLBACK_TIME: Ask the user when they'd like to receive a callback.
  */
-export const handleAskCallbackTime: StateHandler = async (_message, context, _services, llm) => {
-  const response = await llm.generate('ask_callback_time', {
-    name: context.cliente_nome,
-  })
+export const handleAskCallbackTime: StateHandler = async (_message, _context, _services, llm) => {
+  const response = await llm.generate('ask_callback_time', {})
 
   return {
     nextState: 'SCHEDULE_CALLBACK',
@@ -58,13 +56,13 @@ export const handleScheduleCallback: StateHandler = async (message, context, ser
     if (result.status === 'error') {
       return {
         nextState: 'DETECT_INTENT',
-        response: await llm.generate('callback_error', { name: context.cliente_nome }),
+        response: await llm.generate('callback_error', {}),
       }
     }
   } catch {
     return {
       nextState: 'DETECT_INTENT',
-      response: await llm.generate('callback_error', { name: context.cliente_nome }),
+      response: await llm.generate('callback_error', {}),
     }
   }
 
@@ -104,9 +102,7 @@ export const handleScheduleCallback: StateHandler = async (message, context, ser
   }
 
   // Error scheduling
-  const response = await llm.generate('callback_error', {
-    name: context.cliente_nome,
-  })
+  const response = await llm.generate('callback_error', {})
 
   return {
     nextState: 'DETECT_INTENT',

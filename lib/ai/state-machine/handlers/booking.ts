@@ -11,9 +11,15 @@ import { fireServerConversion } from '@/lib/tracking/server'
 export const handleConfirmAddress: StateHandler = async (message, context, _services, llm) => {
   // First visit (silent entry): show address and ask for confirmation
   if (!message) {
+    // No address on file: collect one instead of asking to confirm nothing
+    if (!context.cliente_endereco) {
+      return {
+        nextState: 'NEW_CUSTOMER_ADDRESS',
+        response: await llm.generate('ask_address_again', {}),
+      }
+    }
     const response = await llm.generate('confirm_address', {
       address: context.cliente_endereco,
-      name: context.cliente_nome,
     })
 
     return {
@@ -34,9 +40,7 @@ export const handleConfirmAddress: StateHandler = async (message, context, _serv
   }
 
   // User said no — go back to collect a new address
-  const response = await llm.generate('ask_address_again', {
-    name: context.cliente_nome,
-  })
+  const response = await llm.generate('ask_address_again', {})
 
   return {
     nextState: 'NEW_CUSTOMER_ADDRESS',
@@ -52,9 +56,7 @@ export const handleConfirmAddress: StateHandler = async (message, context, _serv
 export const handleAskServiceType: StateHandler = async (message, context, _services, llm) => {
   if (!message) {
     // Silent entry — ask for service type
-    const response = await llm.generate('ask_service_type', {
-      name: context.cliente_nome,
-    })
+    const response = await llm.generate('ask_service_type', {})
     return {
       nextState: 'ASK_SERVICE_TYPE',
       response,
@@ -68,7 +70,7 @@ export const handleAskServiceType: StateHandler = async (message, context, _serv
     const retries = (context.retry_count || 0) + 1
 
     if (retries >= MAX_COLLECTION_RETRIES) {
-      const response = await llm.generate('ask_service_type', { name: context.cliente_nome })
+      const response = await llm.generate('ask_service_type', {})
       return {
         nextState: 'ASK_CALLBACK_TIME',
         response: response + "\n\nI'm having trouble understanding. Would you like someone to call you back?",
@@ -76,7 +78,7 @@ export const handleAskServiceType: StateHandler = async (message, context, _serv
       }
     }
 
-    const response = await llm.generate('ask_service_type', { name: context.cliente_nome })
+    const response = await llm.generate('ask_service_type', {})
     return {
       nextState: 'ASK_SERVICE_TYPE',
       response,
@@ -182,9 +184,7 @@ export const handleAskDate: StateHandler = async (message, context, services, ll
     }
 
     // No service_type in the message — fall back to asking explicitly.
-    const response = await llm.generate('ask_service_type', {
-      name: context.cliente_nome,
-    })
+    const response = await llm.generate('ask_service_type', {})
     return {
       nextState: 'ASK_SERVICE_TYPE',
       response,
@@ -209,10 +209,7 @@ export const handleAskDate: StateHandler = async (message, context, services, ll
   }
 
   // No message (silent entry) or unparseable input — ask for date
-  const response = await llm.generate('ask_date', {
-    name: context.cliente_nome,
-    service_type: context.service_type,
-  })
+  const response = await llm.generate('ask_date', {})
 
   return {
     nextState: 'COLLECT_DATE',
@@ -324,39 +321,35 @@ export const handleCheckAvailability: StateHandler = async (_message, context, s
  * NO_SLOTS: No availability on the chosen date. Show alternatives from the next 7 days.
  */
 export const handleNoSlots: StateHandler = async (_message, context, services, llm) => {
-  const date = context.selected_date ?? new Date().toISOString().slice(0, 10)
+  const date = context.selected_date
   const duration = context.duration_minutes ?? getDurationForService(context.service_type ?? 'regular')
+
+  if (!date) {
+    return { nextState: 'COLLECT_DATE', response: await llm.generate('ask_date', {}) }
+  }
 
   let result
   try {
     result = await services.getAvailableSlotsMultiDay(date, 7, duration)
   } catch {
-    const response = await llm.generate('no_slots_at_all', { name: context.cliente_nome })
+    const response = await llm.generate('no_slots_at_all', {})
     return { nextState: 'COLLECT_DATE', response }
   }
 
   if (result.total_available === 0) {
-    const response = await llm.generate('no_slots_at_all', {
-      name: context.cliente_nome,
-    })
+    const response = await llm.generate('no_slots_at_all', {})
     return {
       nextState: 'COLLECT_DATE',
       response,
     }
   }
 
-  const alternatives = result.days.map(day => {
-    const dayLabel = day.day_name_en
-    const slotCount = day.slots.length
-    const firstSlots = day.slots.slice(0, 3).map((s: any) => s.time).join(', ')
-    return `${dayLabel} (${day.date}): ${slotCount} slot(s) — e.g. ${firstSlots}`
-  }).join('\n')
+  const alternatives = result.days.slice(0, 3).map(day => ({
+    date: day.date,
+    slots: day.slots.map(s => s.time),
+  }))
 
-  const response = await llm.generate('no_slots_alternatives', {
-    date: context.selected_date,
-    alternatives,
-    name: context.cliente_nome,
-  })
+  const response = await llm.generate('no_slots_alternatives', { date, alternatives })
 
   return {
     nextState: 'COLLECT_DATE',
@@ -368,15 +361,17 @@ export const handleNoSlots: StateHandler = async (_message, context, services, l
  * COLLECT_TIME: Extract a time from the user's message and validate it's among available slots.
  */
 export const handleCollectTime: StateHandler = async (message, context, _services, llm) => {
-  const slots = context.available_slots ?? []
+  const slots = (context.available_slots ?? []).map(s => s.time)
+  const date = context.selected_date
+
+  // Nothing to choose from: go look for other days
+  if (!date || slots.length === 0) {
+    return { nextState: 'NO_SLOTS', response: '', silent: true }
+  }
 
   if (!message) {
     // Show available times
-    const timeList = slots.map((s: any) => s.time).join(', ')
-    const response = await llm.generate('ask_time', {
-      date: context.selected_date,
-      available_times: timeList,
-    })
+    const response = await llm.generate('ask_time', { date, slots })
     return {
       nextState: 'COLLECT_TIME',
       response,
@@ -388,7 +383,6 @@ export const handleCollectTime: StateHandler = async (message, context, _service
 
   if (!timeStr) {
     const timeRetries = (context.retry_count || 0) + 1
-    const timeList = slots.map((s: any) => s.time).join(', ')
 
     if (timeRetries >= MAX_COLLECTION_RETRIES) {
       return {
@@ -398,7 +392,7 @@ export const handleCollectTime: StateHandler = async (message, context, _service
       }
     }
 
-    const response = await llm.generate('invalid_time', { available_times: timeList })
+    const response = await llm.generate('invalid_time', { slots })
     return { nextState: 'COLLECT_TIME', response, contextUpdates: { retry_count: timeRetries } }
   }
 
@@ -407,11 +401,10 @@ export const handleCollectTime: StateHandler = async (message, context, _service
     ? `${timeStr.slice(0, 2)}:${timeStr.slice(2)}`
     : timeStr
 
-  const isAvailable = slots.some((s: any) => s.time === normalizedTime)
+  const isAvailable = slots.includes(normalizedTime)
 
   if (!isAvailable) {
     const unavailRetries = (context.retry_count || 0) + 1
-    const timeList = slots.map((s: any) => s.time).join(', ')
 
     if (unavailRetries >= MAX_COLLECTION_RETRIES) {
       return {
@@ -423,7 +416,7 @@ export const handleCollectTime: StateHandler = async (message, context, _service
 
     const response = await llm.generate('time_not_available', {
       time: normalizedTime,
-      available_times: timeList,
+      slots,
     })
     return {
       nextState: 'COLLECT_TIME',
@@ -455,20 +448,36 @@ export const handleCreateBooking: StateHandler = async (_message, context, servi
     }
   }
 
+  // The summary shows these: without them we cannot book a visit we could describe
+  if (!context.cliente_endereco) {
+    return {
+      nextState: 'NEW_CUSTOMER_ADDRESS',
+      response: await llm.generate('need_address', {}),
+    }
+  }
+  if (!context.cliente_telefone) {
+    return {
+      nextState: 'COLLECT_PHONE',
+      response: await llm.generate('no_client_id', {}),
+    }
+  }
+
+  const serviceType = context.service_type ?? 'regular'
+  const duration = context.duration_minutes ?? getDurationForService(serviceType)
+
   const result = await services.createAppointment({
     client_id: context.cliente_id,
-    service_type: context.service_type ?? 'regular',
+    service_type: serviceType,
     date: context.selected_date,
     time: context.selected_time,
-    duration: context.duration_minutes ?? getDurationForService(context.service_type ?? 'regular'),
+    duration,
     addons: context.selected_addons ?? [],
   })
 
   if (result.status === 'conflict') {
-    const suggestedTimes = result.suggested_times?.join(', ') ?? ''
     const response = await llm.generate('booking_conflict', {
       time: context.selected_time,
-      suggested_times: suggestedTimes,
+      slots: result.suggested_times ?? [],
     })
     return {
       nextState: 'COLLECT_TIME',
@@ -478,9 +487,7 @@ export const handleCreateBooking: StateHandler = async (_message, context, servi
   }
 
   if (result.status === 'missing_address') {
-    const response = await llm.generate('need_address', {
-      name: context.cliente_nome,
-    })
+    const response = await llm.generate('need_address', {})
     return {
       nextState: 'NEW_CUSTOMER_ADDRESS',
       response,
@@ -502,12 +509,12 @@ export const handleCreateBooking: StateHandler = async (_message, context, servi
   // Success
   const response = await llm.generate('confirm_summary', {
     name: result.details?.client_name ?? context.cliente_nome,
-    service: result.details?.service ?? context.service_type,
+    phone: context.cliente_telefone,
+    service: result.details?.service ?? serviceType,
     date: result.details?.date ?? context.selected_date,
     time: result.details?.time ?? context.selected_time,
-    duration: result.details?.duration ?? context.duration_minutes,
+    duration: result.details?.duration ?? duration,
     address: result.details?.address ?? context.cliente_endereco,
-    appointment_id: result.appointment_id,
   })
 
   // Fire Schedule conversion (Meta CAPI + eventId for client dedup)
@@ -555,13 +562,23 @@ export const handleCreateBooking: StateHandler = async (_message, context, servi
 export const handleConfirmSummary: StateHandler = async (message, context, services, llm) => {
   if (!message) {
     // Silent entry — regenerate summary so user sees the confirmation prompt
+    const { cliente_telefone: phone, cliente_endereco: address, selected_date: date, selected_time: time } = context
+    if (!phone || !address || !date || !time) {
+      return {
+        nextState: 'ASK_DATE',
+        response: await llm.generate('booking_error', {}),
+        contextUpdates: { last_error: 'Missing summary fields' },
+      }
+    }
+    const service = context.service_type ?? 'regular'
     const response = await llm.generate('confirm_summary', {
       name: context.cliente_nome,
-      phone: context.cliente_telefone,
-      address: context.cliente_endereco,
-      date: context.selected_date,
-      time: context.selected_time,
-      service: context.service_type,
+      phone,
+      address,
+      date,
+      time,
+      service,
+      duration: context.duration_minutes ?? getDurationForService(service),
     })
     return {
       nextState: 'CONFIRM_SUMMARY',
@@ -597,9 +614,7 @@ export const handleConfirmSummary: StateHandler = async (message, context, servi
     }
 
     // Ask for communication preference
-    const response = await llm.generate('ask_preference', {
-      name: context.cliente_nome,
-    })
+    const response = await llm.generate('ask_preference', {})
 
     return {
       nextState: 'COLLECT_PREFERENCE',
@@ -617,9 +632,7 @@ export const handleConfirmSummary: StateHandler = async (message, context, servi
       // Non-critical - proceed with correction flow regardless
     }
 
-    const response = await llm.generate('booking_correction', {
-      name: context.cliente_nome,
-    })
+    const response = await llm.generate('booking_correction', {})
 
     return {
       nextState: 'ASK_DATE',
@@ -643,9 +656,7 @@ export const handleConfirmSummary: StateHandler = async (message, context, servi
     // Non-critical - proceed with cancellation flow regardless
   }
 
-  const response = await llm.generate('booking_cancelled_by_user', {
-    name: context.cliente_nome,
-  })
+  const response = await llm.generate('booking_cancelled_by_user', {})
 
   return {
     nextState: 'DETECT_INTENT',
@@ -722,9 +733,18 @@ export const handleUpdatePreference: StateHandler = async (_message, context, se
     }
   }
 
+  if (!context.selected_date || !context.selected_time) {
+    return {
+      nextState: 'ASK_DATE',
+      response: await llm.generate('booking_error', {}),
+      contextUpdates: { last_error: 'Missing booking date/time at confirmation' },
+    }
+  }
+
   const response = await llm.generate('done_booking', {
     name: context.cliente_nome,
-    preference: context.canal_preferencia,
+    date: context.selected_date,
+    time: context.selected_time,
   })
 
   return {

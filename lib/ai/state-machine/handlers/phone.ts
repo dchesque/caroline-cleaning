@@ -28,7 +28,7 @@ export const handleCollectPhone: StateHandler = async (message, context, service
     const retries = (context.retry_count || 0) + 1
 
     if (retries >= MAX_COLLECTION_RETRIES) {
-      const response = await llm.generate('max_retries_phone', {}, message)
+      const response = await llm.generate('max_retries_phone', {})
       return {
         nextState: 'ASK_CALLBACK_TIME',
         response,
@@ -37,7 +37,7 @@ export const handleCollectPhone: StateHandler = async (message, context, service
     }
 
     // LLM with user message context: can acknowledge what user said + ask for phone
-    const response = await llm.generate('ask_phone_retry', {}, message)
+    const response = await llm.generate('ask_phone_retry', {})
     return {
       nextState: 'COLLECT_PHONE',
       response,
@@ -58,7 +58,7 @@ export const handleCollectPhone: StateHandler = async (message, context, service
       }
     }
 
-    const response = await llm.generate('invalid_phone', {}, message)
+    const response = await llm.generate('invalid_phone', {})
     return {
       nextState: 'COLLECT_PHONE',
       response,

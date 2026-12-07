@@ -113,9 +113,7 @@ export function routeByIntent(
  * Returns to previousState or DETECT_INTENT.
  */
 export const handleGuardrail: StateHandler = async (_message, context, _services, llm) => {
-  const response = await llm.generate('guardrail', {
-    name: context.cliente_nome,
-  })
+  const response = await llm.generate('guardrail', {})
 
   let returnState = context.previousState ?? 'DETECT_INTENT'
 
@@ -185,9 +183,7 @@ export const handleUpdateClientInfo: StateHandler = async (message, context, ser
       }
     }
 
-    const response = await llm.generate('ask_update_details', {
-      name: context.cliente_nome,
-    })
+    const response = await llm.generate('ask_update_details', {})
     return {
       nextState: 'UPDATE_CLIENT_INFO',
       response,
@@ -205,7 +201,6 @@ export const handleUpdateClientInfo: StateHandler = async (message, context, ser
   if (updates.zip_code) contextUpdates.cliente_zip = updates.zip_code
 
   const response = await llm.generate('info_updated', {
-    name: contextUpdates.cliente_nome ?? context.cliente_nome,
     fields: result.updated_fields.join(', '),
   })
 

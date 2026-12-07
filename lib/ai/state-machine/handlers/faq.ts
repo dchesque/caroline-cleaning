@@ -28,14 +28,8 @@ export const handleFaqResponse: StateHandler = async (_message, context, service
 /**
  * DEFLECT_PRICE: Explain the free first visit model and deflect direct pricing questions.
  */
-export const handleDeflectPrice: StateHandler = async (_message, context, services, llm) => {
-  const businessInfo = await services.getBusinessInfo()
-
-  const response = await llm.generate('deflect_price', {
-    name: context.cliente_nome,
-    business_name: businessInfo.name,
-    phone: businessInfo.phone,
-  })
+export const handleDeflectPrice: StateHandler = async (_message, _context, _services, llm) => {
+  const response = await llm.generate('deflect_price', {})
 
   return {
     nextState: 'DETECT_INTENT',
@@ -49,9 +43,7 @@ export const handleDeflectPrice: StateHandler = async (_message, context, servic
  */
 export const handleSavePetInfo: StateHandler = async (message, context, services, llm) => {
   if (!message) {
-    const response = await llm.generate('ask_pet_info', {
-      name: context.cliente_nome,
-    })
+    const response = await llm.generate('ask_pet_info', {})
     return {
       nextState: 'SAVE_PET_INFO',
       response,
@@ -77,10 +69,7 @@ export const handleSavePetInfo: StateHandler = async (message, context, services
     }
   }
 
-  const response = await llm.generate('pet_info_saved', {
-    name: context.cliente_nome,
-    pets: petDetails,
-  })
+  const response = await llm.generate('pet_info_saved', {})
 
   // Return to the previous state, with fallback and self-loop prevention
   let returnState = context.previousState ?? 'DETECT_INTENT'
@@ -103,9 +92,7 @@ export const handleSavePetInfo: StateHandler = async (message, context, services
  */
 export const handleSaveAllergyInfo: StateHandler = async (message, context, services, llm) => {
   if (!message) {
-    const response = await llm.generate('ask_allergy_info', {
-      name: context.cliente_nome,
-    })
+    const response = await llm.generate('ask_allergy_info', {})
     return {
       nextState: 'SAVE_ALLERGY_INFO',
       response,
@@ -130,10 +117,7 @@ export const handleSaveAllergyInfo: StateHandler = async (message, context, serv
     }
   }
 
-  const response = await llm.generate('allergy_info_saved', {
-    name: context.cliente_nome,
-    allergies: allergyDetails,
-  })
+  const response = await llm.generate('allergy_info_saved', {})
 
   // Return to the previous state, with fallback and self-loop prevention
   let returnState = context.previousState ?? 'DETECT_INTENT'

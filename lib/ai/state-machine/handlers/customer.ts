@@ -5,6 +5,7 @@ import { MAX_COLLECTION_RETRIES } from '../types'
 import { extractZipFromAddress, getDurationForService } from '../validators'
 import { routeByIntent } from './guardrail'
 import { fireServerConversion } from '@/lib/tracking/server'
+import { getServiceAreaCities } from '../../coverage'
 
 /**
  * NEW_CUSTOMER_NAME: Extract the customer's name from their message.
@@ -214,9 +215,10 @@ export const handleZipNotCovered: StateHandler = async (_message, context, servi
     }
   }
 
+  const cities = await getServiceAreaCities()
   const response = await llm.generate('zip_not_covered', {
-    zip: context.cliente_zip,
     name: context.cliente_nome,
+    cities: [...cities.nc.map(c => `${c}, NC`), ...cities.sc.map(c => `${c}, SC`)],
   })
 
   return {
@@ -271,9 +273,7 @@ export const handleCreateLead: StateHandler = async (_message, context, services
     browserContext: context.browser_context,
   })
 
-  const response = await llm.generate('ask_date', {
-    name: context.cliente_nome,
-  })
+  const response = await llm.generate('ask_date', {})
 
   return {
     nextState: 'ASK_DATE',
@@ -294,11 +294,8 @@ export const handleCreateLead: StateHandler = async (_message, context, services
  * RETURNING_CUSTOMER: Greet a known customer by name and wait for their intent.
  */
 export const handleReturningCustomer: StateHandler = async (_message, context, _services, llm) => {
-  const upcomingCount = context.appointments?.length ?? 0
-
   const response = await llm.generate('greet_returning', {
     name: context.cliente_nome,
-    upcoming_count: upcomingCount,
   })
 
   return {

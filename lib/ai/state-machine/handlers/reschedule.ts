@@ -15,11 +15,17 @@ export const handleConfirmReschedule: StateHandler = async (message, context, se
       (a: any) => a.id === context.target_appointment_id
     )
 
+    if (!appointment) {
+      return {
+        nextState: 'SHOW_APPOINTMENTS',
+        response: await llm.generate('invalid_selection', {}),
+        contextUpdates: { target_appointment_id: null },
+      }
+    }
+
     const response = await llm.generate('confirm_reschedule', {
-      name: context.cliente_nome,
-      date: appointment?.date ?? 'unknown',
-      time: appointment?.time ?? 'unknown',
-      service_type: appointment?.service_type ?? 'cleaning',
+      date: appointment.date,
+      time: appointment.time,
     })
 
     return {
@@ -51,9 +57,7 @@ export const handleConfirmReschedule: StateHandler = async (message, context, se
     )
     const serviceType = appointment?.service_type ?? context.service_type
 
-    const response = await llm.generate('reschedule_pick_date', {
-      name: context.cliente_nome,
-    })
+    const response = await llm.generate('reschedule_pick_date', {})
 
     return {
       nextState: 'ASK_DATE',
@@ -70,9 +74,7 @@ export const handleConfirmReschedule: StateHandler = async (message, context, se
   }
 
   // User said no — go back to intent detection
-  const response = await llm.generate('reschedule_aborted', {
-    name: context.cliente_nome,
-  })
+  const response = await llm.generate('reschedule_aborted', {})
 
   return {
     nextState: 'DETECT_INTENT',

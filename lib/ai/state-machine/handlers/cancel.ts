@@ -112,9 +112,7 @@ export const handleSelectAppointment: StateHandler = async (message, context, _s
   }
 
   if (!selectedId) {
-    const response = await llm.generate('invalid_selection', {
-      count: appointments.length,
-    })
+    const response = await llm.generate('invalid_selection', {})
     return {
       nextState: 'SELECT_APPOINTMENT',
       response,
@@ -162,12 +160,17 @@ export const handleConfirmCancelResponse: StateHandler = async (message, context
     const appointment = (context.appointments ?? []).find(
       (a: any) => a.id === context.target_appointment_id
     )
+    if (!appointment) {
+      return {
+        nextState: 'SHOW_APPOINTMENTS',
+        response: await llm.generate('invalid_selection', {}),
+        contextUpdates: { target_appointment_id: null },
+      }
+    }
 
     const response = await llm.generate('confirm_cancel', {
-      name: context.cliente_nome,
-      date: appointment?.date ?? 'unknown',
-      time: appointment?.time ?? 'unknown',
-      service_type: appointment?.service_type ?? 'cleaning',
+      date: appointment.date,
+      time: appointment.time,
     })
 
     return {
@@ -187,9 +190,7 @@ export const handleConfirmCancelResponse: StateHandler = async (message, context
   }
 
   // User said no — go back to intent detection
-  const response = await llm.generate('cancel_aborted', {
-    name: context.cliente_nome,
-  })
+  const response = await llm.generate('cancel_aborted', {})
 
   return {
     nextState: 'DETECT_INTENT',
@@ -213,6 +214,16 @@ export const handleCancelAppointment: StateHandler = async (_message, context, s
     }
   }
 
+  // The reply names the visit: look it up before cancelling, and cancel nothing we cannot name
+  const appointment = (context.appointments ?? []).find((a: any) => a.id === appointmentId)
+  if (!appointment) {
+    return {
+      nextState: 'SHOW_APPOINTMENTS',
+      response: await llm.generate('invalid_selection', {}),
+      contextUpdates: { target_appointment_id: null },
+    }
+  }
+
   let result
   try {
     result = await services.cancelAppointment(appointmentId)
@@ -229,8 +240,8 @@ export const handleCancelAppointment: StateHandler = async (_message, context, s
 
   if (result.status === 'cancelled') {
     const response = await llm.generate('cancel_success', {
-      name: context.cliente_nome,
-      appointment_id: appointmentId,
+      date: appointment.date,
+      time: appointment.time,
     })
 
     return {

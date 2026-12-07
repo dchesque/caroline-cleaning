@@ -1,0 +1,78 @@
+// Jest Snapshot v1, https://jestjs.io/docs/snapshot-testing
+
+exports[`every reply reads well (snapshot) 1`] = `
+{
+  "allergy_info_saved": "Got it, I saved that. We'll be careful with the cleaning products.",
+  "ask_addons": "Would you like to add anything to your deep cleaning?
+• Inside oven
+• Inside fridge
+You can pick one or more, or say skip.",
+  "ask_address_again": "I didn't catch the address. Could you send the street, number, city and ZIP code?",
+  "ask_allergy_info": "What are you allergic or sensitive to? That way we know which products to avoid.",
+  "ask_callback_time": "What time works best for a call back?",
+  "ask_date": "What date works best for you?",
+  "ask_intent": "How can I help you, John? I can schedule a visit, cancel or reschedule one, or answer your questions.",
+  "ask_name": "Nice to meet you! What's your name?",
+  "ask_pet_info": "Tell me about your pets: how many, what kind, and anything we should know?",
+  "ask_phone": "Hi, I'm Carol from Chesque Premium Cleaning! To get started, could you share your phone number with me?",
+  "ask_phone_retry": "I'll need your phone number to help with that. Could you share it with me?",
+  "ask_preference": "Would you like your confirmation by SMS or WhatsApp?",
+  "ask_preference_again": "Sorry, I didn't get that. SMS or WhatsApp?",
+  "ask_service_type": "Which service would you like: Regular cleaning, Deep cleaning, Move-in/move-out cleaning, or a free estimate visit?",
+  "ask_time": "On Monday, December 14 I have these times open: 10:00 AM, 2:00 PM. Which one works for you?",
+  "ask_update_details": "What would you like to update: your name, phone, address or email?",
+  "ask_visit_preferences": "What type of cleaning do you need, John, and is there anything specific you'd like us to know?",
+  "ask_zip": "Thanks! I still need the ZIP code for 123 Main St. What is it?",
+  "booking_cancelled_by_user": "No problem, I won't book it. Would you like to pick another date, or is there anything else I can help with?",
+  "booking_conflict": "Sorry, 2:00 PM was just taken. I can still do 10:00 AM or 3:30 PM. Which other time or date works for you?",
+  "booking_correction": "No problem, let's pick a new date. What day works for you?",
+  "booking_error": "Sorry, something went wrong while booking. Could you try again?",
+  "callback_error": "Sorry, I could not schedule the call back. Could you try again in a moment?",
+  "callback_need_phone": "I need a phone number to schedule the call back. What is the best number?",
+  "callback_scheduled": "Done, John! Someone from our team will call you around 2:00 PM.",
+  "cancel_aborted": "Okay, I've kept your visit as it is. Is there anything else I can help with?",
+  "cancel_error": "Sorry, I could not cancel that visit. Could you try again?",
+  "cancel_success": "Done — your visit on Monday, December 14 at 2:00 PM is cancelled. Anything else I can help with?",
+  "confirm_address": "Is 123 Main St, Fort Mill, SC 29708 still the right address for your visit?",
+  "confirm_cancel": "Just to confirm: you'd like to cancel your visit on Monday, December 14 at 2:00 PM? (yes / no)",
+  "confirm_phone": "Just to confirm: your number is (704) 555-1234, correct?",
+  "confirm_reschedule": "Just to confirm: you'd like to reschedule your visit on Monday, December 14 at 2:00 PM? (yes / no)",
+  "confirm_summary": "Here's what I have, John:
+• Service: Regular cleaning (about 2 hours)
+• Date: Monday, December 14
+• Time: 2:00 PM
+• Address: 123 Main St, Fort Mill, SC 29708
+• Phone: (704) 555-1234
+Should I book it? (yes / no / change something)",
+  "date_in_past": "That date has already passed. Could you pick a future date?",
+  "date_is_sunday": "We don't work on Sundays. Could you pick another date?",
+  "deflect_price": "I can't give prices in chat because every home is different. Your first visit is free and in person, so we can see the space. Want me to schedule it?",
+  "done_booking": "You're all set, John! Your cleaning is booked for Monday, December 14 at 2:00 PM. We'll send you a reminder before the visit.",
+  "explain_first_visit": "Thanks, John! Your first visit is free: we come see the property in person so we can plan the cleaning. What is the full address, including the ZIP code?",
+  "explain_first_visit_returning": "Welcome back, John! Since this is your first service, we start with a free in-person visit to evaluate the property. What type of cleaning are you thinking about (regular, deep, move-in/out)?",
+  "goodbye": "Thanks for chatting, John! Have a great day.",
+  "greet_returning": "Hi, John, welcome back! How can I help you today?",
+  "guardrail": "I can only help with cleaning and scheduling. Is there something in that area I can help you with?",
+  "info_updated": "Done, I updated your phone, address.",
+  "invalid_date": "I couldn't understand that date. Could you try again, like "next Friday" or 12/14?",
+  "invalid_phone": "Hmm, I could not catch that. Could you type your phone number like (704) 555-1234?",
+  "invalid_selection": "I couldn't tell which visit you mean. Could you reply with the number from the list?",
+  "invalid_time": "I didn't catch the time. These are open: 10:00 AM, 2:00 PM. Which one works for you?",
+  "max_retries_phone": "Sorry, I couldn't catch your phone number. Would you like someone from our team to call you back?",
+  "need_address": "I need your address before I can schedule. What is the full address, including the ZIP code?",
+  "no_client_id": "Sorry, something went wrong on my side. Could you share your phone number again so we can start over?",
+  "no_slots_alternatives": "I have nothing open on Monday, December 14. The closest openings are:
+• Tuesday, December 15: 9:00 AM
+Which day works for you?",
+  "no_slots_at_all": "I'm sorry, I can't find any open times right now. Would you like to try a different date?",
+  "no_upcoming_appointments": "John, you have no upcoming visits. Would you like to schedule one?",
+  "pet_info_saved": "Got it, I saved that about your pets. Our team loves animals!",
+  "reschedule_aborted": "Okay, I've kept your visit as it is. Is there anything else I can help with?",
+  "reschedule_pick_date": "Sure, what new date would you like?",
+  "show_appointments": "Here are your upcoming visits:
+1. Monday, December 14 at 2:00 PM — Regular cleaning
+Which one? (reply with the number)",
+  "time_not_available": "3:00 PM is not open that day. I can do 10:00 AM or 2:00 PM. Which one works?",
+  "zip_not_covered": "I'm sorry, John, we don't cover your area yet. We currently serve Charlotte, NC, Fort Mill, SC.",
+}
+`;
