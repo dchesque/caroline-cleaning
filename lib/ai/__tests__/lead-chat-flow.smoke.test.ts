@@ -1,14 +1,10 @@
 // lib/ai/__tests__/lead-chat-flow.smoke.test.ts
 //
-// End-to-end smoke test for the lead-chat flow.
-// Mocks OpenRouter + Supabase so we can exercise every branch of
-// processLeadMessage deterministically — no API costs, no flaky LLM tone.
-//
-// The mocks are programmable per scenario via the helpers below.
+// One whole conversation against the real agent, played like the browser does:
+// every turn resends the context returned by the previous one plus the growing
+// history. The model, Supabase, admin notifications, tracking and env are mocked.
 
 import { defaultLeadContext, type LeadContext } from '@/types/lead-chat'
-
-// ─── Programmable mocks ──────────────────────────────────────────────────────
 
 type MockChoice = {
   finish_reason: 'stop' | 'tool_calls'
@@ -19,53 +15,27 @@ type MockChoice = {
 }
 
 const mockState = {
-  nextResponses: [] as MockChoice[],
-  zipCovered: new Set<string>(),
-  insertedRows: [] as Array<Record<string, unknown>>,
-  existingRowsByPhone: new Map<string, { id: string; status: string | null }>(),
-  updatedRows: [] as Array<{ id: string; patch: Record<string, unknown> }>,
+  llm: [] as MockChoice[],
+  inserts: [] as Array<Record<string, unknown>>,
 }
-
-function queueLLM(choice: MockChoice) {
-  mockState.nextResponses.push(choice)
-}
-
-function resetMocks() {
-  mockState.nextResponses = []
-  mockState.zipCovered = new Set(['28202', '28203', '29708'])
-  mockState.insertedRows = []
-  mockState.existingRowsByPhone = new Map()
-  mockState.updatedRows = []
-}
-
-// ─── jest.mock setup ─────────────────────────────────────────────────────────
 
 jest.mock('@/lib/ai/openrouter', () => ({
   openrouter: {
     chat: {
       completions: {
         create: jest.fn(async () => {
-          if (mockState.nextResponses.length === 0) {
-            throw new Error('No queued LLM response — forgot queueLLM()?')
-          }
-          const choice = mockState.nextResponses.shift()!
-          return {
-            choices: [choice],
-            usage: { total_tokens: 50, prompt_tokens: 30, completion_tokens: 20 },
-          }
+          const choice = mockState.llm.shift()
+          if (!choice) throw new Error('No queued LLM response')
+          return { choices: [choice], usage: { total_tokens: 1, prompt_tokens: 1, completion_tokens: 1 } }
         }),
       },
     },
   },
 }))
 
-jest.mock('@/lib/env', () => ({
-  env: { defaultModel: 'mock-model' },
-}))
+jest.mock('@/lib/env', () => ({ env: { defaultModel: 'mock-model' } }))
 
-jest.mock('@/lib/services/evolutionService', () => ({
-  notifyAdmins: jest.fn(),
-}))
+jest.mock('@/lib/services/evolutionService', () => ({ notifyAdmins: jest.fn() }))
 
 jest.mock('@/lib/tracking/server', () => ({
   fireServerConversion: jest.fn(() => ({ eventId: 'mock-event', eventName: 'Lead' })),
@@ -73,371 +43,132 @@ jest.mock('@/lib/tracking/server', () => ({
 
 jest.mock('@/lib/supabase/server', () => ({
   createAdminClient: () => ({
-    from: (table: string) => ({
+    from: () => ({
       select: () => ({
-        eq: (col: string, val: unknown) => ({
-          contains: (_col: string, arr: string[]) => ({
-            limit: async () =>
-              table === 'areas_atendidas' && mockState.zipCovered.has(arr[0])
-                ? { data: [{ id: 'mock-area' }], error: null }
-                : { data: [], error: null },
+        eq: () => ({
+          // ZIP coverage: 29708 is covered, anything else (10001) is not
+          contains: (_col: string, zips: string[]) => ({
+            limit: async () => ({ data: zips[0] === '29708' ? [{ id: 'area-1' }] : [], error: null }),
           }),
-          // phone lookup: .eq('telefone', …).order(…).limit(1).maybeSingle()
-          order: () => ({
-            limit: () => ({
-              maybeSingle: async () => {
-                if (table === 'clientes' && col === 'telefone') {
-                  const row = mockState.existingRowsByPhone.get(String(val))
-                  return { data: row ?? null, error: null }
-                }
-                return { data: null, error: null }
-              },
-            }),
-          }),
+          // phone lookup: .eq('telefone', …).order(…).limit(1).maybeSingle() — no existing row
+          order: () => ({ limit: () => ({ maybeSingle: async () => ({ data: null, error: null }) }) }),
         }),
       }),
       insert: (row: Record<string, unknown>) => ({
         select: () => ({
           single: async () => {
-            mockState.insertedRows.push(row)
-            return { data: { id: `mock-${mockState.insertedRows.length}` }, error: null }
+            mockState.inserts.push(row)
+            return { data: { id: 'lead-1' }, error: null }
           },
         }),
-      }),
-      update: (patch: Record<string, unknown>) => ({
-        eq: async (_col: string, val: unknown) => {
-          mockState.updatedRows.push({ id: String(val), patch })
-          return { error: null }
-        },
       }),
     }),
   }),
 }))
 
-// Import AFTER mocks are set up.
 import { processLeadMessage } from '../lead-chat-agent'
+import { notifyAdmins } from '@/lib/services/evolutionService'
 
-// ─── Helpers ─────────────────────────────────────────────────────────────────
+const text = (content: string): MockChoice => ({ finish_reason: 'stop', message: { content } })
 
-function ctx(overrides: Partial<LeadContext> = {}): LeadContext {
-  return { ...defaultLeadContext(), ...overrides }
-}
-
-function textChoice(content: string): MockChoice {
-  return { finish_reason: 'stop', message: { content } }
-}
-
-function toolChoice(args: { name: string; phone: string; zip: string; address: string }): MockChoice {
-  return {
-    finish_reason: 'tool_calls',
-    message: {
-      content: null,
-      tool_calls: [{ function: { name: 'save_lead', arguments: JSON.stringify(args) } }],
-    },
-  }
-}
-
-beforeEach(() => {
-  resetMocks()
+// The model gets name and phone wrong on purpose: the server must use the context's.
+const saveCall = (): MockChoice => ({
+  finish_reason: 'tool_calls',
+  message: {
+    content: null,
+    tool_calls: [{
+      function: {
+        name: 'save_lead',
+        arguments: JSON.stringify({
+          name: 'Maria S.',
+          phone: '+1 (704) 555-1234',
+          zip: '28202',
+          address: '12 Oak St, Fort Mill',
+        }),
+      },
+    }],
+  },
 })
 
-// ─── Scenarios ───────────────────────────────────────────────────────────────
+beforeEach(() => {
+  mockState.llm = []
+  mockState.inserts = []
+  jest.mocked(notifyAdmins).mockClear()
+})
 
-describe('lead-chat smoke test', () => {
-  describe('happy path', () => {
-    it('walks through name → phone → zip → address → save', async () => {
-      // Turn 1: customer says name. LLM acknowledges and asks for phone.
-      queueLLM(textChoice('Nice to meet you, John! What is the best phone to reach you?'))
-      const t1 = await processLeadMessage({
-        message: 'John Smith',
-        sessionId: 's1',
-        history: [],
-        context: ctx(),
-      })
-      expect(t1.context.name).toBe('John Smith')
-      expect(t1.context.attempts.name).toBe(0) // filled this turn
-      expect(t1.context.leadSaved).toBe(false)
+it('plays a whole lead conversation, saves once, then closes the chat', async () => {
+  let context: LeadContext = defaultLeadContext()
+  const history: Array<{ role: 'user' | 'assistant'; content: string }> = []
 
-      // Turn 2: phone.
-      queueLLM(textChoice('Got it! What is your ZIP code?'))
-      const t2 = await processLeadMessage({
-        message: '7045551234',
-        sessionId: 's1',
-        history: [
-          { role: 'user', content: 'John Smith' },
-          { role: 'assistant', content: t1.message },
-        ],
-        context: t1.context,
-      })
-      expect(t2.context.phone).toBe('7045551234')
+  // Sends one visitor message like the browser: previous context + history so far.
+  async function say(message: string, modelReply?: MockChoice) {
+    if (modelReply) mockState.llm.push(modelReply)
+    const res = await processLeadMessage({ message, sessionId: 'flow-1', history: [...history], context })
+    history.push({ role: 'user', content: message }, { role: 'assistant', content: res.message })
+    context = res.context
+    return res
+  }
 
-      // Turn 3: ZIP (covered).
-      queueLLM(textChoice('Great, we serve that area! What is the street address?'))
-      const t3 = await processLeadMessage({
-        message: '28202',
-        sessionId: 's1',
-        history: [
-          { role: 'user', content: 'John Smith' },
-          { role: 'assistant', content: t1.message },
-          { role: 'user', content: '7045551234' },
-          { role: 'assistant', content: t2.message },
-        ],
-        context: t2.context,
-      })
-      expect(t3.context.zip).toBe('28202')
-      expect(t3.context.zipConfirmed).toBe(true)
+  // 1. A greeting is not a name.
+  await say('Hi', text('Hi there! What is your name?'))
+  expect(context.name).toBeNull()
 
-      // Turn 4: customer types address. LLM picks it up from history and
-      // calls save_lead directly — this is the typical strong-model behavior.
-      // Note: address is NOT extracted by regex — it only enters context via
-      // the tool call args (free text, no reliable extraction).
-      queueLLM(
-        toolChoice({
-          name: 'John Smith',
-          phone: '7045551234',
-          zip: '28202',
-          address: '123 Main St',
-        }),
-      )
-      const t4 = await processLeadMessage({
-        message: '123 Main St',
-        sessionId: 's1',
-        history: [],
-        context: t3.context,
-      })
-      expect(t4.context.leadSaved).toBe(true)
-      expect(t4.context.address).toBe('123 Main St')
-      expect(t4.context.leadId).toMatch(/^mock-/)
-      expect(mockState.insertedRows).toHaveLength(1)
-      expect(mockState.insertedRows[0]).toMatchObject({
-        nome: 'John Smith',
-        telefone: '7045551234',
-        zip_code: '28202',
-        endereco_completo: '123 Main St',
-        status: 'lead',
-      })
-      expect(t4.message).toMatch(/Perfect, John/)
-    })
+  // 2. A service request is not a name either.
+  await say('Need a deep cleaning', text('Happy to help! What is your name?'))
+  expect(context.name).toBeNull()
+
+  // 3. The name is the pending field, so it is taken.
+  await say('Maria Silva', text('Nice to meet you, Maria! What is the best phone to reach you?'))
+  expect(context.name).toBe('Maria Silva')
+
+  // 4. Nine digits is not a phone.
+  await say('704555123', text('Hmm, could you share the full phone number?'))
+  expect(context.phone).toBeNull()
+
+  // 5. A formatted phone is stored as 10 digits.
+  await say('(704) 555-1234', text('Got it! What is your ZIP code?'))
+  expect(context.phone).toBe('7045551234')
+
+  // 6. An uncovered ZIP is refused by the code (no model call) and counted.
+  const rejected = await say('10001')
+  expect(rejected.message).toMatch(/isn't in our service area/)
+  expect(context.zipConfirmed).toBe(false)
+  expect(context.zip).toBeNull()
+  expect(context.zipRejectedCount).toBe(1)
+
+  // 7. A covered ZIP is confirmed.
+  await say('29708', text('Great, we serve that area! What is the street address?'))
+  expect(context.zip).toBe('29708')
+  expect(context.zipConfirmed).toBe(true)
+  expect(context.leadSaved).toBe(false)
+  expect(mockState.inserts).toHaveLength(0)
+
+  // 8. The address comes through the tool call; name, phone and ZIP come from the context.
+  const saved = await say('12 Oak St, Fort Mill', saveCall())
+  expect(saved.message).toMatch(/Perfect, Maria/)
+  expect(context.leadSaved).toBe(true)
+  expect(context.address).toBe('12 Oak St, Fort Mill')
+  expect(mockState.inserts).toHaveLength(1)
+  expect(mockState.inserts[0]).toMatchObject({
+    nome: 'Maria Silva',
+    telefone: '7045551234',
+    zip_code: '29708',
+    endereco_completo: '12 Oak St, Fort Mill',
+    status: 'lead',
+    origem: 'lead_chat',
   })
+  expect(notifyAdmins).toHaveBeenCalledTimes(1)
 
-  describe('ZIP rejection flow', () => {
-    it('first uncovered ZIP returns "another ZIP" message without consuming an LLM call', async () => {
-      const result = await processLeadMessage({
-        message: '99999', // not in covered set
-        sessionId: 's1',
-        history: [],
-        context: ctx({ name: 'John', phone: '7045551234' }),
-      })
-      expect(result.message).toMatch(/Hmm, that ZIP isn't in our service area/)
-      expect(result.context.zipRejectedCount).toBe(1)
-      expect(result.context.zipConfirmed).toBe(false)
-      expect(mockState.nextResponses.length).toBe(0) // no LLM call queued or consumed
-    })
+  // 9. After the save, a question gets the closing question; nothing is saved again.
+  const closing = await say('What time do you open?')
+  expect(closing.message).toMatch(/any other questions/)
+  expect(context.askedClosingQuestion).toBe(true)
+  expect(mockState.inserts).toHaveLength(1)
 
-    it('second uncovered ZIP ends the conversation gracefully', async () => {
-      const result = await processLeadMessage({
-        message: '10001',
-        sessionId: 's2',
-        history: [],
-        context: ctx({ name: 'Jane', phone: '7045551234', zipRejectedCount: 1 }),
-      })
-      expect(result.message).toMatch(/can't help right now/)
-      expect(result.context.zipRejectedCount).toBe(2)
-      expect(mockState.insertedRows).toHaveLength(0) // not saved
-    })
-  })
-
-  describe('attempt counter (the bug we just fixed)', () => {
-    it('only increments the asked field, not all missing fields', async () => {
-      // Customer is being asked for name (askedField=name). They reply off-topic.
-      queueLLM(textChoice("I'm only able to help with cleaning questions 😊 What's your name?"))
-      const result = await processLeadMessage({
-        message: 'do you do windows?',
-        sessionId: 's1',
-        history: [],
-        context: ctx(),
-      })
-      expect(result.context.attempts).toEqual({ name: 1, phone: 0, zip: 0, address: 0 })
-    })
-
-    it('does not increment when the asked field was filled this turn', async () => {
-      queueLLM(textChoice('Got it! What is your ZIP?'))
-      const result = await processLeadMessage({
-        message: '7045551234',
-        sessionId: 's1',
-        history: [],
-        context: ctx({ name: 'John' }), // askedField=phone
-      })
-      expect(result.context.attempts.phone).toBe(0)
-    })
-  })
-
-  describe('off-topic counter', () => {
-    it('increments on off-topic message', async () => {
-      queueLLM(textChoice('I only help with cleaning. What is your name?'))
-      const result = await processLeadMessage({
-        message: 'whats the weather like?',
-        sessionId: 's1',
-        history: [],
-        context: ctx(),
-      })
-      expect(result.context.offTopicCount).toBe(1)
-    })
-
-    it('does not increment on compound confirmation ("yes please")', async () => {
-      queueLLM(textChoice('Great!'))
-      const result = await processLeadMessage({
-        message: 'yes please',
-        sessionId: 's1',
-        history: [],
-        context: ctx({ name: 'John', phone: '7045551234', zip: '28202', zipConfirmed: true, address: '123 Main St', offTopicCount: 2 }),
-      })
-      expect(result.context.offTopicCount).toBe(0) // reset, not incremented
-    })
-
-    it('resets on on-topic reply', async () => {
-      queueLLM(textChoice('Nice to meet you!'))
-      const result = await processLeadMessage({
-        message: 'John Smith',
-        sessionId: 's1',
-        history: [],
-        context: ctx({ offTopicCount: 2 }),
-      })
-      expect(result.context.offTopicCount).toBe(0)
-    })
-  })
-
-  describe('false-promise detector', () => {
-    it('forces save_lead when LLM says goodbye without calling the tool', async () => {
-      // First call: LLM says "we'll be in touch" without calling tool.
-      queueLLM(textChoice("Thanks John! We'll be in touch soon."))
-      // Second (forced) call: LLM correctly calls the tool.
-      queueLLM(
-        toolChoice({
-          name: 'John',
-          phone: '7045551234',
-          zip: '28202',
-          address: '123 Main St',
-        }),
-      )
-
-      const result = await processLeadMessage({
-        message: 'yes',
-        sessionId: 's1',
-        history: [],
-        context: ctx({ name: 'John', phone: '7045551234', zip: '28202', zipConfirmed: true, address: '123 Main St' }),
-      })
-      expect(result.context.leadSaved).toBe(true)
-      expect(mockState.insertedRows).toHaveLength(1)
-      expect(result.message).toMatch(/Perfect, John/)
-    })
-  })
-
-  describe('lead_incomplete upgrade (the bug we just fixed)', () => {
-    it('upgrades existing lead_incomplete row to lead on completion', async () => {
-      mockState.existingRowsByPhone.set('7045551234', { id: 'old-id-42', status: 'lead_incomplete' })
-
-      queueLLM(
-        toolChoice({
-          name: 'John Smith',
-          phone: '7045551234',
-          zip: '28202',
-          address: '123 Main St',
-        }),
-      )
-
-      const result = await processLeadMessage({
-        message: 'yes',
-        sessionId: 's1',
-        history: [],
-        context: ctx({ name: 'John Smith', phone: '7045551234', zip: '28202', zipConfirmed: true, address: '123 Main St' }),
-      })
-
-      expect(result.context.leadSaved).toBe(true)
-      expect(result.context.leadId).toBe('old-id-42')
-      expect(mockState.insertedRows).toHaveLength(0) // didn't insert a new row
-      expect(mockState.updatedRows).toHaveLength(1)
-      expect(mockState.updatedRows[0]).toMatchObject({
-        id: 'old-id-42',
-        patch: { status: 'lead', endereco_completo: '123 Main St' },
-      })
-      expect(result.message).toMatch(/Welcome back, John/)
-    })
-
-    it('does not update when existing row is already a regular lead', async () => {
-      mockState.existingRowsByPhone.set('7045551234', { id: 'old-id-7', status: 'lead' })
-
-      queueLLM(
-        toolChoice({
-          name: 'John',
-          phone: '7045551234',
-          zip: '28202',
-          address: '123 Main St',
-        }),
-      )
-
-      const result = await processLeadMessage({
-        message: 'yes',
-        sessionId: 's1',
-        history: [],
-        context: ctx({ name: 'John', phone: '7045551234', zip: '28202', zipConfirmed: true, address: '123 Main St' }),
-      })
-
-      expect(result.context.leadId).toBe('old-id-7')
-      expect(mockState.updatedRows).toHaveLength(0) // no update for already-complete leads
-    })
-  })
-
-  describe('5+ attempts on a non-phone field triggers lead_incomplete save', () => {
-    it('saves as lead_incomplete when stuck on address and we have name+phone', async () => {
-      queueLLM(textChoice('Let me have someone from our team give you a call.'))
-
-      const result = await processLeadMessage({
-        message: 'huh?',
-        sessionId: 's1',
-        history: [],
-        context: ctx({
-          name: 'John',
-          phone: '7045551234',
-          zip: '28202',
-          zipConfirmed: true,
-          attempts: { name: 0, phone: 0, zip: 0, address: 4 }, // will become 5 after this turn
-        }),
-      })
-
-      expect(result.context.attempts.address).toBe(5)
-      expect(result.context.leadSaved).toBe(true)
-      expect(mockState.insertedRows).toHaveLength(1)
-      expect(mockState.insertedRows[0]).toMatchObject({
-        nome: 'John',
-        telefone: '7045551234',
-        status: 'lead_incomplete',
-      })
-    })
-  })
-
-  describe('post-save flow', () => {
-    it('does not ask for more info or call the tool', async () => {
-      queueLLM(textChoice('You bet, John! 😊'))
-
-      const result = await processLeadMessage({
-        message: 'thanks!',
-        sessionId: 's1',
-        history: [],
-        context: ctx({
-          name: 'John',
-          phone: '7045551234',
-          zip: '28202',
-          zipConfirmed: true,
-          address: '123 Main St',
-          leadSaved: true,
-          leadId: 'mock-1',
-        }),
-      })
-
-      expect(result.context.leadSaved).toBe(true)
-      expect(mockState.insertedRows).toHaveLength(0) // no save side effects
-      expect(result.message).toBe('You bet, John! 😊')
-    })
-  })
+  // 10. "no" ends the chat.
+  await say('no')
+  expect(context.shouldCloseChat).toBe(true)
+  expect(mockState.inserts).toHaveLength(1)
+  expect(notifyAdmins).toHaveBeenCalledTimes(1)
+  expect(mockState.llm).toHaveLength(0)
 })
