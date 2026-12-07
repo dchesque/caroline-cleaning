@@ -8,6 +8,8 @@
     "start": "next start",
     "start:next": "next start",
     "lint": "eslint",
+    "test": "jest",
+    "type-check": "tsc --noEmit",
     "validate-env": "node -e 'require(\"./lib/env\").validateEnv()'",
     "db:generate": "supabase gen types typescript --project-id gkgogtmtlktsabkjvfom > types/supabase.ts"
   },

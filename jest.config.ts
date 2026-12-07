@@ -16,6 +16,7 @@ const config: Config = {
     }],
   },
   testMatch: ['**/__tests__/**/*.test.ts'],
+  testPathIgnorePatterns: ['/node_modules/', '/\\.worktrees/'],
   // Suppress logger noise in tests
   setupFiles: ['<rootDir>/jest.setup.ts'],
 }

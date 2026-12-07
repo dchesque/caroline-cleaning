@@ -5,7 +5,11 @@
 
 const BASE_URL = 'http://localhost:3000/api/chat'
 const SUPABASE_URL = 'https://gkgogtmtlktsabkjvfom.supabase.co'
-const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImdrZ29ndG10bGt0c2Fia2p2Zm9tIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc2NTUwNTkxNiwiZXhwIjoyMDgxMDgxOTE2fQ.q3bfsxl4zkT7BOxAWSefaIO4-JZ8xFb09A4yOELun5Q'
+const SUPABASE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY
+if (!SUPABASE_KEY) {
+  console.error("SUPABASE_SERVICE_ROLE_KEY is not set; export it before running this script.")
+  process.exit(1)
+}
 
 // Known returning customer (Gerson Chesque)
 const RETURNING_PHONE = '5513897395'
