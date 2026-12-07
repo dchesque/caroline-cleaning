@@ -1,7 +1,7 @@
 // hooks/use-lead-chat.ts
 'use client'
 
-import { useState, useCallback, useEffect } from 'react'
+import { useState, useCallback, useEffect, useRef } from 'react'
 import { nanoid } from 'nanoid'
 import type { ChatMessage } from '@/types/carol'
 import type { LeadContext } from '@/types/lead-chat'
@@ -16,6 +16,41 @@ const SYNTHETIC_ID_PREFIX = 'synthetic_'
 
 const LEAD_CONTEXT_KEY = (id: string) => `lead_context_v3_${id}`
 const LEAD_HISTORY_KEY = (id: string) => `lead_history_v3_${id}`
+const LEAD_SESSION_KEY = 'chat_session_lead'
+const MAX_HISTORY = 40 // server cap (LeadChatRequestSchema)
+
+// Reads the stored session. Storage is untrusted: anything malformed, empty or
+// already finished (shouldCloseChat) returns null so the caller starts fresh.
+export function readStoredLeadSessionForTest(
+  storage: Pick<Storage, 'getItem'>,
+): { sessionId: string; messages: ChatMessage[]; context: LeadContext } | null {
+  try {
+    const sessionId = storage.getItem(LEAD_SESSION_KEY)
+    if (!sessionId) return null
+    const messages = JSON.parse(storage.getItem(LEAD_HISTORY_KEY(sessionId)) ?? 'null')
+    const context = JSON.parse(storage.getItem(LEAD_CONTEXT_KEY(sessionId)) ?? 'null')
+    if (!Array.isArray(messages) || messages.length === 0) return null
+    const wellFormed = messages.every(
+      (m) =>
+        m && typeof m.id === 'string' && typeof m.content === 'string' &&
+        (m.role === 'user' || m.role === 'assistant'),
+    )
+    if (!wellFormed) return null
+    if (!context || typeof context !== 'object' || Array.isArray(context)) return null
+    if (context.shouldCloseChat) return null
+    return { sessionId, messages, context }
+  } catch {
+    return null
+  }
+}
+
+function safeSession(): Storage | null {
+  try {
+    return typeof window === 'undefined' ? null : window.sessionStorage
+  } catch {
+    return null
+  }
+}
 
 export function useLeadChat() {
   const [messages, setMessages] = useState<ChatMessage[]>([])
@@ -25,11 +60,34 @@ export function useLeadChat() {
   const [context, setContext] = useState<LeadContext>(defaultLeadContext())
   const [error, setError] = useState<string | null>(null)
   const { trackEvent } = useTracking()
+  const mountedRef = useRef(false)
+  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
 
-  // Initialize session + show greeting (no LLM call — hardcoded for instant UX)
   useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      clearTimeout(closeTimerRef.current)
+    }
+  }, [])
+
+  // Restore the stored session, or start fresh with a hardcoded greeting (no LLM call).
+  // Runs in an effect so the first client render matches the server render.
+  useEffect(() => {
+    const storage = safeSession()
+    const restored = storage && readStoredLeadSessionForTest(storage)
+    if (restored) {
+      setSessionId(restored.sessionId)
+      setMessages(restored.messages)
+      setContext(restored.context)
+      return
+    }
+
     const newId = nanoid(16)
     setSessionId(newId)
+    try {
+      storage?.setItem(LEAD_SESSION_KEY, newId)
+    } catch {}
 
     const greeting: ChatMessage = {
       id: `${SYNTHETIC_ID_PREFIX}${nanoid()}`,
@@ -45,14 +103,18 @@ export function useLeadChat() {
   // Persist messages to sessionStorage
   useEffect(() => {
     if (sessionId && messages.length > 0) {
-      sessionStorage.setItem(LEAD_HISTORY_KEY(sessionId), JSON.stringify(messages))
+      try {
+        safeSession()?.setItem(LEAD_HISTORY_KEY(sessionId), JSON.stringify(messages))
+      } catch {}
     }
   }, [messages, sessionId])
 
   // Persist context to sessionStorage
   useEffect(() => {
     if (sessionId) {
-      sessionStorage.setItem(LEAD_CONTEXT_KEY(sessionId), JSON.stringify(context))
+      try {
+        safeSession()?.setItem(LEAD_CONTEXT_KEY(sessionId), JSON.stringify(context))
+      } catch {}
     }
   }, [context, sessionId])
 
@@ -87,6 +149,7 @@ export function useLeadChat() {
       const historyForApi = messages
         .filter((m) => m.role !== 'system' && !m.id.startsWith(SYNTHETIC_ID_PREFIX))
         .map((m) => ({ role: m.role as 'user' | 'assistant', content: m.content }))
+        .slice(-MAX_HISTORY)
 
       try {
         // Debug: Log the context being sent to server
@@ -164,14 +227,6 @@ export function useLeadChat() {
           )
         }
 
-        // Auto-close chat if server signaled it (after showing final message)
-        if (data.context?.shouldCloseChat) {
-          console.log('[use-lead-chat] Server signaled chat close, dispatching event in 3s')
-          setTimeout(() => {
-            window.dispatchEvent(new CustomEvent('close-chat'))
-          }, 3000) // 3 seconds to read the goodbye message
-        }
-
         // Mark user message as sent
         setMessages((prev) =>
           prev.map((m) => (m.id === userMessage.id ? { ...m, status: 'sent' as const } : m))
@@ -188,6 +243,13 @@ export function useLeadChat() {
           status: 'sent',
         }
         setMessages((prev) => [...prev, assistantMessage])
+
+        // Auto-close after the farewell is on screen (3 s to read it)
+        if (data.context?.shouldCloseChat && mountedRef.current) {
+          closeTimerRef.current = setTimeout(() => {
+            window.dispatchEvent(new CustomEvent('close-chat'))
+          }, 3000)
+        }
       } catch (err) {
         setMessages((prev) =>
           prev.map((m) =>
@@ -204,11 +266,17 @@ export function useLeadChat() {
   )
 
   const clearMessages = useCallback(() => {
-    if (sessionId) {
-      sessionStorage.removeItem(LEAD_HISTORY_KEY(sessionId))
-      sessionStorage.removeItem(LEAD_CONTEXT_KEY(sessionId))
-    }
+    const storage = safeSession()
+    try {
+      if (sessionId) {
+        storage?.removeItem(LEAD_HISTORY_KEY(sessionId))
+        storage?.removeItem(LEAD_CONTEXT_KEY(sessionId))
+      }
+    } catch {}
     const newId = nanoid(16)
+    try {
+      storage?.setItem(LEAD_SESSION_KEY, newId)
+    } catch {}
     setSessionId(newId)
     setMessages([])
     setContext(defaultLeadContext())

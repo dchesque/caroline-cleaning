@@ -22,6 +22,11 @@ export function ChatWindow({ isOpen, onClose, onMinimize, className, chat }: Cha
         )}>
             <ChatHeader onClose={onClose} onMinimize={onMinimize} />
             <ChatMessages messages={chat.messages} isLoading={chat.isLoading} />
+            {chat.error && (
+                <p role="alert" className="px-4 py-2 text-sm text-red-600 bg-red-50 border-t border-red-100">
+                    {chat.error}
+                </p>
+            )}
             <ChatInput onSend={chat.sendMessage} isLoading={chat.isLoading} />
         </div>
     )

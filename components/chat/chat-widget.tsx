@@ -12,6 +12,16 @@ import { useTracking } from '@/components/tracking/tracking-provider'
 
 export type ChatMode = 'full' | 'lead'
 
+type WindowProps = Omit<React.ComponentProps<typeof ChatWindow>, 'chat'>
+
+function LeadChat(props: WindowProps) {
+    return <ChatWindow {...props} chat={useLeadChat()} />
+}
+
+function CarolChat(props: WindowProps) {
+    return <ChatWindow {...props} chat={useCarolChat()} />
+}
+
 export function ChatWidget({ mode = 'full' }: { mode?: ChatMode } = {}) {
     const [isOpen, setIsOpen] = useState(false)
     const { trackEvent } = useTracking()
@@ -24,13 +34,6 @@ export function ChatWidget({ mode = 'full' }: { mode?: ChatMode } = {}) {
         title: "Hi! I'm Carol.",
         message: "Need help scheduling a cleaning? 😊"
     })
-
-    // Both hooks are always called (React rules forbid conditional hooks).
-    // Only one is wired to the UI based on the mode prop (resolved server-side
-    // from env var, so changes take effect on restart without rebuilding the bundle).
-    const fullChat = useCarolChat()
-    const leadChat = useLeadChat()
-    const chat = mode === 'lead' ? leadChat : fullChat
 
     const INITIAL_DELAY_MS = 15000 // 15 seconds
     const SECOND_DELAY_MS = 45000 // 45 seconds total
@@ -141,15 +144,16 @@ export function ChatWidget({ mode = 'full' }: { mode?: ChatMode } = {}) {
         }
     }, [handleToggleChat])
 
+    const windowProps = {
+        isOpen,
+        onClose: () => handleToggleChat(false),
+        className: "w-[90vw] h-[80vh] md:w-[400px] md:h-[600px] mb-4 rounded-xl shadow-2xl",
+    }
+
     return (
         <div className="fixed bottom-4 right-4 z-50 flex flex-col items-end">
-            {/* Chat Window */}
-            <ChatWindow
-                isOpen={isOpen}
-                onClose={() => handleToggleChat(false)}
-                chat={chat}
-                className="w-[90vw] h-[80vh] md:w-[400px] md:h-[600px] mb-4 rounded-xl shadow-2xl"
-            />
+            {/* Chat Window: only the active mode's hook is mounted */}
+            {mode === 'lead' ? <LeadChat {...windowProps} /> : <CarolChat {...windowProps} />}
 
             {/* Button + Bubble Container */}
             <div className="relative">

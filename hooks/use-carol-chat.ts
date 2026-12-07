@@ -18,6 +18,8 @@ interface UseCarolChatReturn {
     error: string | null
 }
 
+const CAROL_SESSION_KEY = 'chat_session_carol'
+
 export function useCarolChat(): UseCarolChatReturn {
     const [messages, setMessages] = useState<ChatMessage[]>([])
     const [isLoading, setIsLoading] = useState(false)
@@ -26,10 +28,26 @@ export function useCarolChat(): UseCarolChatReturn {
     const [error, setError] = useState<string | null>(null)
     const { trackEvent } = useTracking()
 
-    // Inicializar session_id e greeting automático
+    // Restaurar a sessão guardada (em effect: o 1º render do cliente = render do servidor)
+    // ou iniciar uma nova com greeting automático.
     useEffect(() => {
+        try {
+            const id = window.sessionStorage.getItem(CAROL_SESSION_KEY)
+            const saved = id ? JSON.parse(window.sessionStorage.getItem(`chat_history_${id}`) ?? 'null') : null
+            if (id && Array.isArray(saved) && saved.length > 0 &&
+                saved.every((m) => m && typeof m.id === 'string' && typeof m.content === 'string' &&
+                    (m.role === 'user' || m.role === 'assistant'))) {
+                setSessionId(id)
+                setMessages(saved)
+                return
+            }
+        } catch {}
+
         const newId = nanoid(16)
         setSessionId(newId)
+        try {
+            window.sessionStorage.setItem(CAROL_SESSION_KEY, newId)
+        } catch {}
 
         // Auto-greeting: Carol se apresenta e pede o telefone imediatamente
         const greeting: ChatMessage = {
@@ -45,7 +63,9 @@ export function useCarolChat(): UseCarolChatReturn {
     // Salvar no localStorage para persistência visual durante a sessão atual
     useEffect(() => {
         if (sessionId && messages.length > 0) {
-            sessionStorage.setItem(`chat_history_${sessionId}`, JSON.stringify(messages))
+            try {
+                sessionStorage.setItem(`chat_history_${sessionId}`, JSON.stringify(messages))
+            } catch {}
         }
     }, [messages, sessionId])
 
@@ -135,13 +155,16 @@ export function useCarolChat(): UseCarolChatReturn {
     }, [isLoading, sessionId, trackEvent])
 
     const clearMessages = useCallback(() => {
-        if (sessionId) {
-            sessionStorage.removeItem(`chat_history_${sessionId}`)
-        }
+        try {
+            if (sessionId) sessionStorage.removeItem(`chat_history_${sessionId}`)
+        } catch {}
         setMessages([])
         setError(null)
         // Gerar novo session_id para conversa limpa
         const newId = nanoid(16)
+        try {
+            sessionStorage.setItem(CAROL_SESSION_KEY, newId)
+        } catch {}
         setSessionId(newId)
     }, [sessionId])
 
