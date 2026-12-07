@@ -10,7 +10,9 @@ type MockChoice = {
 
 const mockDb = {
   existing: null as { id: string; status: string | null } | null,
+  lookupError: null as { message: string } | null,
   lookups: [] as unknown[],
+  lookupShape: [] as unknown[],
   inserts: [] as Array<Record<string, unknown>>,
   updates: [] as Array<Record<string, unknown>>,
   llm: [] as MockChoice[],
@@ -25,10 +27,18 @@ jest.mock('@/lib/supabase/server', () => ({
             // 10001 is the "outside the service area" ZIP in these tests
             limit: async () => ({ data: zips[0] === '10001' ? [] : [{ id: 'fake' }], error: null }),
           }),
-          maybeSingle: async () => {
-            mockDb.lookups.push(val)
-            return { data: mockDb.existing, error: null }
-          },
+          // phone lookup: .eq('telefone', …).order(…).limit(1).maybeSingle()
+          order: (...order: unknown[]) => ({
+            limit: (n: number) => ({
+              maybeSingle: async () => {
+                mockDb.lookups.push(val)
+                mockDb.lookupShape = [...order, n]
+                return mockDb.lookupError
+                  ? { data: null, error: mockDb.lookupError }
+                  : { data: mockDb.existing, error: null }
+              },
+            }),
+          }),
         }),
       }),
       insert: (row: Record<string, unknown>) => ({
@@ -82,6 +92,8 @@ const complete = (overrides: Partial<LeadContext> = {}): LeadContext => ({
 
 beforeEach(() => {
   mockDb.existing = null
+  mockDb.lookupError = null
+  mockDb.lookupShape = []
   mockDb.lookups = []
   mockDb.inserts = []
   mockDb.updates = []
@@ -143,6 +155,27 @@ describe('saveLead', () => {
     expect(notifyAdmins).not.toHaveBeenCalled()
     expect(mockDb.inserts).toHaveLength(0)
     expect(mockDb.updates).toHaveLength(0)
+  })
+})
+
+describe('phone lookup', () => {
+  const saves = [
+    ['saveLead', () => saveLeadForTest(complete(), 's1')],
+    ['saveIncompleteLead', () => saveIncompleteLeadForTest(complete({ address: null }))],
+  ] as const
+
+  it.each(saves)('%s takes the oldest row when two share the phone', async (_name, save) => {
+    mockDb.existing = { id: 'old-1', status: 'ativo' }
+    expect(await save()).toMatchObject({ id: 'old-1' })
+    expect(mockDb.lookupShape).toEqual(['created_at', { ascending: true }, 1])
+    expect(mockDb.inserts).toHaveLength(0)
+  })
+
+  it.each(saves)('%s writes nothing when the lookup fails', async (_name, save) => {
+    mockDb.lookupError = { message: 'lookup failed' }
+    expect(await save()).toBeNull()
+    expect(mockDb.inserts).toHaveLength(0)
+    expect(notifyAdmins).not.toHaveBeenCalled()
   })
 })
 

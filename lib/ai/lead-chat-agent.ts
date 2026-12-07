@@ -536,11 +536,18 @@ async function saveLead(context: LeadContext, sessionId: string, browserContext?
     }
 
     // Duplicate check by phone — and upgrade prior 'lead_incomplete' rows.
-    const { data: existing } = await supabase
+    // Oldest row wins when several share the phone; a failed lookup must not look like "no such lead".
+    const { data: existing, error: lookupError } = await supabase
       .from('clientes')
       .select('id, status')
       .eq('telefone', phone)
+      .order('created_at', { ascending: true })
+      .limit(1)
       .maybeSingle()
+    if (lookupError) {
+      logger.error('[lead-chat] phone lookup failed, aborting save', { error: lookupError.message })
+      return null
+    }
 
     if (existing) {
       const existingId = (existing as { id: string; status: string | null }).id
@@ -672,11 +679,17 @@ async function saveIncompleteLead(
       return null
     }
 
-    const { data: existing } = await supabase
+    const { data: existing, error: lookupError } = await supabase
       .from('clientes')
       .select('id')
       .eq('telefone', phone)
+      .order('created_at', { ascending: true })
+      .limit(1)
       .maybeSingle()
+    if (lookupError) {
+      logger.error('[lead-chat] phone lookup failed, incomplete lead not saved', { error: lookupError.message })
+      return null
+    }
 
     if (existing) {
       return { id: existing.id as string }

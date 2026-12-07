@@ -82,13 +82,18 @@ jest.mock('@/lib/supabase/server', () => ({
                 ? { data: [{ id: 'mock-area' }], error: null }
                 : { data: [], error: null },
           }),
-          maybeSingle: async () => {
-            if (table === 'clientes' && col === 'telefone') {
-              const row = mockState.existingRowsByPhone.get(String(val))
-              return { data: row ?? null, error: null }
-            }
-            return { data: null, error: null }
-          },
+          // phone lookup: .eq('telefone', …).order(…).limit(1).maybeSingle()
+          order: () => ({
+            limit: () => ({
+              maybeSingle: async () => {
+                if (table === 'clientes' && col === 'telefone') {
+                  const row = mockState.existingRowsByPhone.get(String(val))
+                  return { data: row ?? null, error: null }
+                }
+                return { data: null, error: null }
+              },
+            }),
+          }),
         }),
       }),
       insert: (row: Record<string, unknown>) => ({
