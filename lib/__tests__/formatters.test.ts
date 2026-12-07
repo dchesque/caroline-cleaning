@@ -1,4 +1,13 @@
-import { normalizePhone, formatPhoneUS, phoneSearchTerm } from '../formatters'
+import { normalizePhone, formatPhoneUS, phoneSearchTerm, isValidPhoneUS } from '../formatters'
+
+describe('isValidPhoneUS', () => {
+  it('agrees with normalizePhone', () => {
+    expect(isValidPhoneUS('(704) 555-1234')).toBe(true)
+    expect(isValidPhoneUS('+1 704 555 1234')).toBe(true)
+    expect(isValidPhoneUS('704555123')).toBe(false)
+    expect(isValidPhoneUS('27045551234')).toBe(false)
+  })
+})
 
 describe('normalizePhone', () => {
   it('strips mask and +1 to exactly 10 digits', () => {

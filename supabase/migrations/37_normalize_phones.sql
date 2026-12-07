@@ -4,7 +4,23 @@
 --   length 10                      -> d
 --   length 11 and d starts with 1  -> substr(d, 2)
 --   anything else                  -> not normalisable: row untouched, counted by the NOTICE.
+-- Every row it rewrites also gets a new updated_at (table trigger).
+--
+-- HOW TO APPLY
+--   Apply AFTER the code of plan 02 is deployed, never before it.
+--   APPLY WITH psql, NEVER WITH THE DASHBOARD SQL EDITOR: the SQL Editor shows no NOTICE, and the NOTICE is the
+--   only place that says how many clients keep a phone outside the pattern.
+--   psql -v ON_ERROR_STOP=1 -f <this file>
+--   1. Dry run with psql: replace the final "COMMIT;" with "ROLLBACK;" and run the file. Nothing is saved.
+--   2. If it stops with "telefone duplicado", it lists the client ids that share a phone: decide by hand
+--      which row stays, then run the dry run again until it passes. Read the NOTICE.
+--   3. Put "COMMIT;" back and run it for real.
+--   Do NOT wrap the file in an outer "BEGIN; ... ROLLBACK;": this file has its own COMMIT, which would
+--   commit the outer BEGIN and apply the migration for real.
 BEGIN;
+
+SET LOCAL lock_timeout = '5s';          -- fail fast instead of queueing the site behind a long query
+SET LOCAL plpgsql.check_asserts = on;   -- the ASSERT is the safety net: a session setting must not skip it
 
 -- 1) Abort if two active clients would collide after normalisation (Driano decides which stays).
 DO $$

@@ -50,11 +50,10 @@ export function unformatPhone(value: string): string {
 }
 
 /**
- * Valida telefone americano (10 dígitos)
+ * Valida telefone americano (mesma regra de normalizePhone)
  */
 export function isValidPhoneUS(value: string): boolean {
-    const numbers = value.replace(/\D/g, '')
-    return numbers.length === 10
+    return normalizePhone(value) !== null
 }
 
 /**

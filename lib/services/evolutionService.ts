@@ -84,12 +84,12 @@ async function sendText(to: string, text: string): Promise<void> {
             signal: AbortSignal.timeout(10_000),
         })
         if (!res.ok) {
-            logger.warn('[Evolution] send failed', { status: res.status, to })
+            logger.warn('[Evolution] send failed', { status: res.status })
         } else {
-            logger.info('[Evolution] sent', { to })
+            logger.info('[Evolution] sent')
         }
     } catch (err) {
-        logger.warn('[Evolution] send error (swallowed)', { err: String(err), to })
+        logger.warn('[Evolution] send error (swallowed)', { err: String(err) })
     }
 }
 
