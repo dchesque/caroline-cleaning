@@ -684,6 +684,26 @@ async function saveIncompleteLead(
 
 // ─── Main entry point ─────────────────────────────────────────────────────────
 
+const CLOSING_SIGNALS = [
+  'no', 'nope', 'nah', 'nothing', 'none',
+  'no more', "that's all", 'that is all', 'thats all',
+  'nothing else', 'all good', 'all set', 'done',
+  'nao', 'não', // PT
+  'bye', 'goodbye', 'see you', 'have a great', // EN closing signals
+]
+
+/** True when the visitor is really ending the chat (not just a word that ends with "no"). */
+function isClosingSignalText(text: string): boolean {
+  const lower = text.toLowerCase().trim().replace(/’/g, "'").replace(/[\s.!?,;:]+$/, '')
+  return (
+    CLOSING_SIGNALS.some(signal => {
+      // these words often begin an ordinary sentence ("nothing like…", "done by noon"): no space-continuation
+      const seps = ['nothing', 'none', 'done'].includes(signal) ? [',', '.'] : [' ', ',', '.']
+      return lower === signal || seps.some(sep => lower.startsWith(signal + sep))
+    }) || /\b(bye|goodbye)\b/.test(lower)
+  )
+}
+
 export async function processLeadMessage(req: LeadChatRequest): Promise<LeadChatResponse> {
   const timestamp = new Date().toISOString()
   const llmCalls: LLMCallRecord[] = []
@@ -714,24 +734,7 @@ export async function processLeadMessage(req: LeadChatRequest): Promise<LeadChat
     const sanitized = sanitizeInput(req.message)
     const firstName = (req.context.name ?? '').split(' ')[0] ?? 'there'
 
-    // Check if user is saying "no" or similar (they don't have more questions)
-    const closingSignals = [
-      'no', 'nope', 'nah', 'nothing', 'none',
-      'no more', 'that\'s all', 'that is all', 'thats all',
-      'nothing else', 'all good', 'all set', 'done',
-      'nao', 'não', // PT
-      'bye', 'goodbye', 'see you', 'have a great', // EN closing signals
-    ]
-    const isClosingSignal = closingSignals.some(signal => {
-      const lower = sanitized.toLowerCase().trim()
-      return (
-        lower === signal ||
-        lower.startsWith(signal + ' ') ||
-        lower.startsWith(signal + ',') ||
-        lower.startsWith(signal + '.') ||
-        lower.endsWith(signal) // Match "no", "bye" at end of string
-      )
-    })
+    const isClosingSignal = isClosingSignalText(sanitized)
 
     // If user signaled closing, close the chat regardless of state
     if (isClosingSignal) {
@@ -749,7 +752,7 @@ export async function processLeadMessage(req: LeadChatRequest): Promise<LeadChat
     }
 
     // Increment interaction counter
-    const interactionCount = (req.context.postSaveInteractionCount ?? 0) + 1
+    const interactionCount = Math.min((req.context.postSaveInteractionCount ?? 0) + 1, 100) // LeadContextSchema caps it at 100
 
     // If we haven't asked the closing question yet, ask it
     if (!req.context.askedClosingQuestion) {
@@ -1209,3 +1212,4 @@ export const looksLikeFalsePromiseForTest = looksLikeFalsePromise
 export const isLikelyOffTopicForTest = isLikelyOffTopic
 export const incrementAttemptsForTest = incrementAttempts
 export const nextFieldKeyForTest = nextFieldKey
+export const isClosingSignalForTest = isClosingSignalText
