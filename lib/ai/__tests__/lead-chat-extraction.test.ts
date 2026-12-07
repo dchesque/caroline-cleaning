@@ -153,6 +153,11 @@ describe('extractPartialContext — corrected ZIP, phrases, names, phones', () =
     },
   )
 
+  it('keeps Portuguese surnames that look like greeting words', async () => {
+    expect((await extract([], 'Ana Dias', base)).updates.name).toBe('Ana Dias')
+    expect((await extract([], 'my name is Maria Dias', base)).updates.name).toBe('Maria Dias')
+  })
+
   it('extracts real names, keeping accents, hyphens and apostrophes', async () => {
     expect((await extract([], 'Maria', base)).updates.name).toBe('Maria')
     expect((await extract([], 'José Álvarez', base)).updates.name).toBe('José Álvarez')

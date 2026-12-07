@@ -233,7 +233,8 @@ const NOT_NAME_WORDS = new Set([
   'schedule', 'please', 'thanks', 'thank', 'yes', 'no', 'ok', 'okay', 'hi', 'hello', 'hey', 'sure',
   'yep', 'nope', 'bye',
   // openers and PT/ES greetings (closed list)
-  'hola', 'oi', 'olá', 'ola', 'bom', 'dia', 'boa', 'tarde', 'noite', 'buenos', 'dias', 'buenas',
+  // 'dia'/'dias'/'tarde'/'noite' stay out: Dias and Dia are real names; bom/boa/buenos/buenas already block the greetings
+  'hola', 'oi', 'olá', 'ola', 'bom', 'boa', 'buenos', 'buenas',
   'pricing', 'estimate', 'browsing', 'interested',
 ])
 const NAME_WORD = /^\p{L}[\p{L}'’-]*$/u
