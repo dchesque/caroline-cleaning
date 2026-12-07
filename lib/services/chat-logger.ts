@@ -15,6 +15,7 @@
 // lib/services/chat-logger.ts
 import { createAdminClient } from '@/lib/supabase/server'
 import { logger } from '@/lib/logger'
+import { escapeCSV } from '@/lib/export-utils'
 import type { LLMCallRecord } from '@/lib/ai/llm'
 
 // Re-export so existing consumers that import from chat-logger still work
@@ -99,20 +100,6 @@ export interface LogQueryParams {
 
 // ═══ HELPERS ═══
 
-/**
- * Escape a value for safe CSV output.
- * - Doubles internal quotes
- * - Prefixes formula-injection triggers (=, +, -, @, tab, CR) with a single quote
- * - Wraps in double quotes
- */
-function escapeCSV(val: string): string {
-  let escaped = val.replace(/"/g, '""')
-  // Prevent formula injection in Excel
-  if (/^[=+\-@\t\r]/.test(escaped)) {
-    escaped = "'" + escaped
-  }
-  return `"${escaped}"`
-}
 
 // ═══ SERVICE ═══
 

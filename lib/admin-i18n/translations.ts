@@ -376,7 +376,7 @@ export const translations = {
             },
             deleteDialog: {
                 title: 'Confirmar Exclusão',
-                description: 'Tem certeza que deseja excluir o cliente <strong>{name}</strong>?',
+                description: 'Tem certeza que deseja excluir o cliente {name}?',
                 warning: 'Esta ação não pode ser desfeita. Todos os dados do cliente serão removidos permanentemente.',
                 deleting: 'Excluindo...',
                 confirm: 'Excluir',
@@ -2020,7 +2020,7 @@ export const translations = {
             },
             deleteDialog: {
                 title: 'Confirm Deletion',
-                description: 'Are you sure you want to delete client <strong>{name}</strong>?',
+                description: 'Are you sure you want to delete client {name}?',
                 warning: 'This action cannot be undone. All client data will be permanently removed.',
                 deleting: 'Deleting...',
                 confirm: 'Delete',

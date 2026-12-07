@@ -1,5 +1,30 @@
 // lib/export-utils.ts
 
+export function escapeHtml(value: unknown): string {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+}
+
+// Formula guard applies to strings only, so numeric fields (e.g. -12.5) stay numeric.
+export function escapeCSV(value: unknown): string {
+  if (value === null || value === undefined) return ''
+  let s = String(value)
+  let quote = false
+  if (typeof value === 'string' && /^[=+\-@\t\r]/.test(s)) {
+    s = "'" + s
+    quote = true
+  }
+  if (/["\n\r,]/.test(s)) {
+    s = s.replace(/"/g, '""')
+    quote = true
+  }
+  return quote ? `"${s}"` : s
+}
+
 // Export to Excel (CSV format)
 export function exportToExcel(data: any[], filename: string) {
   if (!data || data.length === 0) return
@@ -9,19 +34,11 @@ export function exportToExcel(data: any[], filename: string) {
 
   // Create CSV content
   const csvContent = [
-    headers.join(','),
+    headers.map(escapeCSV).join(','),
     ...data.map(row =>
       headers.map(header => {
         const value = row[header]
-        // Handle nested objects
-        if (typeof value === 'object' && value !== null) {
-          return `"${JSON.stringify(value).replace(/"/g, '""')}"`
-        }
-        // Handle strings with commas
-        if (typeof value === 'string' && value.includes(',')) {
-          return `"${value}"`
-        }
-        return value ?? ''
+        return escapeCSV(typeof value === 'object' && value !== null ? JSON.stringify(value) : value)
       }).join(',')
     )
   ].join('\n')
@@ -54,7 +71,7 @@ export function exportToPDF(options: {
     <!DOCTYPE html>
     <html>
     <head>
-      <title>${title}</title>
+      <title>${escapeHtml(title)}</title>
       <style>
         body { 
           font-family: Arial, sans-serif; 
@@ -116,25 +133,25 @@ export function exportToPDF(options: {
       </style>
     </head>
     <body>
-      <h1>${title}</h1>
+      <h1>${escapeHtml(title)}</h1>
       <p class="meta">
         Gerado em: ${new Date().toLocaleDateString('pt-BR')}
-        ${period ? ` | Período: ${period}` : ''}
+        ${period ? ` | Período: ${escapeHtml(period)}` : ''}
       </p>
       
       ${summary ? `
         <div class="summary">
           <div class="summary-card">
             <label>Total</label>
-            <value>$${summary.total?.toFixed(2) || 0}</value>
+            <value>$${escapeHtml(summary.total?.toFixed(2) || 0)}</value>
           </div>
           <div class="summary-card">
             <label>Média</label>
-            <value>$${summary.average?.toFixed(2) || 0}</value>
+            <value>$${escapeHtml(summary.average?.toFixed(2) || 0)}</value>
           </div>
           <div class="summary-card">
             <label>Transações</label>
-            <value>${summary.count || 0}</value>
+            <value>${escapeHtml(summary.count || 0)}</value>
           </div>
         </div>
       ` : ''}
@@ -143,7 +160,7 @@ export function exportToPDF(options: {
         <table>
           <thead>
             <tr>
-              ${Object.keys(data[0]).map(key => `<th>${key}</th>`).join('')}
+              ${Object.keys(data[0]).map(key => `<th>${escapeHtml(key)}</th>`).join('')}
             </tr>
           </thead>
           <tbody>
@@ -151,9 +168,9 @@ export function exportToPDF(options: {
               <tr>
                 ${Object.values(row).map(val => {
     if (typeof val === 'object' && val !== null) {
-      return `<td>${(val as any).nome || JSON.stringify(val)}</td>`
+      return `<td>${escapeHtml((val as any).nome || JSON.stringify(val))}</td>`
     }
-    return `<td>${val ?? '-'}</td>`
+    return `<td>${escapeHtml(val ?? '-')}</td>`
   }).join('')}
               </tr>
             `).join('')}

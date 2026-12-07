@@ -348,7 +348,9 @@ export function ClientsTable({ clients, isLoading, onRefresh }: ClientsTableProp
                     <DialogHeader>
                         <DialogTitle>{clientsT.deleteDialog.title}</DialogTitle>
                         <DialogDescription>
-                            <span dangerouslySetInnerHTML={{ __html: clientsT.deleteDialog.description.replace('{name}', deletingClient?.nome || '') }} />
+                            {clientsT.deleteDialog.description.split('{name}')[0]}
+                            <strong>{deletingClient?.nome}</strong>
+                            {clientsT.deleteDialog.description.split('{name}')[1]}
                             <br /><br />
                             {clientsT.deleteDialog.warning}
                         </DialogDescription>
