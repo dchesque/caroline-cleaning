@@ -117,7 +117,7 @@ function buildHashedUserData(userData: UserData | undefined, clientIp: string, u
     if (userData?.external_id) hashed.external_id = [hashData(userData.external_id)]
     if (userData?.fbc) hashed.fbc = userData.fbc
     if (userData?.fbp) hashed.fbp = userData.fbp
-    if (clientIp && clientIp !== '0.0.0.0') hashed.client_ip_address = clientIp
+    if (clientIp && clientIp !== '0.0.0.0' && clientIp !== 'unknown') hashed.client_ip_address = clientIp
     if (userAgent) hashed.client_user_agent = userAgent
     return hashed
 }

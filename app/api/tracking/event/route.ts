@@ -53,10 +53,7 @@ export async function POST(request: NextRequest) {
             );
         }
 
-        const clientIp =
-            request.headers.get('x-forwarded-for')?.split(',')[0] ||
-            request.headers.get('x-real-ip') ||
-            '0.0.0.0';
+        const clientIp = getClientIp(request);
         const userAgent = request.headers.get('user-agent') || '';
         const referrer = request.headers.get('referer') || undefined;
 

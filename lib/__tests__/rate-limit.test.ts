@@ -1,0 +1,59 @@
+import { checkRateLimit, getClientIp } from '../rate-limit'
+
+const req = (headers: Record<string, string>) => new Request('http://localhost/', { headers })
+
+describe('getClientIp', () => {
+  const saved = { TRUST_PROXY: process.env.TRUST_PROXY, VERCEL: process.env.VERCEL }
+
+  beforeEach(() => {
+    delete process.env.TRUST_PROXY
+    delete process.env.VERCEL
+  })
+
+  afterEach(() => {
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) delete process.env[k]
+      else process.env[k] = v
+    }
+  })
+
+  it('com TRUST_PROXY=1 usa x-real-ip', () => {
+    process.env.TRUST_PROXY = '1'
+    expect(getClientIp(req({ 'x-real-ip': '203.0.113.7' }))).toBe('203.0.113.7')
+  })
+
+  it('com TRUST_PROXY=1 usa o ULTIMO item de x-forwarded-for (os anteriores sao forjaveis)', () => {
+    process.env.TRUST_PROXY = '1'
+    expect(getClientIp(req({ 'x-forwarded-for': '1.1.1.1, 203.0.113.7' }))).toBe('203.0.113.7')
+  })
+
+  it('com VERCEL=1 tambem confia no proxy', () => {
+    process.env.VERCEL = '1'
+    expect(getClientIp(req({ 'x-real-ip': '203.0.113.7' }))).toBe('203.0.113.7')
+  })
+
+  it('cf-connecting-ip tem prioridade', () => {
+    process.env.TRUST_PROXY = '1'
+    expect(getClientIp(req({ 'cf-connecting-ip': '198.51.100.2', 'x-real-ip': '10.0.0.1' }))).toBe('198.51.100.2')
+  })
+
+  it('sem TRUST_PROXY ignora x-real-ip e x-forwarded-for', () => {
+    expect(getClientIp(req({ 'x-real-ip': '203.0.113.7' }))).toBe('unknown')
+    expect(getClientIp(req({ 'x-forwarded-for': '203.0.113.7' }))).toBe('unknown')
+  })
+
+  it('cabecalho vazio ou so com espacos conta como ausente', () => {
+    process.env.TRUST_PROXY = '1'
+    expect(getClientIp(req({ 'x-real-ip': '   ', 'x-forwarded-for': '1.1.1.1, 203.0.113.7' }))).toBe('203.0.113.7')
+    expect(getClientIp(req({ 'x-real-ip': ' ' }))).toBe('unknown')
+  })
+})
+
+describe('checkRateLimit', () => {
+  it('dois IPs diferentes nao dividem o balde', () => {
+    const config = { prefix: 'task9-test', limit: 1, windowMs: 1000 }
+    expect(checkRateLimit('a', config)).toBe(true)
+    expect(checkRateLimit('a', config)).toBe(false)
+    expect(checkRateLimit('b', config)).toBe(true)
+  })
+})

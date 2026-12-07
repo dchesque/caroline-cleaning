@@ -69,29 +69,22 @@ export const RATE_LIMITS = {
 /**
  * Helper: extract client IP from request headers.
  *
- * Only trusts headers set by known-good infrastructure:
- *   - `cf-connecting-ip` from Cloudflare (trusted end-to-end)
- *   - On Vercel, `x-real-ip` and the first hop of `x-forwarded-for`
- *
- * Off Vercel / without Cloudflare, `x-forwarded-for` and `x-real-ip` are
- * client-controlled and cannot be trusted for rate-limiting, so we fall
- * back to `'unknown'`. In local development this means every caller
- * shares a single `'unknown'` rate-limit bucket, which is acceptable
- * because there is no attacker to spoof against.
+ * Order: `cf-connecting-ip` (Cloudflare), then, only when the app is behind a
+ * proxy we control (`TRUST_PROXY=1`, e.g. Easypanel, or `VERCEL=1`): `x-real-ip`,
+ * then the LAST `x-forwarded-for` item (the one our proxy appended; earlier
+ * items are client-supplied and forgeable). Otherwise `'unknown'`.
  */
 export function getClientIp(request: Request): string {
-  // Cloudflare sets this and is trusted end-to-end
-  const cf = request.headers.get('cf-connecting-ip')
+  const header = (name: string) => request.headers.get(name)?.trim() || ''
+
+  const cf = header('cf-connecting-ip')
   if (cf) return cf
 
-  // On Vercel, x-real-ip is set by the platform and trustworthy.
-  // Off Vercel, x-real-ip and x-forwarded-for are client-controlled
-  // and cannot be trusted for rate-limiting.
-  if (process.env.VERCEL === '1') {
-    const real = request.headers.get('x-real-ip')
+  if (process.env.TRUST_PROXY === '1' || process.env.VERCEL === '1') {
+    const real = header('x-real-ip')
     if (real) return real
-    const xff = request.headers.get('x-forwarded-for')
-    if (xff) return xff.split(',')[0]?.trim() || 'unknown'
+    const last = header('x-forwarded-for').split(',').pop()?.trim()
+    if (last) return last
   }
 
   return 'unknown'

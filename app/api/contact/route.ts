@@ -28,8 +28,7 @@ export async function POST(request: NextRequest) {
 
         // Capturar informações adicionais (hash IP for privacy)
         const userAgent = request.headers.get('user-agent') || null
-        const rawIp = request.headers.get('x-forwarded-for')?.split(',')[0] || null
-        const ipAddress = rawIp ? hashData(rawIp).substring(0, 16) : null
+        const ipAddress = ip !== 'unknown' ? hashData(ip).substring(0, 16) : null
 
         const { data, error } = await supabase
             .from('contact_leads')
