@@ -1,6 +1,7 @@
 // lib/ai/state-machine/validators.ts
 // Helper functions for validation and normalization
 import { formatPhoneUS } from '@/lib/formatters'
+import { todayNY } from '@/lib/utils'
 
 /**
  * Extract a US phone number from free text using regex.
@@ -11,9 +12,9 @@ export function extractPhoneFromText(text: string): string | null {
   if (!text) return null
   // Match +1XXXXXXXXXX, 1XXXXXXXXXX, (XXX) XXX-XXXX, XXX-XXX-XXXX, XXXXXXXXXX
   const patterns = [
-    /\+?1[-.\s]?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}/,
-    /\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}/,
-    /\b\d{10,11}\b/,
+    /(?<!\d)\+?1[-.\s]?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}(?!\d)/,
+    /(?<!\d)\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}(?!\d)/,
+    /(?<!\d)\d{10,11}(?!\d)/,
   ]
   for (const pattern of patterns) {
     const match = text.match(pattern)
@@ -45,10 +46,7 @@ export function extractZipFromAddress(address: string): string | null {
  * Check if a date string (YYYY-MM-DD) is in the future compared to today in NY timezone.
  */
 export function isFutureDate(dateStr: string): boolean {
-  const nowStr = new Date().toLocaleString('en-US', { timeZone: 'America/New_York' })
-  const now = new Date(nowStr)
-  const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
-  return dateStr >= todayStr
+  return dateStr >= todayNY()
 }
 
 /**

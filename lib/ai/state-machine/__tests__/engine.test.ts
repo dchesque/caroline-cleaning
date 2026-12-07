@@ -1,7 +1,7 @@
 // lib/ai/state-machine/__tests__/engine.test.ts
 // Unit tests for the CarolStateMachine engine
 
-import { CarolStateMachine } from '../engine'
+import { CarolStateMachine, MAX_AUTO_TRANSITIONS, TECHNICAL_ISSUE } from '../engine'
 import type { SessionContext } from '../types'
 import type { CarolServices } from '@/lib/services/carol-services'
 import type { CarolLLM } from '@/lib/ai/llm'
@@ -303,7 +303,7 @@ describe('CarolStateMachine', () => {
   })
 
   describe('process() — MAX_AUTO_TRANSITIONS guard', () => {
-    it('breaks the silent chain after 5 iterations and does not loop forever', async () => {
+    it('breaks the silent chain after MAX_AUTO_TRANSITIONS iterations and does not loop forever', async () => {
       const services = makeServices()
       const llm = makeLlm()
       const engine = new CarolStateMachine(services, llm)
@@ -322,9 +322,8 @@ describe('CarolStateMachine', () => {
       // Should resolve without infinite recursion
       const result = await engine.process('hi', 'session-maxloop')
 
-      // silentHandler was called at most MAX_AUTO_TRANSITIONS + 1 times
-      // (1 initial + up to 5 auto-transitions = 6 total at most)
-      expect(silentHandler.mock.calls.length).toBeLessThanOrEqual(6)
+      // 1 initial + up to MAX_AUTO_TRANSITIONS auto-transitions
+      expect(silentHandler.mock.calls.length).toBeLessThanOrEqual(MAX_AUTO_TRANSITIONS + 1)
       // The engine should still return a valid result
       expect(result).toHaveProperty('state')
       expect(result).toHaveProperty('response')
@@ -353,7 +352,7 @@ describe('CarolStateMachine', () => {
 
       const result = await engine.process('hi', 'session-throw')
 
-      expect(result.response).toMatch(/unexpected issue/i)
+      expect(result.response).toBe(TECHNICAL_ISSUE)
       expect(result.state).toBe('GREETING')
     })
 
@@ -373,25 +372,37 @@ describe('CarolStateMachine', () => {
 
       const result = await engine.process('hi', 'session-silent-throw')
 
-      // Should still return the response accumulated before the error
-      expect(result.response).toBe('Checking…')
-      // State should reflect the last successful context update (LOOKUP_CUSTOMER was set
-      // when GREETING completed its transition, before LOOKUP_CUSTOMER ran)
+      // Earlier replies are kept, followed by the technical-issue reply
+      expect(result.response).toBe(`Checking…
+
+${TECHNICAL_ISSUE}`)
+      // Saved state is the failing handler's, so the next message repeats it
       expect(result.state).toBe('LOOKUP_CUSTOMER')
     })
 
-    it('still persists session and messages even when handler throws', async () => {
+    it('never returns an empty response when a chained handler throws', async () => {
       const services = makeServices()
-      const llm = makeLlm()
-      const engine = new CarolStateMachine(services, llm)
+      const engine = new CarolStateMachine(services, makeLlm())
+      engine.registerHandler('GREETING', jest.fn().mockResolvedValue({
+        nextState: 'LOOKUP_CUSTOMER', response: '', silent: true,
+      }))
+      engine.registerHandler('LOOKUP_CUSTOMER', jest.fn().mockRejectedValue(new Error('boom')))
 
+      const result = await engine.process('hi', 'session-chain-throw')
+
+      expect(result.response).toContain(TECHNICAL_ISSUE)
+      expect(result.state).toBe('LOOKUP_CUSTOMER')
+      expect((services.updateSession as jest.Mock).mock.calls[0][1].state).toBe('LOOKUP_CUSTOMER')
+    })
+
+    it('persists the session when the first handler throws', async () => {
+      const services = makeServices()
+      const engine = new CarolStateMachine(services, makeLlm())
       engine.registerHandler('GREETING', jest.fn().mockRejectedValue(new Error('oops')))
 
       await engine.process('hi', 'session-persist-on-error')
 
-      // When the primary handler throws, we return early before persist — this is by design.
-      // The test just asserts the process resolves without throwing.
-      // (updateSession is NOT called in the error path — that's the current engine behaviour)
+      expect((services.updateSession as jest.Mock).mock.calls[0][1].state).toBe('GREETING')
     })
 
     it('still returns a response when updateSession fails', async () => {
@@ -430,6 +441,45 @@ describe('CarolStateMachine', () => {
       expect(firstHandler).not.toHaveBeenCalled()
       expect(secondHandler).toHaveBeenCalledTimes(1)
       expect(result.response).toBe('Second')
+    })
+  })
+
+  describe('process() — per-session ordering', () => {
+    function slowEngine(order: string[], delays: Record<string, number>) {
+      const services = makeServices()
+      const engine = new CarolStateMachine(services, makeLlm())
+      engine.registerHandler('GREETING', async (msg: string) => {
+        order.push(`start${msg}`)
+        await new Promise((r) => setTimeout(r, delays[msg] ?? 0))
+        order.push(`end${msg}`)
+        return { nextState: 'GREETING', response: `r${msg}` }
+      })
+      return engine
+    }
+
+    it('processes two messages of the same session one after the other', async () => {
+      const order: string[] = []
+      const engine = slowEngine(order, { '1': 30 })
+      await Promise.all([engine.process('1', 'same'), engine.process('2', 'same')])
+      expect(order).toEqual(['start1', 'end1', 'start2', 'end2'])
+    })
+
+    it('different sessions do not wait for each other', async () => {
+      const order: string[] = []
+      const engine = slowEngine(order, { '1': 30 })
+      await Promise.all([engine.process('1', 'a'), engine.process('2', 'b')])
+      expect(order).toEqual(['start1', 'start2', 'end2', 'end1'])
+    })
+
+    it('a rejected turn does not block the next message of the session', async () => {
+      const services = makeServices()
+      ;(services.getSession as jest.Mock).mockRejectedValueOnce(new Error('db down'))
+      const engine = new CarolStateMachine(services, makeLlm())
+      engine.registerHandler('GREETING', jest.fn().mockResolvedValue({ nextState: 'GREETING', response: 'ok' }))
+      const first = engine.process('1', 'rej')
+      const second = engine.process('2', 'rej')
+      await expect(first).rejects.toThrow('db down')
+      await expect(second).resolves.toMatchObject({ response: 'ok' })
     })
   })
 })

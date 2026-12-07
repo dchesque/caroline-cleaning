@@ -17,3 +17,13 @@ export function formatCurrency(value: number) {
 export function formatDate(date: string | Date, formatStr: string = "dd/MM/yyyy") {
   return format(new Date(date), formatStr, { locale: ptBR })
 }
+
+/** Today's date (YYYY-MM-DD) in the business time zone, America/New_York. */
+export function todayNY(now: Date = new Date()): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/New_York',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(now)
+}

@@ -1,11 +1,10 @@
 // lib/ai/state-machine/handlers/customer.ts
 
 import type { StateHandler } from '../types'
+import { MAX_COLLECTION_RETRIES } from '../types'
 import { extractZipFromAddress, getDurationForService } from '../validators'
 import { routeByIntent } from './guardrail'
 import { fireServerConversion } from '@/lib/tracking/server'
-
-const MAX_COLLECTION_RETRIES = 5
 
 /**
  * NEW_CUSTOMER_NAME: Extract the customer's name from their message.

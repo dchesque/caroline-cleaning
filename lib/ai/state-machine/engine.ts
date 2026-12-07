@@ -16,18 +16,25 @@ export interface ProcessingMetrics {
 }
 
 /** Maximum number of silent (auto) transitions before forcing a stop. */
-const MAX_AUTO_TRANSITIONS = 10
+export const MAX_AUTO_TRANSITIONS = 10
+
+/** Reply sent when a handler fails or times out; never send an empty reply. */
+export const TECHNICAL_ISSUE = 'Sorry, I had a technical hiccup. Could you send that again?'
+
+// shortcut: in-memory queue, valid for one server process; move to a DB lock if the app ever runs on more than one instance
+const sessionQueue = new Map<string, Promise<unknown>>()
 
 /** Maximum time (ms) a single handler is allowed to run before being aborted. */
 const HANDLER_TIMEOUT_MS = 30_000
 
 function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
   return Promise.race([
     promise,
-    new Promise<never>((_, reject) =>
-      setTimeout(() => reject(new Error(`Handler timeout: ${label} exceeded ${ms}ms`)), ms)
-    ),
-  ])
+    new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`Handler timeout: ${label} exceeded ${ms}ms`)), ms)
+    }),
+  ]).finally(() => clearTimeout(timer))
 }
 
 /** All valid CarolState values for runtime validation. */
@@ -57,6 +64,8 @@ function validateState(state: string | undefined | null, sessionId: string): Car
   })
   return 'GREETING'
 }
+
+type ProcessResult = Awaited<ReturnType<CarolStateMachine['processTurn']>>
 
 export class CarolStateMachine {
   private handlers: Map<CarolState, StateHandler>
@@ -91,7 +100,24 @@ export class CarolStateMachine {
    * 5. Persist context and messages.
    * 6. Return the final response and state.
    */
-  async process(
+  process(
+    message: string,
+    sessionId: string,
+    browserContext?: BrowserContext,
+  ): Promise<ProcessResult> {
+    // Messages of one session run one after another; a failed turn does not block the next.
+    const run = (sessionQueue.get(sessionId) ?? Promise.resolve())
+      .catch(() => undefined)
+      .then(() => this.processTurn(message, sessionId, browserContext))
+    sessionQueue.set(sessionId, run)
+    const cleanup = () => {
+      if (sessionQueue.get(sessionId) === run) sessionQueue.delete(sessionId)
+    }
+    run.then(cleanup, cleanup)
+    return run
+  }
+
+  private async processTurn(
     message: string,
     sessionId: string,
     browserContext?: BrowserContext,
@@ -202,7 +228,8 @@ export class CarolStateMachine {
       messagePreview: message.substring(0, 80),
     })
 
-    let result: HandlerResult
+    let result: HandlerResult | null = null
+    const responses: string[] = []
     const handlerStartTime = Date.now()
     try {
       result = await withTimeout(
@@ -215,62 +242,30 @@ export class CarolStateMachine {
         duration_ms: Date.now() - handlerStartTime,
       })
     } catch (err) {
-      const durationMs = Date.now() - handlerStartTime
       metrics.handlersExecuted.push({
         handler: `${currentState}Handler`,
-        duration_ms: durationMs,
+        duration_ms: Date.now() - handlerStartTime,
       })
       const errorMessage = err instanceof Error ? err.message : String(err)
-      logger.error('Handler threw an error', {
-        state: currentState,
-        sessionId,
-        error: errorMessage,
-      })
-      metrics.errors.push({
-        type: 'error',
-        message: errorMessage,
-        state: currentState,
-      })
-      metrics.contextSnapshot = {
-        cliente_id: context.cliente_id,
-        cliente_nome: context.cliente_nome,
-        cliente_telefone: context.cliente_telefone,
-        service_type: context.service_type,
-        selected_date: context.selected_date,
-        selected_time: context.selected_time,
-        state: context.state,
-      }
-      try {
-        await this.services.updateSession(sessionId, { ...context, state: currentState });
-      } catch (persistError) {
-        logger.error('[engine] Failed to persist context after handler error', { error: persistError instanceof Error ? persistError.message : String(persistError) });
-      }
-      return {
-        response: "I'm sorry, I ran into an unexpected issue. Could you say that again?",
-        state: currentState,
-        state_before: stateBefore,
-        metrics,
-        cliente_id: context.cliente_id || undefined,
-      }
+      logger.error('Handler threw an error', { state: currentState, sessionId, error: errorMessage })
+      metrics.errors.push({ type: 'error', message: errorMessage, state: currentState })
+      responses.push(TECHNICAL_ISSUE)
     }
 
-    // Track extracted data from contextUpdates
-    if (result.contextUpdates) {
-      metrics.extractedData = { ...metrics.extractedData, ...result.contextUpdates }
-    }
-
-    // 3. Apply context updates & transition
-    context = this.applyTransition(context, result)
-
-    // Collect responses (may accumulate across silent transitions)
-    const responses: string[] = []
-    if (result.response) {
-      responses.push(result.response)
+    // 3. Apply context updates & transition (a failed handler keeps its own state)
+    if (result) {
+      if (result.contextUpdates) {
+        metrics.extractedData = { ...metrics.extractedData, ...result.contextUpdates }
+      }
+      context = this.applyTransition(context, result)
+      if (result.response) {
+        responses.push(result.response)
+      }
     }
 
     // 4. Chain silent (auto) transitions
     let autoTransitions = 0
-    while (result.silent && autoTransitions < MAX_AUTO_TRANSITIONS) {
+    while (result?.silent && autoTransitions < MAX_AUTO_TRANSITIONS) {
       autoTransitions++
       const nextState = result.nextState
 
@@ -327,6 +322,8 @@ export class CarolStateMachine {
           message: errorMessage,
           state: nextState,
         })
+        responses.push(TECHNICAL_ISSUE)
+        result = null
         break
       }
 

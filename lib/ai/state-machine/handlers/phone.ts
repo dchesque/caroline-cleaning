@@ -1,9 +1,8 @@
 // lib/ai/state-machine/handlers/phone.ts
 
 import type { StateHandler } from '../types'
+import { MAX_COLLECTION_RETRIES } from '../types'
 import { normalizePhone, formatPhone, extractPhoneFromText } from '../validators'
-
-const MAX_COLLECTION_RETRIES = 5
 
 /**
  * COLLECT_PHONE: Extract and validate a US phone number from the message.

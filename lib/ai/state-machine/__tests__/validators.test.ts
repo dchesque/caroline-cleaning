@@ -5,6 +5,7 @@ import {
   normalizePhone,
   formatPhone,
   extractZipFromAddress,
+  extractPhoneFromText,
   isFutureDate,
   isSunday,
   getDurationForService,
@@ -85,6 +86,14 @@ describe('formatPhone', () => {
     // area code, prefix, line
     const result = formatPhone('2025551234')
     expect(result).toBe('(202) 555-1234')
+  })
+})
+
+describe('extractPhoneFromText', () => {
+  it('finds a phone in text but not inside a longer digit run', () => {
+    expect(extractPhoneFromText('call 704-555-1234 please')).toBe('704-555-1234')
+    expect(extractPhoneFromText('order 12345678901234567')).toBeNull()
+    expect(extractPhoneFromText('card 4111111111111111')).toBeNull()
   })
 })
 

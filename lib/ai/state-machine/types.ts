@@ -7,6 +7,9 @@ import { CarolLLM } from '../llm'
 // Re-export SessionContext so consumers can import from one place
 export type { SessionContext, SlotInfo }
 
+/** Tries on the same collection step before Carol offers a call back. */
+export const MAX_COLLECTION_RETRIES = 3
+
 // ═══════════════════════════════════════════
 // STATES
 // ═══════════════════════════════════════════

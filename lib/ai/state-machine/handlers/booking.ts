@@ -1,10 +1,9 @@
 // lib/ai/state-machine/handlers/booking.ts
 
 import type { StateHandler } from '../types'
+import { MAX_COLLECTION_RETRIES } from '../types'
 import { isFutureDate, isSunday, getDurationForService } from '../validators'
 import { fireServerConversion } from '@/lib/tracking/server'
-
-const MAX_COLLECTION_RETRIES = 5
 
 /**
  * CONFIRM_ADDRESS: Show the customer's current address and ask if it's still correct.
