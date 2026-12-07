@@ -2,10 +2,17 @@
 --
 -- What it does, in one transaction (any failed check rolls everything back):
 --   1. every view in public gets security_invoker = true (the caller's RLS applies);
---   2. every table in public gets RLS enabled;
+--   2. every table in public gets RLS enabled; a table that had RLS off and no policy at all
+--      also gets an admin-only policy (admin_all_<table>), so admin screens keep working;
 --   3. every policy in public that is not admin-only is dropped and recreated as
 --      public.is_admin(), role authenticated. Survivors: the anonymous SELECTs in the
 --      WHITELIST below and the user's own row on user_profiles (auth.uid() = id).
+--
+-- HOW TO APPLY
+--   1. Dry run with psql: replace the final "COMMIT;" with "ROLLBACK;" and run the file. Nothing is saved.
+--   2. Read every NOTICE, above all "RLS enabled" and "no policy: ... reachable only with the service-role key"
+--      (a table with no policy returns 0 rows to the admin panel, with no error).
+--   3. Put "COMMIT;" back and run it for real.
 --
 -- PREREQUISITES (code that must be on the service-role client before applying)
 --   app/api/contact/route.ts:24,32                      INSERT contact_leads with the anon server client
@@ -78,7 +85,9 @@ END $$;
 
 -- 2. RLS on every table.
 DO $$
-DECLARE r record;
+DECLARE
+  r record;
+  pol text;
 BEGIN
   FOR r IN
     SELECT tablename FROM pg_tables
@@ -86,7 +95,18 @@ BEGIN
     ORDER BY tablename
   LOOP
     EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', r.tablename);
-    RAISE NOTICE 'RLS enabled: public.%', r.tablename;
+    IF EXISTS (SELECT 1 FROM pg_policies p
+               WHERE p.schemaname = 'public' AND p.tablename = r.tablename) THEN
+      RAISE NOTICE 'RLS enabled: public.%', r.tablename;
+    ELSE
+      -- Open through grants until now, so an admin screen may depend on it: admin-only is the closed equivalent.
+      -- Without a policy the admin would read 0 rows with no error. Tables that already had RLS on are not touched here.
+      pol := left('admin_all_' || r.tablename, 63);
+      EXECUTE format('DROP POLICY IF EXISTS %I ON public.%I', pol, r.tablename);
+      EXECUTE format('CREATE POLICY %I ON public.%I FOR ALL TO authenticated '
+                     || 'USING (public.is_admin()) WITH CHECK (public.is_admin())', pol, r.tablename);
+      RAISE NOTICE 'RLS enabled + admin policy created on public.% ("%")', r.tablename, pol;
+    END IF;
   END LOOP;
 END $$;
 
