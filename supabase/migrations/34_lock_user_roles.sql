@@ -40,6 +40,13 @@ DO $$ BEGIN
          'perfil deixou de ser editavel';
   ASSERT has_column_privilege('authenticated','public.user_profiles','last_login_at','UPDATE'),
          'last_login_at deixou de ser editavel';
+  ASSERT (SELECT bool_and(has_column_privilege('authenticated','public.user_profiles',c,'UPDATE'))
+          FROM unnest(ARRAY['full_name','phone','avatar_url','language','theme','email_notifications',
+                            'push_notifications','sms_notifications','notification_types','last_login_at']) AS c),
+         'authenticated perdeu UPDATE em alguma coluna editavel do perfil';
+  ASSERT (SELECT bool_and(has_column_privilege('authenticated','public.user_profiles',c,'INSERT'))
+          FROM unnest(ARRAY['id','full_name']) AS c),
+         'authenticated perdeu INSERT em id/full_name (fallback de GET /api/profile)';
   ASSERT NOT has_column_privilege('authenticated','public.user_profiles','role','INSERT'),
          'authenticated ainda insere role';
   ASSERT NOT has_column_privilege('anon','public.user_profiles','role','INSERT'),
