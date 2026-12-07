@@ -38,6 +38,25 @@ export function ConvertToClientModal({ lead, open, onOpenChange, onConverted }: 
   const [checkedDuplicate, setCheckedDuplicate] = useState(false)
   const supabase = createClient()
 
+  // One lookup for banner and click: another live client with the same phone, oldest first
+  const findExisting = async (l: UnifiedLead) => {
+    const phone = normalizePhone(l.telefone)
+    if (!phone) return { data: null, error: null }
+    let q = supabase
+      .from('clientes')
+      .select('id, nome, cidade')
+      .eq('telefone', phone)
+      .is('deleted_at', null)
+    if (l.source === 'chat') q = q.neq('id', l.id)
+    return q.order('created_at', { ascending: true }).limit(1).maybeSingle()
+  }
+
+  // An UPDATE matching no row returns no error (RLS, row gone): treat as failure
+  const mustHit = ({ data, error }: { data: { id: string }[] | null; error: unknown }) => {
+    if (error) throw error
+    if (!data || data.length === 0) throw new Error('No row updated')
+  }
+
   // Reset state when modal closes
   useEffect(() => {
     if (!open) {
@@ -51,28 +70,13 @@ export function ConvertToClientModal({ lead, open, onOpenChange, onConverted }: 
     async function checkDuplicate() {
       if (!lead || !open || checkedDuplicate) return
 
-      const normalizedPhone = normalizePhone(lead.telefone)
-      if (!normalizedPhone) {
-        setCheckedDuplicate(true)
-        return
-      }
-      const { data } = await supabase
-        .from('clientes')
-        .select('id, nome, status')
-        .eq('telefone', normalizedPhone)
-        .in('status', ['ativo', 'inativo', 'pausado', 'cancelado'])
-        .is('deleted_at', null)
-        .limit(1)
-        .maybeSingle()
-
-      if (data) {
-        setExistingClient(data)
-      }
+      const { data } = await findExisting(lead)
+      if (data) setExistingClient(data)
       setCheckedDuplicate(true)
     }
 
     checkDuplicate()
-  }, [lead, open, checkedDuplicate, supabase])
+  }, [lead, open, checkedDuplicate, supabase]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleConvert = async () => {
     if (!lead) return
@@ -82,18 +86,18 @@ export function ConvertToClientModal({ lead, open, onOpenChange, onConverted }: 
     try {
       let clientId: string
 
-      const linkFormLead = async (id: string) => {
-        const { error } = await supabase
-          .from('contact_leads')
-          .update({ status: 'convertido', cliente_id: id })
-          .eq('id', lead.id)
-        if (error) throw error
-      }
+      const { data: existing, error: lookupError } = await findExisting(lead)
+      if (lookupError) throw lookupError
 
-      if (lead.source === 'chat') {
+      if (existing) {
+        // Existing client wins: reactivate it, fill only empty fields, leave the lead's own row alone
+        const patch: Record<string, unknown> = { status: 'ativo' }
+        if (!existing.cidade && lead.cidade) patch.cidade = lead.cidade
+        mustHit(await supabase.from('clientes').update(patch).eq('id', existing.id).select('id'))
+        clientId = existing.id
+      } else if (lead.source === 'chat') {
         // Chat lead already is a row in clientes: just promote it
-        const { error } = await supabase.from('clientes').update({ status: 'ativo' }).eq('id', lead.id)
-        if (error) throw error
+        mustHit(await supabase.from('clientes').update({ status: 'ativo' }).eq('id', lead.id).select('id'))
         clientId = lead.id
       } else {
         const normalizedPhone = normalizePhone(lead.telefone)
@@ -101,41 +105,29 @@ export function ConvertToClientModal({ lead, open, onOpenChange, onConverted }: 
           toast.error(leadsT.conversion?.invalidPhone || 'Telefone inválido')
           return
         }
-
-        // Re-check at click time (the on-open check may be stale or still running)
-        const { data: existing, error: lookupError } = await supabase
+        const { data, error } = await supabase
           .from('clientes')
-          .select('id, cidade')
-          .eq('telefone', normalizedPhone)
-          .is('deleted_at', null)
-          .limit(1)
-          .maybeSingle()
-        if (lookupError) throw lookupError
+          .insert({
+            nome: lead.nome,
+            telefone: normalizedPhone,
+            cidade: lead.cidade,
+            origem: 'website',
+            status: 'ativo'
+          })
+          .select('id')
+          .single()
+        if (error || !data) throw error ?? new Error('Failed to create client')
+        clientId = data.id
+      }
 
-        if (existing) {
-          // Reactivate; fill only empty fields, never overwrite
-          const patch: Record<string, unknown> = { status: 'ativo' }
-          if (!existing.cidade && lead.cidade) patch.cidade = lead.cidade
-          const { error } = await supabase.from('clientes').update(patch).eq('id', existing.id)
-          if (error) throw error
-          clientId = existing.id
-        } else {
-          const { data, error } = await supabase
-            .from('clientes')
-            .insert({
-              nome: lead.nome,
-              telefone: normalizedPhone,
-              cidade: lead.cidade,
-              origem: 'website',
-              status: 'ativo'
-            })
+      if (lead.source === 'form') {
+        mustHit(
+          await supabase
+            .from('contact_leads')
+            .update({ status: 'convertido', cliente_id: clientId })
+            .eq('id', lead.id)
             .select('id')
-            .single()
-          if (error || !data) throw error ?? new Error('Failed to create client')
-          clientId = data.id
-        }
-
-        await linkFormLead(clientId)
+        )
       }
 
       toast.success(leadsT.conversion?.success || 'Lead convertido com sucesso!')

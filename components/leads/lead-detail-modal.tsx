@@ -66,6 +66,12 @@ export function LeadDetailModal({ lead, open, onOpenChange, onLeadUpdated, onCon
   const router = useRouter()
   const supabase = createClient()
 
+  // An UPDATE matching no row returns no error (RLS, row gone): treat as failure
+  const mustHit = ({ data, error }: { data: { id: string }[] | null; error: unknown }) => {
+    if (error) throw error
+    if (!data || data.length === 0) throw new Error('No row updated')
+  }
+
   if (!lead) return null
 
   const getStatusLabel = (status: string) => {
@@ -103,11 +109,11 @@ export function LeadDetailModal({ lead, open, onOpenChange, onLeadUpdated, onCon
         updateData.status = newStatus === 'novo' ? 'lead' : newStatus === 'convertido' ? 'ativo' : newStatus
       }
 
-      const { error } = await supabase
+      mustHit(await supabase
         .from(lead.source === 'chat' ? 'clientes' : 'contact_leads')
         .update(updateData)
         .eq('id', lead.id)
-      if (error) throw error
+        .select('id'))
 
       toast.success(leadsT.success?.statusUpdated || 'Status atualizado')
       onLeadUpdated()
@@ -134,11 +140,11 @@ export function LeadDetailModal({ lead, open, onOpenChange, onLeadUpdated, onCon
         data_retorno: returnDate
       }
 
-      const { error } = await supabase
+      mustHit(await supabase
         .from(lead.source === 'chat' ? 'clientes' : 'contact_leads')
         .update(updateData)
         .eq('id', lead.id)
-      if (error) throw error
+        .select('id'))
 
       toast.success('Lead marcado para retorno')
       onLeadUpdated()
@@ -157,10 +163,9 @@ export function LeadDetailModal({ lead, open, onOpenChange, onLeadUpdated, onCon
     setIsSaving(true)
 
     try {
-      const { error } = lead.source === 'chat'
-        ? await supabase.from('clientes').update({ notas_internas: notes }).eq('id', lead.id)
-        : await supabase.from('contact_leads').update({ notas: notes }).eq('id', lead.id)
-      if (error) throw error
+      mustHit(lead.source === 'chat'
+        ? await supabase.from('clientes').update({ notas_internas: notes }).eq('id', lead.id).select('id')
+        : await supabase.from('contact_leads').update({ notas: notes }).eq('id', lead.id).select('id'))
 
       toast.success('Notas salvas')
       onLeadUpdated()
@@ -178,11 +183,11 @@ export function LeadDetailModal({ lead, open, onOpenChange, onLeadUpdated, onCon
     setIsDeleting(true)
 
     try {
-      const { error } = await supabase
+      mustHit(await supabase
         .from(lead.source === 'chat' ? 'clientes' : 'contact_leads')
         .update({ deleted_at: new Date().toISOString() })
         .eq('id', lead.id)
-      if (error) throw error
+        .select('id'))
 
       toast.success('Lead excluído')
       onLeadUpdated()
