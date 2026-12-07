@@ -16,13 +16,14 @@ import {
     MessageSquareText,
     ArrowUpRight,
     ArrowDownRight,
-    Download,
     RefreshCw,
     Zap,
     Loader2
 } from 'lucide-react'
 import { formatCurrency } from '@/lib/utils'
-import { getDateRange, toTimestampBounds } from '@/lib/date-range'
+import { toast } from 'sonner'
+import { getDateRange, toTimestampBounds, fetchRevenueTotal } from '@/lib/date-range'
+import { conversionRate, countLeadsAndConversions } from '@/lib/analytics'
 import { OverviewChart } from '@/components/analytics/overview-chart'
 import { ConversionFunnel } from '@/components/analytics/conversion-funnel'
 import { RecentActivity } from '@/components/analytics/recent-activity'
@@ -33,7 +34,7 @@ interface AnalyticsData {
     revenue: { current: number; change: number }
     clients: { new: number; change: number }
     appointments: { total: number; change: number }
-    chat: { sessions: number; conversions: number; conversionRate: number }
+    chat: { sessions: number; leads: number; conversions: number; conversionRate: number }
     funnel: any[]
 }
 
@@ -44,6 +45,7 @@ export default function AnalyticsPage() {
     const clientsT = t('clients')
     const [isLoading, setIsLoading] = useState(true)
     const [analytics, setAnalytics] = useState<AnalyticsData | null>(null)
+    const [loadError, setLoadError] = useState<string | null>(null)
     const supabase = createClient()
 
     const fetchData = async () => {
@@ -54,40 +56,27 @@ export default function AnalyticsPage() {
         const thisTs = toTimestampBounds(thisMonth)
         const lastTs = toTimestampBounds(lastMonth)
 
-        // Receita do mês atual
-        const { data: currentRevenue } = await supabase
-            .from('financeiro')
-            .select('valor')
-            .eq('tipo', 'receita')
-            .eq('status', 'pago')
-            .gte('data', thisMonth.start)
-            .lte('data', thisMonth.end)
-
-        // Receita do mês anterior
-        const { data: lastRevenue } = await supabase
-            .from('financeiro')
-            .select('valor')
-            .eq('tipo', 'receita')
-            .eq('status', 'pago')
-            .gte('data', lastMonth.start)
-            .lte('data', lastMonth.end)
+        const [currentRevenue, lastRevenue] = await Promise.all([
+            fetchRevenueTotal(supabase, 'month'),
+            fetchRevenueTotal(supabase, 'last_month'),
+        ])
 
         // Novos clientes este mês
-        const { count: newClients } = await supabase
+        const newClientsRes = await supabase
             .from('clientes')
             .select('*', { count: 'exact', head: true })
             .gte('created_at', thisTs.from)
             .lt('created_at', thisTs.to)
 
         // Novos clientes mês passado
-        const { count: lastNewClients } = await supabase
+        const lastNewClientsRes = await supabase
             .from('clientes')
             .select('*', { count: 'exact', head: true })
             .gte('created_at', lastTs.from)
             .lt('created_at', lastTs.to)
 
         // Agendamentos este mês
-        const { count: appointments } = await supabase
+        const appointmentsRes = await supabase
             .from('agendamentos')
             .select('*', { count: 'exact', head: true })
             .gte('data', thisMonth.start)
@@ -95,7 +84,7 @@ export default function AnalyticsPage() {
             .not('status', 'eq', 'cancelado')
 
         // Agendamentos mês passado
-        const { count: lastAppointments } = await supabase
+        const lastAppointmentsRes = await supabase
             .from('agendamentos')
             .select('*', { count: 'exact', head: true })
             .gte('data', lastMonth.start)
@@ -103,30 +92,36 @@ export default function AnalyticsPage() {
             .not('status', 'eq', 'cancelado')
 
         // Conversas do chat este mês
-        const { count: chatSessions } = await supabase
+        const chatSessionsRes = await supabase
             .from('chat_sessions')
             .select('*', { count: 'exact', head: true })
             .gte('created_at', thisTs.from)
             .lt('created_at', thisTs.to)
 
-        // Leads capturados
-        const { count: leads } = await supabase
-            .from('contact_leads')
-            .select('*', { count: 'exact', head: true })
-            .gte('created_at', thisTs.from)
-            .lt('created_at', thisTs.to)
+        let lead = { leads: 0, converted: 0 }
+        let leadError: string | null = null
+        try {
+            lead = await countLeadsAndConversions(supabase, thisMonth)
+        } catch (e) {
+            leadError = e instanceof Error ? e.message : String(e)
+        }
 
-        // Total de leads convertidos
-        const { count: convertedLeads } = await supabase
-            .from('clientes')
-            .select('*', { count: 'exact', head: true })
-            .eq('status', 'ativo')
-            .gte('created_at', thisTs.from)
-            .lt('created_at', thisTs.to)
+        const failure = currentRevenue.error || lastRevenue.error || leadError
+            || [newClientsRes, lastNewClientsRes, appointmentsRes, lastAppointmentsRes, chatSessionsRes].find(r => r.error)?.error?.message
+        if (failure) {
+            toast.error(failure)
+            setLoadError(failure)
+            setIsLoading(false)
+            return
+        }
+        setLoadError(null)
+        const newClients = newClientsRes.count, lastNewClients = lastNewClientsRes.count
+        const appointments = appointmentsRes.count, lastAppointments = lastAppointmentsRes.count
+        const chatSessions = chatSessionsRes.count
 
         // Calcular totais e variações
-        const totalCurrentRevenue = currentRevenue?.reduce((acc: number, r: any) => acc + r.valor, 0) || 0
-        const totalLastRevenue = lastRevenue?.reduce((acc: number, r: any) => acc + r.valor, 0) || 0
+        const totalCurrentRevenue = currentRevenue.total
+        const totalLastRevenue = lastRevenue.total
 
         const revenueChange = totalLastRevenue > 0
             ? ((totalCurrentRevenue - totalLastRevenue) / totalLastRevenue * 100)
@@ -155,14 +150,15 @@ export default function AnalyticsPage() {
             },
             chat: {
                 sessions: chatSessions || 0,
-                conversions: convertedLeads || 0,
-                conversionRate: chatSessions ? ((convertedLeads || 0) / chatSessions * 100) : 0
+                conversions: lead.converted,
+                leads: lead.leads,
+                conversionRate: conversionRate(lead.leads, lead.converted)
             },
             funnel: [
                 { label: analyticsT.funnelSteps.visitors, value: chatSessions || 0, percentage: 100, color: '#C48B7F' },
-                { label: analyticsT.funnelSteps.leads, value: leads || 0, percentage: chatSessions ? (leads || 0) / chatSessions * 100 : 0, color: '#BE9982' },
+                { label: analyticsT.funnelSteps.leads, value: lead.leads, percentage: chatSessions ? lead.leads / chatSessions * 100 : 0, color: '#BE9982' },
                 { label: analyticsT.funnelSteps.appointments, value: appointments || 0, percentage: chatSessions ? (appointments || 0) / chatSessions * 100 : 0, color: '#C4A35A' },
-                { label: analyticsT.funnelSteps.converted, value: convertedLeads || 0, percentage: chatSessions ? (convertedLeads || 0) / chatSessions * 100 : 0, color: '#22c55e' },
+                { label: analyticsT.funnelSteps.converted, value: lead.converted, percentage: chatSessions ? lead.converted / chatSessions * 100 : 0, color: '#22c55e' },
             ]
         })
         setIsLoading(false)
@@ -171,6 +167,15 @@ export default function AnalyticsPage() {
     useEffect(() => {
         fetchData()
     }, [])
+
+    if (loadError && !isLoading) {
+        return (
+            <div className="flex flex-col items-center justify-center gap-3 min-h-[400px]">
+                <p className="text-destructive">{loadError}</p>
+                <Button variant="outline" size="sm" onClick={fetchData}>{analyticsT.update}</Button>
+            </div>
+        )
+    }
 
     if (isLoading || !analytics) {
         return (
@@ -194,10 +199,6 @@ export default function AnalyticsPage() {
                     <Button variant="outline" size="sm" className="gap-2" onClick={fetchData}>
                         <RefreshCw className="w-4 h-4" />
                         {analyticsT.update}
-                    </Button>
-                    <Button size="sm" className="gap-2">
-                        <Download className="w-4 h-4" />
-                        {analyticsT.export}
                     </Button>
                 </div>
             </div>
@@ -287,7 +288,7 @@ export default function AnalyticsPage() {
                                 <p className="text-caption text-muted-foreground">{analyticsT.convRate}</p>
                                 <p className="text-h3 font-semibold">{analytics.chat.conversionRate.toFixed(1)}%</p>
                                 <p className="text-caption text-muted-foreground mt-1">
-                                    {analytics.chat.conversions} de {analytics.chat.sessions} leads
+                                    {analytics.chat.conversions} de {analytics.chat.leads} leads
                                 </p>
                             </div>
                             <div className="p-3 bg-primary/10 rounded-lg">
@@ -333,7 +334,7 @@ export default function AnalyticsPage() {
                 </TabsContent>
 
                 <TabsContent value="conversion">
-                    <div className="grid lg:grid-cols-2 gap-6">
+                    <div className="grid gap-6">
                         <Card>
                             <CardHeader>
                                 <CardTitle className="text-h4">{analyticsT.convFunnel}</CardTitle>
@@ -345,16 +346,6 @@ export default function AnalyticsPage() {
                             </CardContent>
                         </Card>
 
-                        <Card>
-                            <CardHeader>
-                                <CardTitle className="text-h4">{analyticsT.leadSource}</CardTitle>
-                            </CardHeader>
-                            <CardContent>
-                                <Suspense fallback={<Skeleton className="h-[400px]" />}>
-                                    <LeadSourceChart />
-                                </Suspense>
-                            </CardContent>
-                        </Card>
                     </div>
                 </TabsContent>
 
@@ -452,32 +443,6 @@ export default function AnalyticsPage() {
                     </Card>
                 </Link>
             </div>
-        </div>
-    )
-}
-
-function LeadSourceChart() {
-    return (
-        <div className="space-y-4">
-            {[
-                { source: 'Website Chat', count: 45, percentage: 45, color: 'bg-primary' },
-                { source: 'WhatsApp', count: 30, percentage: 30, color: 'bg-success' },
-                { source: 'Indicação', count: 15, percentage: 15, color: 'bg-warning' },
-                { source: 'Instagram', count: 10, percentage: 10, color: 'bg-info' },
-            ].map((item) => (
-                <div key={item.source} className="space-y-2">
-                    <div className="flex justify-between text-body-sm">
-                        <span>{item.source}</span>
-                        <span className="font-medium">{item.count} ({item.percentage}%)</span>
-                    </div>
-                    <div className="h-2 bg-pampas rounded-full overflow-hidden">
-                        <div
-                            className={`h-full ${item.color} rounded-full`}
-                            style={{ width: `${item.percentage}%` }}
-                        />
-                    </div>
-                </div>
-            ))}
         </div>
     )
 }

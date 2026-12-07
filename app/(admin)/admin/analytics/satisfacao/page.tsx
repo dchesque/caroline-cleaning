@@ -6,7 +6,7 @@ import Link from 'next/link'
 import { createClient } from '@/lib/supabase/client'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
-import { ArrowLeft, Star, MessageSquareText, ThumbsUp, CheckCircle2 } from 'lucide-react'
+import { ArrowLeft, Star, MessageSquareText, ThumbsUp } from 'lucide-react'
 import { KPICard } from '@/components/analytics/kpi-card'
 import { PeriodSelector } from '@/components/analytics/period-selector'
 import { SatisfactionChart } from '@/components/analytics/satisfaction-chart'
@@ -21,6 +21,7 @@ import {
     ResponsiveContainer,
 } from 'recharts'
 import { format, parseISO } from 'date-fns'
+import { toast } from 'sonner'
 import { getDateRange, toTimestampBounds, type Period } from '@/lib/date-range'
 import { ptBR } from 'date-fns/locale'
 
@@ -41,7 +42,6 @@ export default function SatisfacaoPage() {
             avgRating: 0,
             totalAssessments: 0,
             fiveStarsPercent: 0,
-            responseRate: 0,
         },
         distribution: [],
         evolution: [],
@@ -60,12 +60,14 @@ export default function SatisfacaoPage() {
             // 1. Fetch Feedback Data
             const { data: feedbackData, error } = await supabase
                 .from('feedback')
-                .select('*, clientes(nome)')
+                .select('*, clientes(nome), agendamentos(tipo)')
                 .gte('created_at', from)
                 .lt('created_at', to)
                 .order('created_at', { ascending: false })
 
-            if (feedbackData) {
+            if (error) {
+                toast.error(error.message)
+            } else if (feedbackData) {
                 const total = feedbackData.length
                 const sum = feedbackData.reduce((acc, curr) => acc + curr.rating, 0)
                 const avg = total > 0 ? sum / total : 0
@@ -101,7 +103,6 @@ export default function SatisfacaoPage() {
                         avgRating: avg.toFixed(1),
                         totalAssessments: total,
                         fiveStarsPercent: fiveStarsPercent.toFixed(1),
-                        responseRate: 98, // Mocked
                     },
                     distribution: dist,
                     evolution: evolutionData,
@@ -134,7 +135,7 @@ export default function SatisfacaoPage() {
             </div>
 
             {/* KPI Cards */}
-            <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="grid sm:grid-cols-3 gap-4">
                 <KPICard
                     title="Média Rating"
                     value={data.kpis.avgRating}
@@ -158,14 +159,6 @@ export default function SatisfacaoPage() {
                     icon={ThumbsUp}
                     iconColor="text-success"
                     iconBgColor="bg-success/10"
-                />
-                <KPICard
-                    title="Taxa de Resposta"
-                    value={`${data.kpis.responseRate}%`}
-                    subtitle="Feedback respondido"
-                    icon={CheckCircle2}
-                    iconColor="text-primary"
-                    iconBgColor="bg-primary/10"
                 />
             </div>
 
@@ -251,7 +244,7 @@ export default function SatisfacaoPage() {
                                     <p className="text-body-sm text-foreground italic">"{fb.comentario || 'Sem comentários'}"</p>
                                     <div className="pt-2">
                                         <Badge variant="outline" className="text-[10px] uppercase font-bold tracking-wider">
-                                            {fb.tipo_servico || 'Serviço Geral'}
+                                            {fb.agendamentos?.tipo ?? '-'}
                                         </Badge>
                                     </div>
                                 </div>
