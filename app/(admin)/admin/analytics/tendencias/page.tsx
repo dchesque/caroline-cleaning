@@ -21,7 +21,7 @@ import {
     ResponsiveContainer,
     Cell,
 } from 'recharts'
-import { format, subDays, startOfMonth, startOfYear, parseISO, endOfMonth } from 'date-fns'
+import { format, parseISO } from 'date-fns'
 import { getDateRange, type Period } from '@/lib/date-range'
 import { ptBR } from 'date-fns/locale'
 

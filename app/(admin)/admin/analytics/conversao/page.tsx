@@ -23,7 +23,8 @@ import {
     Cell,
     Legend,
 } from 'recharts'
-import { format, subDays, startOfMonth, startOfYear, parseISO } from 'date-fns'
+import { format, parseISO } from 'date-fns'
+import { todayNY } from '@/lib/utils'
 import { getDateRange, toTimestampBounds, type Period } from '@/lib/date-range'
 import { ptBR } from 'date-fns/locale'
 
@@ -101,14 +102,15 @@ export default function ConversaoPage() {
                 .lt('created_at', to)
 
             const dailyMap = new Map()
-            const days = period.includes('d') ? parseInt(period) : 30
-            for (let i = 0; i < days; i++) {
-                const date = format(subDays(new Date(), i), 'yyyy-MM-dd')
-                dailyMap.set(date, 0)
+            // One bar per New York day of the selected range (up to today).
+            const range = getDateRange(PERIOD_MAP[period] ?? 'last_30')
+            const lastDay = range.end < todayNY() ? range.end : todayNY()
+            for (let t = Date.parse(`${range.start}T12:00:00Z`); t <= Date.parse(`${lastDay}T12:00:00Z`); t += 86400000) {
+                dailyMap.set(new Date(t).toISOString().slice(0, 10), 0)
             }
 
             dailyData?.forEach((d: any) => {
-                const date = d.created_at.split('T')[0]
+                const date = todayNY(new Date(d.created_at))
                 if (dailyMap.has(date)) {
                     dailyMap.set(date, (dailyMap.get(date) || 0) + 1)
                 }
@@ -116,7 +118,6 @@ export default function ConversaoPage() {
 
             const dailyChartData = Array.from(dailyMap.entries())
                 .map(([date, value]) => ({ date: format(parseISO(date), 'dd/MM'), value }))
-                .reverse()
 
             // 3. Fetch Source Distribution
             const { data: sourceData } = await supabase

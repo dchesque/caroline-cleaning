@@ -27,6 +27,17 @@ describe('toTimestampBounds', () => {
     expect(toTimestampBounds({ start: '2026-07-01', end: '2026-07-31' })).toEqual({ from: '2026-07-01T04:00:00.000Z', to: '2026-08-01T04:00:00.000Z' })
   })
 })
+describe('toTimestampBounds DST edges', () => {
+  it('spring forward 2026-03-08 is a 23h day', () => {
+    expect(toTimestampBounds({ start: '2026-03-08', end: '2026-03-08' })).toEqual({ from: '2026-03-08T05:00:00.000Z', to: '2026-03-09T04:00:00.000Z' })
+  })
+  it('fall back 2026-11-01 is a 25h day', () => {
+    expect(toTimestampBounds({ start: '2026-11-01', end: '2026-11-01' })).toEqual({ from: '2026-11-01T04:00:00.000Z', to: '2026-11-02T05:00:00.000Z' })
+  })
+  it('a range ending 2026-12-31 closes at the next year NY midnight', () => {
+    expect(toTimestampBounds({ start: '2026-01-01', end: '2026-12-31' })).toEqual({ from: '2026-01-01T05:00:00.000Z', to: '2027-01-01T05:00:00.000Z' })
+  })
+})
 describe('month based windows', () => {
   it('last_7 and last N months', () => {
     expect(getDateRange('last_7', '2026-12-07')).toEqual({ start: '2026-12-01', end: '2026-12-07' })

@@ -20,7 +20,7 @@ import {
     Tooltip,
     ResponsiveContainer,
 } from 'recharts'
-import { format, subDays, startOfMonth, startOfYear, parseISO } from 'date-fns'
+import { format, parseISO } from 'date-fns'
 import { getDateRange, toTimestampBounds, type Period } from '@/lib/date-range'
 import { ptBR } from 'date-fns/locale'
 

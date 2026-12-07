@@ -42,7 +42,7 @@ import {
     Cell,
     Legend
 } from 'recharts'
-import { format, subMonths, startOfMonth, parseISO } from 'date-fns'
+import { format, parseISO } from 'date-fns'
 import { getDateRange, type Period } from '@/lib/date-range'
 import { exportToExcel, exportToPDF } from '@/lib/export-utils'
 

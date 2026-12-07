@@ -36,7 +36,7 @@ import {
 } from 'recharts'
 import { formatCurrency, todayNY } from '@/lib/utils'
 import { getDateRange, type Period } from '@/lib/date-range'
-import { format, subMonths, startOfMonth, endOfMonth, eachMonthOfInterval, parseISO } from 'date-fns'
+import { format, startOfMonth, endOfMonth, eachMonthOfInterval, parseISO } from 'date-fns'
 import { ptBR, enUS } from 'date-fns/locale'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
 
@@ -88,21 +88,12 @@ export default function RelatoriosPage() {
     const chartData = useMemo(() => {
         if (!transactions.length) return []
 
-        const now = new Date()
-        let monthsBack: number
-
-        switch (period) {
-            case 'this_month': monthsBack = 0; break
-            case 'last_month': monthsBack = 1; break
-            case 'last_3_months': monthsBack = 3; break
-            case 'last_6_months': monthsBack = 6; break
-            case 'this_year': monthsBack = now.getMonth(); break
-            default: monthsBack = 11
-        }
-
+        // Same window as the totals: the selected range's months, up to today.
+        const { start, end } = getDateRange(PERIOD_MAP[period] ?? 'year')
+        const today = todayNY()
         const interval = eachMonthOfInterval({
-            start: subMonths(now, Math.max(monthsBack, 1)),
-            end: now
+            start: parseISO(start),
+            end: parseISO(end < today ? end : today)
         })
 
         return interval.map(month => {
