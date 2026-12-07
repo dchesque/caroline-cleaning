@@ -17,6 +17,9 @@ export default async function AdminLayout({ children }: { children: React.ReactN
         .eq('id', user.id)
         .single()
 
+    // '/' not '/login': middleware sends logged-in users from /login back to /admin (loop)
+    if (profile?.role !== 'admin') redirect('/')
+
     return (
         <AdminI18nProvider>
             <div className="min-h-screen bg-[#FDF8F6]">
