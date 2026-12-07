@@ -1,12 +1,14 @@
 import { createClient } from '@/lib/supabase/server'
+import { todayNY } from '@/lib/utils'
 import { FinanceiroContent } from '@/components/financeiro/financeiro-content'
 
 export default async function FinanceiroPage() {
     const supabase = await createClient()
 
     // Get financial summary
-    const currentMonth = new Date().toISOString().slice(0, 7)
-    const lastMonth = new Date(new Date().setMonth(new Date().getMonth() - 1)).toISOString().slice(0, 7)
+    const currentMonth = todayNY().slice(0, 7)
+    const [y, m] = currentMonth.split('-').map(Number)
+    const lastMonth = new Date(Date.UTC(y, m - 2, 1)).toISOString().slice(0, 7)
 
     // Current month revenue
     const { data: currentRevenue } = await supabase

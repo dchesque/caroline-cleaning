@@ -3,13 +3,13 @@
 import { useState, useEffect } from 'react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { createClient } from '@/lib/supabase/client'
-import { startOfDay, endOfDay } from 'date-fns'
+import { todayNY } from '@/lib/utils'
 import { Badge } from '@/components/ui/badge'
 import { MapPin, Clock, Loader2, AlertCircle } from 'lucide-react'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
 
 export function TodaySchedule() {
-    const { t, locale } = useAdminI18n()
+    const { t } = useAdminI18n()
     const dashboardT = t('dashboard')
     const [isLoading, setIsLoading] = useState(true)
     const [error, setError] = useState<string | null>(null)
@@ -19,16 +19,14 @@ export function TodaySchedule() {
     useEffect(() => {
         async function fetchAppointments() {
             try {
-                const today = new Date()
                 const { data, error: queryError } = await supabase
                     .from('agendamentos')
                     .select(`
                         *,
                         cliente:clientes(nome, endereco_completo, cidade, estado, zip_code)
                     `)
-                    .gte('data', startOfDay(today).toISOString())
-                    .lte('data', endOfDay(today).toISOString())
-                    .order('data', { ascending: true })
+                    .eq('data', todayNY())
+                    .order('horario_inicio', { ascending: true })
 
                 if (queryError) throw queryError
                 setAppointments(data || [])
@@ -66,7 +64,7 @@ export function TodaySchedule() {
                                 <div className="flex gap-4 items-center">
                                     <div className="flex flex-col items-center justify-center w-12 h-12 rounded-lg bg-[#EAE0D5]/50 text-[#5D5D5D] shrink-0">
                                         <span className="text-xs font-medium">
-                                            {new Date(appointment.data).toLocaleTimeString(locale === 'pt-BR' ? 'pt-BR' : 'en-US', { hour: '2-digit', minute: '2-digit' })}
+                                            {appointment.horario_inicio?.substring(0, 5)}
                                         </span>
                                     </div>
                                     <div className="min-w-0">

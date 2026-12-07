@@ -44,7 +44,7 @@ import {
     AlertCircle,
     Ban
 } from 'lucide-react'
-import { format, startOfMonth, endOfMonth } from 'date-fns'
+import { format, startOfMonth, endOfMonth, parseISO } from 'date-fns'
 import { ptBR } from 'date-fns/locale'
 import { toast } from 'sonner'
 import { AppointmentModal } from '@/components/agenda/appointment-modal'
@@ -214,7 +214,7 @@ export function TabAgendamentos({ clientId, clientName }: TabAgendamentosProps) 
             agendamento_id: appointment.id,
             tipo: 'receita',
             categoria: 'servico',
-            descricao: `${TIPO_LABELS[appointment.tipo] || appointment.tipo} - ${format(new Date(appointment.data), 'dd/MM/yyyy')}`,
+            descricao: `${TIPO_LABELS[appointment.tipo] || appointment.tipo} - ${format(parseISO(appointment.data), 'dd/MM/yyyy')}`,
             valor: appointment.valor || 0,
             data: appointment.data,
             status: 'pendente'
@@ -367,7 +367,7 @@ export function TabAgendamentos({ clientId, clientName }: TabAgendamentosProps) 
                                     {upcoming.map((app) => (
                                         <TableRow key={app.id}>
                                             <TableCell className="font-medium">
-                                                {format(new Date(app.data), "dd/MM/yyyy")}
+                                                {format(parseISO(app.data), "dd/MM/yyyy")}
                                             </TableCell>
                                             <TableCell>
                                                 {app.horario_inicio?.slice(0, 5)} - {calcEndTime(app.horario_inicio, app.duracao_minutos || 180)}
@@ -451,7 +451,7 @@ export function TabAgendamentos({ clientId, clientName }: TabAgendamentosProps) 
                                 <TableBody>
                                     {history.slice(0, 10).map((app) => (
                                         <TableRow key={app.id}>
-                                            <TableCell>{format(new Date(app.data), "dd/MM/yyyy")}</TableCell>
+                                            <TableCell>{format(parseISO(app.data), "dd/MM/yyyy")}</TableCell>
                                             <TableCell>{TIPO_LABELS[app.tipo] || app.tipo}</TableCell>
                                             <TableCell>
                                                 {app.valor ? `$${Number(app.valor).toFixed(2)}` : '-'}

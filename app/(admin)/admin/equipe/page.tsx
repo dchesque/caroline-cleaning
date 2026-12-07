@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from 'react'
 import { createClient } from '@/lib/supabase/client'
+import { todayNY } from '@/lib/utils'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -123,7 +124,7 @@ const EMPTY_MEMBER: Membro = {
     foto_url: null,
     cor: '#C48B7F',
     ativo: true,
-    data_admissao: new Date().toISOString().split('T')[0],
+    data_admissao: todayNY(),
     notas: ''
 }
 

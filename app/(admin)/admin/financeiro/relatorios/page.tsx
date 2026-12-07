@@ -35,7 +35,7 @@ import {
     Pie
 } from 'recharts'
 import { formatCurrency } from '@/lib/utils'
-import { format, subMonths, startOfMonth, endOfMonth, eachMonthOfInterval } from 'date-fns'
+import { format, subMonths, startOfMonth, endOfMonth, eachMonthOfInterval, parseISO } from 'date-fns'
 import { ptBR, enUS } from 'date-fns/locale'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
 
@@ -92,7 +92,7 @@ export default function RelatoriosPage() {
         }
 
         return transactions.filter(t => {
-            const d = new Date(t.data)
+            const d = parseISO(t.data)
             return d >= start && d <= now
         })
     }, [transactions, period])
@@ -123,7 +123,7 @@ export default function RelatoriosPage() {
             const mEnd = endOfMonth(month)
 
             const monthTrans = transactions.filter(t => {
-                const d = new Date(t.data)
+                const d = parseISO(t.data)
                 return d >= mStart && d <= mEnd
             })
 

@@ -1,6 +1,6 @@
 'use client'
 
-import { format } from 'date-fns'
+import { format, parseISO } from 'date-fns'
 import { ptBR, enUS } from 'date-fns/locale'
 import { cn } from '@/lib/utils'
 import {
@@ -137,7 +137,7 @@ export function AppointmentDetailModal({
                             <div>
                                 <p className="text-[10px] uppercase font-bold text-[#BE9982] tracking-wider">{agendaT.detail?.date}</p>
                                 <p className="font-bold text-[#5D5D5D] whitespace-nowrap">
-                                    {format(new Date(appointment.data), locale === 'pt-BR' ? 'dd/MM/yyyy' : 'MM/dd/yyyy', { locale: dateLocale })}
+                                    {format(parseISO(appointment.data), locale === 'pt-BR' ? 'dd/MM/yyyy' : 'MM/dd/yyyy', { locale: dateLocale })}
                                 </p>
                             </div>
                         </div>

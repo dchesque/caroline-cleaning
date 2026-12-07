@@ -42,7 +42,7 @@ import {
     Cell,
     Legend
 } from 'recharts'
-import { format, subMonths, startOfMonth } from 'date-fns'
+import { format, subMonths, startOfMonth, parseISO } from 'date-fns'
 import { exportToExcel, exportToPDF } from '@/lib/export-utils'
 
 const COLORS = ['#BE9982', '#9A8478', '#D4C4BC', '#8B7355', '#6B5B4F']
@@ -108,7 +108,7 @@ export default function ReceitaPage() {
                 // Por mês
                 const byMonthMap = new Map()
                 revenue.forEach(r => {
-                    const month = format(new Date(r.data), 'MMM yyyy')
+                    const month = format(parseISO(r.data), 'MMM yyyy')
                     byMonthMap.set(month, (byMonthMap.get(month) || 0) + r.valor)
                 })
                 const byMonth = Array.from(byMonthMap.entries()).map(([month, value]) => ({

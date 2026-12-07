@@ -19,7 +19,7 @@ import {
 } from '@/components/ui/select'
 import { ArrowLeft, Loader2, Save, Send, Search } from 'lucide-react'
 import { toast } from 'sonner'
-import { formatCurrency } from '@/lib/utils'
+import { formatCurrency, todayNY } from '@/lib/utils'
 import { formatPhoneUS } from '@/lib/formatters'
 
 const TIPOS_SERVICO = [
@@ -49,7 +49,7 @@ export default function NovoContratoPage() {
         frequencia: 'biweekly',
         valor_acordado: '',
         desconto_percentual: '0',
-        data_inicio: new Date().toISOString().split('T')[0],
+        data_inicio: todayNY(),
         data_fim: '',
         renovacao_automatica: true,
         dia_preferido: 'monday',

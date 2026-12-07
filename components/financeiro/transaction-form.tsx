@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from 'react'
 import { createClient } from '@/lib/supabase/client'
+import { todayNY } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import {
@@ -48,7 +49,7 @@ export function TransactionForm({
         subcategoria: '',
         descricao: '',
         valor: '',
-        data: new Date().toISOString().split('T')[0],
+        data: todayNY(),
         forma_pagamento: '',
         status: 'pendente',
         cliente_id: 'null'
@@ -75,7 +76,7 @@ export function TransactionForm({
                 subcategoria: '',
                 descricao: '',
                 valor: '',
-                data: new Date().toISOString().split('T')[0],
+                data: todayNY(),
                 forma_pagamento: '',
                 status: type === 'receita' ? 'pendente' : 'pago',
                 cliente_id: 'null'

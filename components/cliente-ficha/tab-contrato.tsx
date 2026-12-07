@@ -16,7 +16,7 @@ import {
     TableRow,
 } from '@/components/ui/table'
 import { FileText, Plus, Download, Eye } from 'lucide-react'
-import { format } from 'date-fns'
+import { format, parseISO } from 'date-fns'
 
 const STATUS_COLORS: Record<string, string> = {
     pendente: 'bg-yellow-100 text-yellow-700',
@@ -114,7 +114,7 @@ export function TabContrato({ client }: TabContratoProps) {
                                             ${Number(contract.valor_acordado).toFixed(2)}
                                         </TableCell>
                                         <TableCell>
-                                            {format(new Date(contract.data_inicio), 'dd/MM/yyyy')}
+                                            {format(parseISO(contract.data_inicio), 'dd/MM/yyyy')}
                                         </TableCell>
                                         <TableCell>
                                             <Badge className={STATUS_COLORS[contract.status]}>
