@@ -270,3 +270,16 @@ describe('reconcileToolArgs — phone', () => {
     expect(reconcileToolArgsForTest({ ...args, phone: '123' }, {}, { ...base, phone: '12345' }).phone).toBe('')
   })
 })
+
+describe('reconcileToolArgs — name', () => {
+  const base = defaultLeadContext()
+  const args = { name: 'MARIA SILVA', phone: '7045551234', zip: '28202', address: 'x' }
+
+  it("the visitor's casing beats the model's", () => {
+    expect(reconcileToolArgsForTest(args, {}, { ...base, name: 'Maria Silva' }).name).toBe('Maria Silva')
+  })
+
+  it("keeps the model's name when the context has none", () => {
+    expect(reconcileToolArgsForTest(args, {}, base).name).toBe('MARIA SILVA')
+  })
+})

@@ -431,7 +431,7 @@ function reconcileToolArgs(
   const reconciled = { ...args }
 
   const ctxName = ctx.name ?? extracted.name
-  if (ctxName && args.name && ctxName.toLowerCase() !== args.name.toLowerCase()) {
+  if (ctxName && args.name && ctxName !== args.name) {
     logger.warn('[lead-chat] tool name diverges from context')
     reconciled.name = ctxName
   }
