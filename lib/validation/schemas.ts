@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import type { TrackingEventName } from '@/lib/tracking/types'
+import type { LeadContext } from '@/types/lead-chat'
 
 export const BrowserContextSchema = z.object({
     fbc: z.string().max(500).optional(),
@@ -73,6 +74,30 @@ export const TrackingEventSchema = z.object({
     user_data: z.record(z.string(), z.unknown()).optional(),
     custom_data: z.record(z.string(), z.unknown()).optional(),
 })
+
+const leadText = z.string().max(200).nullable().optional()
+const leadCount = z.number().int().min(0).max(100)
+
+// Bounds only: values are client-supplied and must be revalidated before they are persisted.
+export const LeadContextSchema = z.object({
+    name: leadText,
+    phone: leadText,
+    zip: leadText,
+    address: leadText,
+    leadId: leadText,
+    zipConfirmed: z.boolean().optional(),
+    leadSaved: z.boolean().optional(),
+    askedClosingQuestion: z.boolean().optional(),
+    shouldCloseChat: z.boolean().optional(),
+    zipRejectedCount: leadCount.optional(),
+    offTopicCount: leadCount.optional(),
+    postSaveInteractionCount: leadCount.optional(),
+    attempts: z.object({ name: leadCount, phone: leadCount, zip: leadCount, address: leadCount }).optional(),
+}) satisfies z.ZodType<Partial<LeadContext>>
+// `satisfies Partial<…>` alone accepts a forgotten field, so also require every key.
+type _AllLeadFieldsListed = keyof LeadContext extends keyof z.infer<typeof LeadContextSchema> ? true : never
+const _allLeadFieldsListed: _AllLeadFieldsListed = true
+void _allLeadFieldsListed
 
 export async function parseJson<T>(
     request: Request,

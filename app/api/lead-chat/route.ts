@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { nanoid } from 'nanoid'
 import { processLeadMessage, defaultLeadContext } from '@/lib/ai/lead-chat-agent'
-import { parseJson, BrowserContextSchema } from '@/lib/validation/schemas'
+import { parseJson, BrowserContextSchema, LeadContextSchema } from '@/lib/validation/schemas'
 import { getClientIp } from '@/lib/rate-limit'
 import type { BrowserContext } from '@/lib/tracking/browser-context'
 import { logger } from '@/lib/logger'
@@ -23,15 +23,7 @@ const LeadChatRequestSchema = z.object({
     .max(40)
     .optional()
     .default([]),
-  context: z
-    .object({
-      name: z.string().nullable().optional(),
-      phone: z.string().nullable().optional(),
-      zip: z.string().nullable().optional(),
-      leadSaved: z.boolean().optional(),
-      leadId: z.string().nullable().optional(),
-    })
-    .optional(),
+  context: LeadContextSchema.optional(),
   browserContext: BrowserContextSchema,
 })
 

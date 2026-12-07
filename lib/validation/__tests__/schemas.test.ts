@@ -1,4 +1,5 @@
-import { TrackingEventSchema, parseJson } from '../schemas'
+import { TrackingEventSchema, LeadContextSchema, parseJson } from '../schemas'
+import { defaultLeadContext, type LeadContext } from '@/types/lead-chat'
 
 describe('TrackingEventSchema', () => {
     it('rejeita evento fora da lista', () => {
@@ -39,5 +40,27 @@ describe('TrackingEventSchema', () => {
         })
         const r = await parseJson(req, TrackingEventSchema, 10_000)
         expect(r).toMatchObject({ ok: false, status: 413 })
+    })
+})
+
+describe('LeadContextSchema', () => {
+    it('não descarta nenhum campo do contexto completo', () => {
+        const full: LeadContext = {
+            ...defaultLeadContext(),
+            name: 'Ana',
+            zip: '29708',
+            zipConfirmed: true,
+            address: '1 Main St',
+            attempts: { name: 1, phone: 2, zip: 0, address: 0 },
+            zipRejectedCount: 1,
+            offTopicCount: 2,
+            askedClosingQuestion: true,
+            postSaveInteractionCount: 3,
+        }
+        expect(LeadContextSchema.parse(full)).toEqual(full)
+    })
+
+    it('rejeita contador de tentativas fora do limite', () => {
+        expect(LeadContextSchema.safeParse({ attempts: { name: 999 } }).success).toBe(false)
     })
 })
