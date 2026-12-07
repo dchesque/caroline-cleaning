@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo, useCallback } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { toast } from 'sonner'
 import { format } from 'date-fns'
-import { parseCurrency } from '@/lib/formatters'
+import { parseCurrency, phoneSearchTerm } from '@/lib/formatters'
 import { ServicoTipo, Addon, AddonSelecionado, AppointmentFormData } from '../types'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
 
@@ -174,7 +174,7 @@ export function useAppointmentForm({
             const { data } = await supabase
                 .from('clientes')
                 .select('id, nome, telefone, endereco_completo')
-                .or(`nome.ilike.%${clientSearch}%,telefone.ilike.%${clientSearch}%`)
+                .or(`nome.ilike.%${clientSearch}%,telefone.ilike.%${phoneSearchTerm(clientSearch)}%`)
                 .limit(5)
 
             setClients(data || [])

@@ -1,4 +1,4 @@
-import { normalizePhone, formatPhoneUS } from '../formatters'
+import { normalizePhone, formatPhoneUS, phoneSearchTerm } from '../formatters'
 
 describe('normalizePhone', () => {
   it('strips mask and +1 to exactly 10 digits', () => {
@@ -23,5 +23,19 @@ describe('formatPhoneUS', () => {
     expect(formatPhoneUS(null)).toBe('')
     expect(formatPhoneUS(undefined)).toBe('')
     expect(formatPhoneUS('17045551234')).toBe('(704) 555-1234')
+  })
+})
+
+describe('phoneSearchTerm', () => {
+  it('reduces phone-like terms to digits', () => {
+    expect(phoneSearchTerm('(704) 555')).toBe('704555')
+    expect(phoneSearchTerm('704-555-1234')).toBe('7045551234')
+    expect(phoneSearchTerm('+1 704 555 1234')).toBe('7045551234')
+  })
+
+  it('leaves other terms unchanged', () => {
+    expect(phoneSearchTerm('Maria')).toBe('Maria')
+    expect(phoneSearchTerm('12 Oak St')).toBe('12 Oak St')
+    expect(phoneSearchTerm('70')).toBe('70')
   })
 })

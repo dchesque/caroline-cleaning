@@ -1,20 +1,27 @@
 -- NOT APPLIED. Written without access to the live database.
--- Stores every phone as exactly 10 digits (no mask). Does not merge or delete anything.
+-- Stores every real US phone as exactly 10 digits (no mask). Does not merge or delete anything.
+-- "Normalised" = digits d (all non-digits stripped):
+--   length 10                      -> d
+--   length 11 and d starts with 1  -> substr(d, 2)
+--   anything else                  -> not normalisable: row untouched, counted by the NOTICE.
 BEGIN;
 
 -- 1) Abort if two active clients would collide after normalisation (Driano decides which stays).
 DO $$
 DECLARE dup text;
 BEGIN
-  SELECT string_agg(ids, E'\n') INTO dup FROM (
-    SELECT right(regexp_replace(telefone, '\D', '', 'g'), 10) AS tel,
-           'telefone ' || right(regexp_replace(telefone, '\D', '', 'g'), 10)
-             || ': ' || string_agg(id::text, ', ') AS ids
-      FROM public.clientes
-     WHERE deleted_at IS NULL
-       AND telefone IS NOT NULL
-       AND length(regexp_replace(telefone, '\D', '', 'g')) IN (10, 11)
-     GROUP BY 1
+  SELECT string_agg(g, E'\n') INTO dup FROM (
+    SELECT n.tel || ': ' || string_agg(n.id::text, ', ') AS g
+      FROM (
+        SELECT id,
+               CASE WHEN length(d) = 10 THEN d
+                    WHEN length(d) = 11 AND d LIKE '1%' THEN substr(d, 2) END AS tel
+          FROM (SELECT id, regexp_replace(telefone, '\D', '', 'g') AS d
+                  FROM public.clientes
+                 WHERE deleted_at IS NULL AND telefone IS NOT NULL) x
+      ) n
+     WHERE n.tel IS NOT NULL
+     GROUP BY n.tel
     HAVING count(*) > 1
   ) d;
   IF dup IS NOT NULL THEN
@@ -24,13 +31,24 @@ END $$;
 
 -- 2) Normalise.
 UPDATE public.clientes
-   SET telefone = right(regexp_replace(telefone, '\D', '', 'g'), 10)
+   SET telefone = CASE WHEN length(regexp_replace(telefone, '\D', '', 'g')) = 10
+                       THEN regexp_replace(telefone, '\D', '', 'g')
+                       ELSE substr(regexp_replace(telefone, '\D', '', 'g'), 2) END
  WHERE telefone IS NOT NULL
-   AND length(regexp_replace(telefone, '\D', '', 'g')) IN (10, 11)
-   AND telefone !~ '^\d{10}$';
+   AND telefone !~ '^\d{10}$'
+   AND (length(regexp_replace(telefone, '\D', '', 'g')) = 10
+        OR (length(regexp_replace(telefone, '\D', '', 'g')) = 11
+            AND regexp_replace(telefone, '\D', '', 'g') LIKE '1%'));
 
-UPDATE public.contact_leads SET telefone = right(regexp_replace(telefone, '\D', '', 'g'), 10)
- WHERE length(regexp_replace(telefone, '\D', '', 'g')) IN (10, 11) AND telefone !~ '^\d{10}$';
+UPDATE public.contact_leads
+   SET telefone = CASE WHEN length(regexp_replace(telefone, '\D', '', 'g')) = 10
+                       THEN regexp_replace(telefone, '\D', '', 'g')
+                       ELSE substr(regexp_replace(telefone, '\D', '', 'g'), 2) END
+ WHERE telefone IS NOT NULL
+   AND telefone !~ '^\d{10}$'
+   AND (length(regexp_replace(telefone, '\D', '', 'g')) = 10
+        OR (length(regexp_replace(telefone, '\D', '', 'g')) = 11
+            AND regexp_replace(telefone, '\D', '', 'g') LIKE '1%'));
 
 DO $$ DECLARE n int; BEGIN
   SELECT count(*) INTO n FROM public.clientes

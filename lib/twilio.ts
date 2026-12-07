@@ -1,5 +1,6 @@
 import twilio from 'twilio';
 import { logger } from '@/lib/logger';
+import { normalizePhone } from '@/lib/formatters';
 
 const accountSid = process.env.TWILIO_ACCOUNT_SID;
 const authToken = process.env.TWILIO_AUTH_TOKEN;
@@ -20,7 +21,9 @@ export async function sendSMS(to: string, body: string, useWhatsApp: boolean = f
     return { success: false, error: 'Twilio not configured' };
   }
 
-  const formattedTo = to.startsWith('+') ? to : `+${to}`;
+  // US numbers are stored as 10 digits; anything else keeps its own country code.
+  const us = normalizePhone(to);
+  const formattedTo = us ? `+1${us}` : `+${to.replace(/\D/g, '')}`;
   let lastError: string = 'Unknown error';
 
   for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {

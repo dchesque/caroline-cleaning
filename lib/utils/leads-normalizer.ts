@@ -1,5 +1,6 @@
 import type { Database } from '@/types'
 import type { UnifiedLead, UnifiedLeadStatus, UnifiedLeadSource } from '@/types/leads'
+import { phoneSearchTerm } from '@/lib/formatters'
 
 // Type aliases for cleaner code
 type ContactLead = Database['public']['Tables']['contact_leads']['Row']
@@ -78,7 +79,7 @@ export function filterLeads(
     if (filters.search) {
       const searchLower = filters.search.toLowerCase()
       const matchName = lead.nome.toLowerCase().includes(searchLower)
-      const matchPhone = lead.telefone.includes(searchLower)
+      const matchPhone = lead.telefone.includes(phoneSearchTerm(searchLower))
       const matchCity = lead.cidade?.toLowerCase().includes(searchLower)
       const matchMessage = lead.mensagem?.toLowerCase().includes(searchLower)
       if (!matchName && !matchPhone && !matchCity && !matchMessage) return false

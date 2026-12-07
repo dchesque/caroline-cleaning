@@ -30,6 +30,19 @@ export function normalizePhone(input: string): string | null {
 }
 
 /**
+ * Termo de busca: se parece telefone (>= 3 dígitos, só caracteres de telefone),
+ * vira só dígitos (sem o 1 de +1); senão volta igual.
+ */
+export function phoneSearchTerm(search: string): string {
+    const term = search.trim()
+    if (!/^[\d\s()+.-]+$/.test(term)) return search
+    let digits = term.replace(/\D/g, '')
+    if (digits.length < 3) return search
+    if (digits.length === 11 && digits.startsWith('1')) digits = digits.slice(1)
+    return digits
+}
+
+/**
  * Remove formatação do telefone, mantendo só números
  */
 export function unformatPhone(value: string): string {

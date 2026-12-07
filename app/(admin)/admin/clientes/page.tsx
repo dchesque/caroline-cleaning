@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button'
 import { Plus } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
+import { phoneSearchTerm } from '@/lib/formatters'
 
 export default function ClientesPage() {
     const { t } = useAdminI18n()
@@ -29,7 +30,7 @@ export default function ClientesPage() {
         let query = supabase.from('clientes').select('*')
 
         if (filters.search) {
-            query = query.or(`nome.ilike.%${filters.search}%,telefone.ilike.%${filters.search}%`)
+            query = query.or(`nome.ilike.%${filters.search}%,telefone.ilike.%${phoneSearchTerm(filters.search)}%`)
         }
         if (filters.status !== 'all') {
             query = query.eq('status', filters.status)
