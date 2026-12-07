@@ -24,9 +24,19 @@ import {
     Legend,
 } from 'recharts'
 import { format, subDays, startOfMonth, startOfYear, parseISO } from 'date-fns'
+import { getDateRange, toTimestampBounds, type Period } from '@/lib/date-range'
 import { ptBR } from 'date-fns/locale'
 
 const CHART_COLORS = ['#C48B7F', '#6B8E6B', '#C4A35A', '#7B9EB8', '#9B8BB8']
+
+const PERIOD_MAP: Record<string, Period> = {
+    '7d': 'last_7',
+    '30d': 'last_30',
+    '90d': 'last_90',
+    month: 'month',
+    lastMonth: 'last_month',
+    year: 'year',
+}
 
 export default function ConversaoPage() {
     const [period, setPeriod] = useState('30d')
@@ -49,50 +59,46 @@ export default function ConversaoPage() {
         async function fetchData() {
             setIsLoading(true)
 
-            let startDate = subDays(new Date(), 30)
-            if (period === '7d') startDate = subDays(new Date(), 7)
-            if (period === '90d') startDate = subDays(new Date(), 90)
-            if (period === 'month') startDate = startOfMonth(new Date())
-            if (period === 'year') startDate = startOfYear(new Date())
-            if (period === 'lastMonth') {
-                const lastMonth = subDays(startOfMonth(new Date()), 1)
-                startDate = startOfMonth(lastMonth)
-            }
-
-            const startDateStr = startDate.toISOString()
+            // created_at is timestamptz: New York day bounds, end exclusive.
+            const { from, to } = toTimestampBounds(getDateRange(PERIOD_MAP[period] ?? 'last_30'))
 
             // 1. Fetch Funnel Data
             // Visitantes (chat sessions)
             const { count: sessionsCount } = await supabase
                 .from('chat_sessions')
                 .select('*', { count: 'exact', head: true })
-                .gte('created_at', startDateStr)
+                .gte('created_at', from)
+                .lt('created_at', to)
 
             // Leads capturados (clientes ou contact_leads)
             const { count: leadsCount } = await supabase
                 .from('contact_leads')
                 .select('*', { count: 'exact', head: true })
-                .gte('created_at', startDateStr)
+                .gte('created_at', from)
+                .lt('created_at', to)
 
             // Agendamentos
             const { count: appointmentsCount } = await supabase
                 .from('agendamentos')
                 .select('*', { count: 'exact', head: true })
-                .gte('created_at', startDateStr)
+                .gte('created_at', from)
+                .lt('created_at', to)
 
             // Clientes convertidos (agendamento concluído ou status ativo)
             const { count: convertedCount } = await supabase
                 .from('clientes')
                 .select('*', { count: 'exact', head: true })
                 .eq('status', 'ativo')
-                .gte('created_at', startDateStr)
+                .gte('created_at', from)
+                .lt('created_at', to)
 
             // 2. Fetch Daily Conversions
             const { data: dailyData } = await supabase
                 .from('clientes')
                 .select('created_at')
                 .eq('status', 'ativo')
-                .gte('created_at', startDateStr)
+                .gte('created_at', from)
+                .lt('created_at', to)
 
             const dailyMap = new Map()
             const days = period.includes('d') ? parseInt(period) : 30
@@ -116,7 +122,8 @@ export default function ConversaoPage() {
             const { data: sourceData } = await supabase
                 .from('clientes')
                 .select('origem')
-                .gte('created_at', startDateStr)
+                .gte('created_at', from)
+                .lt('created_at', to)
 
             const sourceMap = new Map()
             sourceData?.forEach((d: any) => {
@@ -134,7 +141,8 @@ export default function ConversaoPage() {
                 .from('contact_leads')
                 .select('*', { count: 'exact', head: true })
                 .eq('status', 'arquivado')
-                .gte('created_at', startDateStr)
+                .gte('created_at', from)
+                .lt('created_at', to)
 
             setData({
                 kpis: {

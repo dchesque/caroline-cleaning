@@ -34,7 +34,7 @@ import {
     DropdownMenuItem,
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import { startOfMonth, endOfMonth, subMonths, format } from 'date-fns'
+import { getDateRange, type Period } from '@/lib/date-range'
 import Link from 'next/link'
 
 interface Transaction {
@@ -49,29 +49,12 @@ interface Transaction {
 
 const COLORS = ['#0088FE', '#00C49F', '#FFBB28', '#FF8042', '#8884d8']
 
-function getDateRange(period: string) {
-    const now = new Date()
-    switch (period) {
-        case 'last_month': {
-            const d = subMonths(now, 1)
-            return { start: format(startOfMonth(d), 'yyyy-MM-dd'), end: format(endOfMonth(d), 'yyyy-MM-dd') }
-        }
-        case 'last_3_months': {
-            const d = subMonths(now, 3)
-            return { start: format(startOfMonth(d), 'yyyy-MM-dd'), end: format(endOfMonth(now), 'yyyy-MM-dd') }
-        }
-        case 'last_6_months': {
-            const d = subMonths(now, 6)
-            return { start: format(startOfMonth(d), 'yyyy-MM-dd'), end: format(endOfMonth(now), 'yyyy-MM-dd') }
-        }
-        case 'this_year': {
-            return { start: `${now.getFullYear()}-01-01`, end: format(endOfMonth(now), 'yyyy-MM-dd') }
-        }
-        case 'this_month':
-        default: {
-            return { start: format(startOfMonth(now), 'yyyy-MM-dd'), end: format(endOfMonth(now), 'yyyy-MM-dd') }
-        }
-    }
+const PERIOD_MAP: Record<string, Period> = {
+    this_month: 'month',
+    last_month: 'last_month',
+    last_3_months: 'last_3_months',
+    last_6_months: 'last_6_months',
+    this_year: 'year',
 }
 
 export default function DespesasPage() {
@@ -99,7 +82,7 @@ export default function DespesasPage() {
     const fetchTransactions = useCallback(async () => {
         setLoading(true)
         try {
-            const { start, end } = getDateRange(period)
+            const { start, end } = getDateRange(PERIOD_MAP[period] ?? 'month')
 
             let query = supabase
                 .from('financeiro')

@@ -22,6 +22,7 @@ import {
     Loader2
 } from 'lucide-react'
 import { formatCurrency } from '@/lib/utils'
+import { getDateRange, toTimestampBounds } from '@/lib/date-range'
 import { OverviewChart } from '@/components/analytics/overview-chart'
 import { ConversionFunnel } from '@/components/analytics/conversion-funnel'
 import { RecentActivity } from '@/components/analytics/recent-activity'
@@ -47,14 +48,11 @@ export default function AnalyticsPage() {
 
     const fetchData = async () => {
         setIsLoading(true)
-        const now = new Date()
-        const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1)
-        const startOfLastMonth = new Date(now.getFullYear(), now.getMonth() - 1, 1)
-        const endOfLastMonth = new Date(now.getFullYear(), now.getMonth(), 0)
-
-        const startOfMonthStr = startOfMonth.toISOString().split('T')[0]
-        const startOfLastMonthStr = startOfLastMonth.toISOString().split('T')[0]
-        const endOfLastMonthStr = endOfLastMonth.toISOString().split('T')[0]
+        const thisMonth = getDateRange('month')
+        const lastMonth = getDateRange('last_month')
+        // DATE columns (financeiro.data, agendamentos.data) take the day strings; timestamptz columns (created_at) take New York instants, end exclusive.
+        const thisTs = toTimestampBounds(thisMonth)
+        const lastTs = toTimestampBounds(lastMonth)
 
         // Receita do mês atual
         const { data: currentRevenue } = await supabase
@@ -62,7 +60,8 @@ export default function AnalyticsPage() {
             .select('valor')
             .eq('tipo', 'receita')
             .eq('status', 'pago')
-            .gte('data', startOfMonthStr)
+            .gte('data', thisMonth.start)
+            .lte('data', thisMonth.end)
 
         // Receita do mês anterior
         const { data: lastRevenue } = await supabase
@@ -70,55 +69,60 @@ export default function AnalyticsPage() {
             .select('valor')
             .eq('tipo', 'receita')
             .eq('status', 'pago')
-            .gte('data', startOfLastMonthStr)
-            .lte('data', endOfLastMonthStr)
+            .gte('data', lastMonth.start)
+            .lte('data', lastMonth.end)
 
         // Novos clientes este mês
         const { count: newClients } = await supabase
             .from('clientes')
             .select('*', { count: 'exact', head: true })
-            .gte('created_at', startOfMonthStr)
+            .gte('created_at', thisTs.from)
+            .lt('created_at', thisTs.to)
 
         // Novos clientes mês passado
         const { count: lastNewClients } = await supabase
             .from('clientes')
             .select('*', { count: 'exact', head: true })
-            .gte('created_at', startOfLastMonthStr)
-            .lte('created_at', endOfLastMonthStr)
+            .gte('created_at', lastTs.from)
+            .lt('created_at', lastTs.to)
 
         // Agendamentos este mês
         const { count: appointments } = await supabase
             .from('agendamentos')
             .select('*', { count: 'exact', head: true })
-            .gte('data', startOfMonthStr)
+            .gte('data', thisMonth.start)
+            .lte('data', thisMonth.end)
             .not('status', 'eq', 'cancelado')
 
         // Agendamentos mês passado
         const { count: lastAppointments } = await supabase
             .from('agendamentos')
             .select('*', { count: 'exact', head: true })
-            .gte('data', startOfLastMonthStr)
-            .lte('data', endOfLastMonthStr)
+            .gte('data', lastMonth.start)
+            .lte('data', lastMonth.end)
             .not('status', 'eq', 'cancelado')
 
         // Conversas do chat este mês
         const { count: chatSessions } = await supabase
             .from('chat_sessions')
             .select('*', { count: 'exact', head: true })
-            .gte('created_at', startOfMonthStr)
+            .gte('created_at', thisTs.from)
+            .lt('created_at', thisTs.to)
 
         // Leads capturados
         const { count: leads } = await supabase
             .from('contact_leads')
             .select('*', { count: 'exact', head: true })
-            .gte('created_at', startOfMonthStr)
+            .gte('created_at', thisTs.from)
+            .lt('created_at', thisTs.to)
 
         // Total de leads convertidos
         const { count: convertedLeads } = await supabase
             .from('clientes')
             .select('*', { count: 'exact', head: true })
             .eq('status', 'ativo')
-            .gte('created_at', startOfMonthStr)
+            .gte('created_at', thisTs.from)
+            .lt('created_at', thisTs.to)
 
         // Calcular totais e variações
         const totalCurrentRevenue = currentRevenue?.reduce((acc: number, r: any) => acc + r.valor, 0) || 0

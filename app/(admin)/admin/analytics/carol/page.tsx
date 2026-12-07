@@ -37,9 +37,12 @@ import {
     ResponsiveContainer
 } from 'recharts'
 import { format, subDays } from 'date-fns'
+import { getDateRange, toTimestampBounds, type Period } from '@/lib/date-range'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
 
 const COLORS = ['#BE9982', '#22c55e', '#f59e0b', '#3b82f6', '#ef4444']
+
+const PERIOD_MAP: Record<string, Period> = { '7': 'last_7', '30': 'last_30', '90': 'last_90' }
 
 export default function CarolPerformancePage() {
     const { t } = useAdminI18n()
@@ -61,26 +64,30 @@ export default function CarolPerformancePage() {
         const fetchData = async () => {
             setIsLoading(true)
             const days = parseInt(period)
-            const startDate = format(subDays(new Date(), days), 'yyyy-MM-dd')
+            // created_at is timestamptz: New York day bounds, end exclusive.
+            const { from, to } = toTimestampBounds(getDateRange(PERIOD_MAP[period] ?? 'last_30'))
 
             // Total de mensagens
             const { count: totalMessages } = await supabase
                 .from('mensagens_chat')
                 .select('*', { count: 'exact', head: true })
-                .gte('created_at', startDate)
+                .gte('created_at', from)
+                .lt('created_at', to)
 
             // Mensagens da Carol
             const { count: carolMessages } = await supabase
                 .from('mensagens_chat')
                 .select('*', { count: 'exact', head: true })
                 .eq('role', 'assistant')
-                .gte('created_at', startDate)
+                .gte('created_at', from)
+                .lt('created_at', to)
 
             // Sessões únicas
             const { data: sessions } = await supabase
                 .from('mensagens_chat')
                 .select('session_id')
-                .gte('created_at', startDate)
+                .gte('created_at', from)
+                .lt('created_at', to)
 
             const uniqueSessions = new Set(sessions?.map(s => s.session_id)).size
 
@@ -89,21 +96,24 @@ export default function CarolPerformancePage() {
                 .from('clientes')
                 .select('*', { count: 'exact', head: true })
                 .eq('origem', 'chat_carol')
-                .gte('created_at', startDate)
+                .gte('created_at', from)
+                .lt('created_at', to)
 
             // Agendamentos via chat
             const { count: appointmentsBooked } = await supabase
                 .from('agendamentos')
                 .select('*', { count: 'exact', head: true })
                 .eq('origem', 'chat_carol')
-                .gte('created_at', startDate)
+                .gte('created_at', from)
+                .lt('created_at', to)
 
             // Intenções detectadas
             const { data: intents } = await supabase
                 .from('mensagens_chat')
                 .select('intent_detected')
                 .not('intent_detected', 'is', null)
-                .gte('created_at', startDate)
+                .gte('created_at', from)
+                .lt('created_at', to)
 
             const intentMap = new Map()
             intents?.forEach(i => {

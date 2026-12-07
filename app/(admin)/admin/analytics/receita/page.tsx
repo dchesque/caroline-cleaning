@@ -43,9 +43,17 @@ import {
     Legend
 } from 'recharts'
 import { format, subMonths, startOfMonth, parseISO } from 'date-fns'
+import { getDateRange, type Period } from '@/lib/date-range'
 import { exportToExcel, exportToPDF } from '@/lib/export-utils'
 
 const COLORS = ['#BE9982', '#9A8478', '#D4C4BC', '#8B7355', '#6B5B4F']
+
+const PERIOD_MAP: Record<string, Period> = {
+    week: 'last_7',
+    month: 'month',
+    quarter: 'last_3_months',
+    year: 'last_12_months',
+}
 
 export default function ReceitaPage() {
     const [period, setPeriod] = useState('month')
@@ -62,29 +70,8 @@ export default function ReceitaPage() {
         const fetchData = async () => {
             setIsLoading(true)
 
-            // Definir período
-            let startDate: Date
-            const endDate = new Date()
-
-            switch (period) {
-                case 'week':
-                    startDate = new Date(endDate.getTime() - 7 * 24 * 60 * 60 * 1000)
-                    break
-                case 'month':
-                    startDate = startOfMonth(new Date())
-                    break
-                case 'quarter':
-                    startDate = subMonths(new Date(), 3)
-                    break
-                case 'year':
-                    startDate = subMonths(new Date(), 12)
-                    break
-                default:
-                    startDate = startOfMonth(new Date())
-            }
-
-            const startStr = format(startDate, 'yyyy-MM-dd')
-            const endStr = format(endDate, 'yyyy-MM-dd')
+            // financeiro.data is a DATE column: plain YYYY-MM-DD strings, both ends.
+            const { start: startStr, end: endStr } = getDateRange(PERIOD_MAP[period] ?? 'month')
 
             // Buscar todas as receitas do período
             const { data: revenue } = await supabase

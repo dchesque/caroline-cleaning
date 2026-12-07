@@ -22,7 +22,17 @@ import {
     Cell,
 } from 'recharts'
 import { format, subDays, startOfMonth, startOfYear, parseISO, endOfMonth } from 'date-fns'
+import { getDateRange, type Period } from '@/lib/date-range'
 import { ptBR } from 'date-fns/locale'
+
+const PERIOD_MAP: Record<string, Period> = {
+    '7d': 'last_7',
+    '30d': 'last_30',
+    '90d': 'last_90',
+    month: 'month',
+    lastMonth: 'last_month',
+    year: 'year',
+}
 
 export default function TendenciasPage() {
     const [period, setPeriod] = useState('30d')
@@ -47,13 +57,8 @@ export default function TendenciasPage() {
         async function fetchData() {
             setIsLoading(true)
 
-            let startDate = subDays(new Date(), 30)
-            if (period === '7d') startDate = subDays(new Date(), 7)
-            if (period === '90d') startDate = subDays(new Date(), 90)
-            if (period === 'month') startDate = startOfMonth(new Date())
-            if (period === 'year') startDate = startOfYear(new Date())
-
-            const startDateStr = startDate.toISOString()
+            // data is a DATE column: plain YYYY-MM-DD strings, both ends.
+            const { start, end } = getDateRange(PERIOD_MAP[period] ?? 'last_30')
 
             // 1. Fetch Real Revenue by Month (for projection)
             const { data: monthlyData } = await supabase
@@ -70,7 +75,8 @@ export default function TendenciasPage() {
             const { data: revenueByDayData } = await supabase
                 .from('agendamentos')
                 .select('valor, data')
-                .gte('data', startDateStr)
+                .gte('data', start)
+                .lte('data', end)
 
             const dayMap: Record<string, number> = {
                 'Seg': 0, 'Ter': 0, 'Qua': 0, 'Qui': 0, 'Sex': 0, 'Sáb': 0, 'Dom': 0
@@ -90,7 +96,8 @@ export default function TendenciasPage() {
             const { data: servicesData } = await supabase
                 .from('agendamentos')
                 .select('tipo_limpeza')
-                .gte('data', startDateStr)
+                .gte('data', start)
+                .lte('data', end)
 
             const serviceMap = new Map()
             servicesData?.forEach(s => {

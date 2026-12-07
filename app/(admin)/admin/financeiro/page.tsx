@@ -1,14 +1,13 @@
 import { createClient } from '@/lib/supabase/server'
-import { todayNY } from '@/lib/utils'
+import { getDateRange } from '@/lib/date-range'
 import { FinanceiroContent } from '@/components/financeiro/financeiro-content'
 
 export default async function FinanceiroPage() {
     const supabase = await createClient()
 
     // Get financial summary
-    const currentMonth = todayNY().slice(0, 7)
-    const [y, m] = currentMonth.split('-').map(Number)
-    const lastMonth = new Date(Date.UTC(y, m - 2, 1)).toISOString().slice(0, 7)
+    const current = getDateRange('month')
+    const last = getDateRange('last_month')
 
     // Current month revenue
     const { data: currentRevenue } = await supabase
@@ -16,8 +15,8 @@ export default async function FinanceiroPage() {
         .select('valor')
         .eq('tipo', 'receita')
         .eq('status', 'pago')
-        .gte('data', `${currentMonth}-01`)
-        .lte('data', `${currentMonth}-31`)
+        .gte('data', current.start)
+        .lte('data', current.end)
 
     // Last month revenue
     const { data: lastRevenue } = await supabase
@@ -25,8 +24,8 @@ export default async function FinanceiroPage() {
         .select('valor')
         .eq('tipo', 'receita')
         .eq('status', 'pago')
-        .gte('data', `${lastMonth}-01`)
-        .lte('data', `${lastMonth}-31`)
+        .gte('data', last.start)
+        .lte('data', last.end)
 
     // Current month expenses
     const { data: currentExpenses } = await supabase
@@ -34,8 +33,8 @@ export default async function FinanceiroPage() {
         .select('valor')
         .eq('tipo', 'custo')
         .eq('status', 'pago')
-        .gte('data', `${currentMonth}-01`)
-        .lte('data', `${currentMonth}-31`)
+        .gte('data', current.start)
+        .lte('data', current.end)
 
     // Pending payments
     const { data: pending } = await supabase

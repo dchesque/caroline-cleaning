@@ -21,7 +21,17 @@ import {
     ResponsiveContainer,
 } from 'recharts'
 import { format, subDays, startOfMonth, startOfYear, parseISO } from 'date-fns'
+import { getDateRange, toTimestampBounds, type Period } from '@/lib/date-range'
 import { ptBR } from 'date-fns/locale'
+
+const PERIOD_MAP: Record<string, Period> = {
+    '7d': 'last_7',
+    '30d': 'last_30',
+    '90d': 'last_90',
+    month: 'month',
+    lastMonth: 'last_month',
+    year: 'year',
+}
 
 export default function SatisfacaoPage() {
     const [period, setPeriod] = useState('30d')
@@ -44,23 +54,15 @@ export default function SatisfacaoPage() {
         async function fetchData() {
             setIsLoading(true)
 
-            let startDate = subDays(new Date(), 30)
-            if (period === '7d') startDate = subDays(new Date(), 7)
-            if (period === '90d') startDate = subDays(new Date(), 90)
-            if (period === 'month') startDate = startOfMonth(new Date())
-            if (period === 'year') startDate = startOfYear(new Date())
-            if (period === 'lastMonth') {
-                const lastMonth = subDays(startOfMonth(new Date()), 1)
-                startDate = startOfMonth(lastMonth)
-            }
-
-            const startDateStr = startDate.toISOString()
+            // created_at is timestamptz: New York day bounds, end exclusive.
+            const { from, to } = toTimestampBounds(getDateRange(PERIOD_MAP[period] ?? 'last_30'))
 
             // 1. Fetch Feedback Data
             const { data: feedbackData, error } = await supabase
                 .from('feedback')
                 .select('*, clientes(nome)')
-                .gte('created_at', startDateStr)
+                .gte('created_at', from)
+                .lt('created_at', to)
                 .order('created_at', { ascending: false })
 
             if (feedbackData) {
