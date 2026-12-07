@@ -294,13 +294,14 @@ export function TransactionForm({
                         <div className="space-y-2">
                             <Label>{txT.payment}</Label>
                             <Select
-                                value={formData.forma_pagamento}
-                                onValueChange={(val) => setFormData({ ...formData, forma_pagamento: val })}
+                                value={formData.forma_pagamento || 'null'}
+                                onValueChange={(val) => setFormData({ ...formData, forma_pagamento: val === 'null' ? '' : val })}
                             >
                                 <SelectTrigger className="bg-white border-gray-200 shadow-sm">
                                     <SelectValue placeholder={txT.select} />
                                 </SelectTrigger>
                                 <SelectContent>
+                                    <SelectItem value="null">{txT.paymentNone}</SelectItem>
                                     {FORMAS_PAGAMENTO.map(forma => (
                                         <SelectItem key={forma.value} value={forma.value}>
                                             {forma.label}
