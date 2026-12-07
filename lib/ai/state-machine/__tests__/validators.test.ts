@@ -90,6 +90,16 @@ describe('formatPhone', () => {
 })
 
 describe('extractPhoneFromText', () => {
+  it.each([
+    ['(704) 555-1234', '(704) 555-1234'],
+    ['704-555-1234', '704-555-1234'],
+    ['+1 704 555 1234', '+1 704 555 1234'],
+    ['17045551234', '17045551234'],
+    ['call me at 704-555-1234 please', '704-555-1234'],
+  ])('accepts %s', (text, expected) => {
+    expect(extractPhoneFromText(text)).toBe(expected)
+  })
+
   it('finds a phone in text but not inside a longer digit run', () => {
     expect(extractPhoneFromText('call 704-555-1234 please')).toBe('704-555-1234')
     expect(extractPhoneFromText('order 12345678901234567')).toBeNull()

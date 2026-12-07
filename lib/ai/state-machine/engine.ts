@@ -214,7 +214,7 @@ export class CarolStateMachine {
         state: context.state,
       }
       return {
-        response: "I'm sorry, something went wrong on my end. Could you try again?",
+        response: TECHNICAL_ISSUE,
         state: currentState,
         state_before: stateBefore,
         metrics,
@@ -346,7 +346,8 @@ export class CarolStateMachine {
       })
     }
 
-    const finalResponse = responses.join('\n\n')
+    const joined = responses.join('\n\n')
+    const finalResponse = joined.trim() ? joined : TECHNICAL_ISSUE
     const finalState = context.state
 
     // Capture final context snapshot

@@ -324,9 +324,8 @@ describe('CarolStateMachine', () => {
 
       // 1 initial + up to MAX_AUTO_TRANSITIONS auto-transitions
       expect(silentHandler.mock.calls.length).toBeLessThanOrEqual(MAX_AUTO_TRANSITIONS + 1)
-      // The engine should still return a valid result
-      expect(result).toHaveProperty('state')
-      expect(result).toHaveProperty('response')
+      expect(result.response).toBe(TECHNICAL_ISSUE)
+      expect(result.state).toBe('LOOKUP_CUSTOMER')
     })
   })
 
@@ -339,7 +338,7 @@ describe('CarolStateMachine', () => {
 
       const result = await engine.process('hi', 'session-no-handler')
 
-      expect(result.response).toMatch(/something went wrong/i)
+      expect(result.response).toBe(TECHNICAL_ISSUE)
       expect(result.state).toBe('GREETING')
     })
 
@@ -393,6 +392,18 @@ ${TECHNICAL_ISSUE}`)
       expect(result.response).toContain(TECHNICAL_ISSUE)
       expect(result.state).toBe('LOOKUP_CUSTOMER')
       expect((services.updateSession as jest.Mock).mock.calls[0][1].state).toBe('LOOKUP_CUSTOMER')
+    })
+
+    it('replaces an empty reply from a non-silent handler with TECHNICAL_ISSUE', async () => {
+      const services = makeServices()
+      const engine = new CarolStateMachine(services, makeLlm())
+      engine.registerHandler('GREETING', jest.fn().mockResolvedValue({ nextState: 'COLLECT_PHONE', response: '  ' }))
+
+      const result = await engine.process('hi', 'session-empty')
+
+      expect(result.response).toBe(TECHNICAL_ISSUE)
+      const assistant = (services.saveMessage as jest.Mock).mock.calls.find((c: any[]) => c[1] === 'assistant')
+      expect(assistant[2]).toBe(TECHNICAL_ISSUE)
     })
 
     it('persists the session when the first handler throws', async () => {
