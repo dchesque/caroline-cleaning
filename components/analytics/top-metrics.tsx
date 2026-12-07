@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { toast } from 'sonner'
 import { formatCurrency } from '@/lib/utils'
+import { fetchAll } from '@/lib/supabase/fetch-all'
 import {
     Star,
     Repeat,
@@ -26,60 +27,40 @@ export function TopMetrics() {
 
     useEffect(() => {
         const fetchMetrics = async () => {
-            // Ticket médio
-            const { data: revenue, error: revenueError } = await supabase
-                .from('financeiro')
-                .select('valor')
-                .eq('tipo', 'receita')
-                .eq('status', 'pago')
-
-            const avgTicket = revenue && revenue.length > 0
-                ? revenue.reduce((acc, r) => acc + r.valor, 0) / revenue.length
-                : 0
-
-            // Taxa de retenção (clientes com mais de 1 agendamento)
-            const { data: clients, error: clientsError } = await supabase
-                .from('clientes')
-                .select('id')
-                .eq('status', 'ativo')
-
-            let retentionCount = 0
-            if (clients) {
-                for (const client of clients) {
-                    const { count, error: countError } = await supabase
-                        .from('agendamentos')
-                        .select('*', { count: 'exact', head: true })
-                        .eq('cliente_id', client.id)
-                        .eq('status', 'concluido')
-
-                    if (countError) {
-                        toast.error(countError.message)
-                        setLoadError(countError.message)
-                        setIsLoading(false)
-                        return
-                    }
-                    if (count && count > 1) retentionCount++
-                }
-            }
-
-            const retentionRate = clients && clients.length > 0
-                ? (retentionCount / clients.length) * 100
-                : 0
-
-            // Avaliação média
-            const { data: feedback, error: feedbackError } = await supabase
-                .from('feedback')
-                .select('rating')
-
-            const failure = revenueError || clientsError || feedbackError
-            if (failure) {
-                toast.error(failure.message)
-                setLoadError(failure.message)
+            let revenue, clients, completed, feedback
+            try {
+                // Cada leitura é paginada e ordenada por id; a retenção agrupa em memória em vez de uma consulta por cliente.
+                ;[revenue, clients, completed, feedback] = await Promise.all([
+                    fetchAll<{ valor: number }>((from, to) =>
+                        supabase.from('financeiro').select('valor').eq('tipo', 'receita').eq('status', 'pago').order('id').range(from, to)),
+                    fetchAll<{ id: string }>((from, to) =>
+                        supabase.from('clientes').select('id').eq('status', 'ativo').order('id').range(from, to)),
+                    fetchAll<{ cliente_id: string }>((from, to) =>
+                        supabase.from('agendamentos').select('cliente_id').eq('status', 'concluido').order('id').range(from, to)),
+                    fetchAll<{ rating: number }>((from, to) =>
+                        supabase.from('feedback').select('rating').order('id').range(from, to)),
+                ])
+            } catch (e) {
+                const message = e instanceof Error ? e.message : String(e)
+                toast.error(message)
+                setLoadError(message)
                 setIsLoading(false)
                 return
             }
 
-            const avgRating = feedback && feedback.length > 0
+            // Ticket médio
+            const avgTicket = revenue.length > 0
+                ? revenue.reduce((acc, r) => acc + Number(r.valor), 0) / revenue.length
+                : 0
+
+            // Taxa de retenção (clientes ativos com mais de 1 agendamento concluído)
+            const visits = new Map<string, number>()
+            completed.forEach(a => visits.set(a.cliente_id, (visits.get(a.cliente_id) ?? 0) + 1))
+            const retentionCount = clients.filter(c => (visits.get(c.id) ?? 0) > 1).length
+            const retentionRate = clients.length > 0 ? (retentionCount / clients.length) * 100 : 0
+
+            // Avaliação média
+            const avgRating = feedback.length > 0
                 ? feedback.reduce((acc, f) => acc + f.rating, 0) / feedback.length
                 : 0
 
@@ -101,7 +82,7 @@ export function TopMetrics() {
                 },
                 {
                     label: 'Clientes Ativos',
-                    value: clients?.length.toString() || '0',
+                    value: clients.length.toString(),
                     icon: Users,
                 },
             ])

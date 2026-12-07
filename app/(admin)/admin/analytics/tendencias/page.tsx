@@ -23,6 +23,7 @@ import {
 } from 'recharts'
 import { format, parseISO } from 'date-fns'
 import { getDateRange, type Period } from '@/lib/date-range'
+import { fetchAll } from '@/lib/supabase/fetch-all'
 import { ptBR } from 'date-fns/locale'
 
 const PERIOD_MAP: Record<string, Period> = {
@@ -56,19 +57,28 @@ export default function TendenciasPage() {
             // data is a DATE column: plain YYYY-MM-DD strings, both ends.
             const { start, end } = getDateRange(PERIOD_MAP[period] ?? 'last_30')
 
-            // 2. Revenue by Day of Week
-            const { data: revenueByDayData, error: dayError } = await supabase
-                .from('agendamentos')
-                .select('valor_final, data')
-                .gte('data', start)
-                .lte('data', end)
+            // 2 e 3. Uma leitura paginada dos agendamentos do período serve o gráfico por dia da semana e o de tipos.
+            let appointments: { valor_final: number | null; data: string; tipo: string }[] = []
+            let appointmentsError: { message: string } | null = null
+            try {
+                appointments = await fetchAll((from, to) =>
+                    supabase
+                        .from('agendamentos')
+                        .select('valor_final, data, tipo')
+                        .gte('data', start)
+                        .lte('data', end)
+                        .order('id')
+                        .range(from, to))
+            } catch (e) {
+                appointmentsError = { message: e instanceof Error ? e.message : String(e) }
+            }
 
             const dayMap: Record<string, number> = {
                 'Seg': 0, 'Ter': 0, 'Qua': 0, 'Qui': 0, 'Sex': 0, 'Sáb': 0, 'Dom': 0
             }
             const dayNames = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb']
 
-            revenueByDayData?.forEach(item => {
+            appointments.forEach(item => {
                 const date = parseISO(item.data)
                 const dayName = dayNames[date.getDay()]
                 dayMap[dayName] = (dayMap[dayName] || 0) + Number(item.valor_final ?? 0)
@@ -78,15 +88,8 @@ export default function TendenciasPage() {
             const top = [...revenueByDayChart].sort((a, b) => b.value - a.value)[0]
             const bestDay = top && top.value > 0 ? top.name : '-'
 
-            // 3. Service Types
-            const { data: servicesData, error: servicesError } = await supabase
-                .from('agendamentos')
-                .select('tipo')
-                .gte('data', start)
-                .lte('data', end)
-
             const serviceMap = new Map()
-            servicesData?.forEach(s => {
+            appointments.forEach(s => {
                 const type = s.tipo
                 serviceMap.set(type, (serviceMap.get(type) || 0) + 1)
             })
@@ -98,7 +101,7 @@ export default function TendenciasPage() {
                 .select('*', { count: 'exact' })
                 .limit(5)
 
-            const failure = dayError || servicesError || atRiskError
+            const failure = appointmentsError || atRiskError
             if (failure) {
                 toast.error(failure.message)
                 setIsLoading(false)

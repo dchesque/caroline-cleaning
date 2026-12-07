@@ -49,3 +49,17 @@ export async function countLeadsAndConversions(
 
   return { leads, converted }
 }
+
+/** One item per day of the inclusive range, zero-filled; rows outside it are ignored. Steps on UTC-noon dates, so the local zone never matters. */
+export function sumByDay(
+  rows: { date: string; value: number }[],
+  range: { start: string; end: string },
+): { date: string; total: number }[] {
+  const totals = new Map<string, number>()
+  const end = Date.parse(`${range.end}T12:00:00Z`)
+  for (let t = Date.parse(`${range.start}T12:00:00Z`); t <= end; t += 86400000) {
+    totals.set(new Date(t).toISOString().slice(0, 10), 0)
+  }
+  for (const r of rows) if (totals.has(r.date)) totals.set(r.date, totals.get(r.date)! + r.value)
+  return Array.from(totals, ([date, total]) => ({ date, total }))
+}

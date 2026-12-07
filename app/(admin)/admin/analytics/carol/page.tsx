@@ -35,10 +35,12 @@ import {
     Tooltip,
     ResponsiveContainer
 } from 'recharts'
-import { format, subDays } from 'date-fns'
+import { format, parseISO } from 'date-fns'
+import { todayNY } from '@/lib/utils'
+import { fetchAll } from '@/lib/supabase/fetch-all'
 import { toast } from 'sonner'
 import { getDateRange, toTimestampBounds, type Period } from '@/lib/date-range'
-import { conversionRate, countLeadsAndConversions } from '@/lib/analytics'
+import { conversionRate, countLeadsAndConversions, sumByDay } from '@/lib/analytics'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
 
 const COLORS = ['#BE9982', '#22c55e', '#f59e0b', '#3b82f6', '#ef4444']
@@ -62,7 +64,6 @@ export default function CarolPerformancePage() {
     useEffect(() => {
         const fetchData = async () => {
             setIsLoading(true)
-            const days = parseInt(period)
             // created_at is timestamptz: New York day bounds, end exclusive.
             const range = getDateRange(PERIOD_MAP[period] ?? 'last_30')
             const { from, to } = toTimestampBounds(range)
@@ -71,26 +72,37 @@ export default function CarolPerformancePage() {
             // Total de mensagens
             const { count: totalMessages, error: e1 } = await supabase
                 .from('mensagens_chat')
-                .select('*', { count: 'exact', head: true })
+                .select('id', { count: 'exact', head: true })
                 .gte('created_at', from)
                 .lt('created_at', to)
 
             // Mensagens da Carol
             const { count: carolMessages, error: e2 } = await supabase
                 .from('mensagens_chat')
-                .select('*', { count: 'exact', head: true })
+                .select('id', { count: 'exact', head: true })
                 .eq('role', 'assistant')
                 .gte('created_at', from)
                 .lt('created_at', to)
 
-            // Sessões únicas
-            const { data: sessions, error: e3 } = await supabase
+            // Mensagens do período (session_id + created_at): sessões únicas e atividade diária saem desta única leitura.
+            const loadRows = async <T,>(build: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: unknown }>): Promise<T[]> => {
+                try {
+                    return await fetchAll(build)
+                } catch (e) {
+                    errors.push(e instanceof Error ? e.message : String(e))
+                    return []
+                }
+            }
+            const messageRows = await loadRows<{ session_id: string; created_at: string }>((a, b) => supabase
                 .from('mensagens_chat')
-                .select('session_id')
+                .select('session_id, created_at')
                 .gte('created_at', from)
                 .lt('created_at', to)
+                .order('created_at')
+                .order('id')
+                .range(a, b))
 
-            const uniqueSessions = new Set(sessions?.map(s => s.session_id)).size
+            const uniqueSessions = new Set(messageRows.map(s => s.session_id)).size
 
             // Leads do chat e quantos viraram visita (mesma definição das outras telas)
             let chatLeads = { leads: 0, converted: 0 }
@@ -103,21 +115,23 @@ export default function CarolPerformancePage() {
             // Agendamentos via chat
             const { count: appointmentsBooked, error: e4 } = await supabase
                 .from('agendamentos')
-                .select('*', { count: 'exact', head: true })
+                .select('id', { count: 'exact', head: true })
                 .eq('origem', 'chat_carol')
                 .gte('created_at', from)
                 .lt('created_at', to)
 
             // Intenções detectadas
-            const { data: intents, error: e5 } = await supabase
+            const intents = await loadRows<{ intent_detected: string | null }>((a, b) => supabase
                 .from('mensagens_chat')
                 .select('intent_detected')
                 .not('intent_detected', 'is', null)
                 .gte('created_at', from)
                 .lt('created_at', to)
+                .order('id')
+                .range(a, b))
 
             const intentMap = new Map()
-            intents?.forEach(i => {
+            intents.forEach(i => {
                 const intent = i.intent_detected || 'outros'
                 intentMap.set(intent, (intentMap.get(intent) || 0) + 1)
             })
@@ -127,33 +141,28 @@ export default function CarolPerformancePage() {
                 .sort((a, b) => b.value - a.value)
                 .slice(0, 5)
 
-            // Atividade diária
-            const dailyActivity = []
-            for (let i = days - 1; i >= 0; i--) {
-                const date = subDays(new Date(), i)
-                const dateStr = format(date, 'yyyy-MM-dd')
+            // Atividade diária: uma consulta de sessões; as mensagens já foram lidas acima.
+            // created_at é timestamptz: cada linha cai no seu dia de Nova York. Dias futuros não aparecem.
+            const sessionRows = await loadRows<{ created_at: string }>((a, b) => supabase
+                .from('chat_sessions')
+                .select('created_at')
+                .gte('created_at', from)
+                .lt('created_at', to)
+                .order('created_at')
+                .order('id')
+                .range(a, b))
+            const shownRange = { start: range.start, end: range.end < todayNY() ? range.end : todayNY() }
+            const perDay = (rows: { created_at: string }[]) =>
+                sumByDay(rows.map(r => ({ date: todayNY(new Date(r.created_at)), value: 1 })), shownRange)
+            const messagesPerDay = perDay(messageRows)
+            const sessionsPerDay = perDay(sessionRows)
+            const dailyActivity = messagesPerDay.map((m, i) => ({
+                date: format(parseISO(m.date), 'dd/MM'),
+                mensagens: m.total,
+                sessoes: sessionsPerDay[i].total,
+            }))
 
-                const { count: dailyMessages, error: e6 } = await supabase
-                    .from('mensagens_chat')
-                    .select('*', { count: 'exact', head: true })
-                    .gte('created_at', `${dateStr}T00:00:00`)
-                    .lt('created_at', `${dateStr}T23:59:59`)
-
-                const { count: dailySessions, error: e7 } = await supabase
-                    .from('chat_sessions')
-                    .select('*', { count: 'exact', head: true })
-                    .gte('created_at', `${dateStr}T00:00:00`)
-                    .lt('created_at', `${dateStr}T23:59:59`)
-
-                errors.push(...[e6, e7].flatMap(e => e ? [e.message] : []))
-                dailyActivity.push({
-                    date: format(date, 'dd/MM'),
-                    mensagens: dailyMessages || 0,
-                    sessoes: dailySessions || 0
-                })
-            }
-
-            errors.push(...[e1, e2, e3, e4, e5].flatMap(e => e ? [e.message] : []))
+            errors.push(...[e1, e2, e4].flatMap(e => e ? [e.message] : []))
             if (errors.length > 0) {
                 toast.error(errors[0])
                 setIsLoading(false)

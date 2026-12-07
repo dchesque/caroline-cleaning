@@ -44,6 +44,8 @@ import {
 } from 'recharts'
 import { format, parseISO } from 'date-fns'
 import { getDateRange, type Period } from '@/lib/date-range'
+import { fetchAll } from '@/lib/supabase/fetch-all'
+import { toast } from 'sonner'
 import { exportToExcel, exportToPDF } from '@/lib/export-utils'
 
 const COLORS = ['#BE9982', '#9A8478', '#D4C4BC', '#8B7355', '#6B5B4F']
@@ -73,19 +75,27 @@ export default function ReceitaPage() {
             // financeiro.data is a DATE column: plain YYYY-MM-DD strings, both ends.
             const { start: startStr, end: endStr } = getDateRange(PERIOD_MAP[period] ?? 'month')
 
-            // Buscar todas as receitas do período
-            const { data: revenue } = await supabase
-                .from('financeiro')
-                .select(`
+            // Buscar todas as receitas do período (paginado: sem corte em 1.000 linhas)
+            let revenue: any[] | null = null
+            try {
+                revenue = await fetchAll<any>((from, to) =>
+                    supabase
+                        .from('financeiro')
+                        .select(`
           *,
           clientes (nome),
           agendamentos (tipo)
         `)
-                .eq('tipo', 'receita')
-                .eq('status', 'pago')
-                .gte('data', startStr)
-                .lte('data', endStr)
-                .order('data', { ascending: false })
+                        .eq('tipo', 'receita')
+                        .eq('status', 'pago')
+                        .gte('data', startStr)
+                        .lte('data', endStr)
+                        .order('data', { ascending: false })
+                        .order('id')
+                        .range(from, to))
+            } catch (e) {
+                toast.error(e instanceof Error ? e.message : String(e))
+            }
 
             if (revenue) {
                 // Resumo

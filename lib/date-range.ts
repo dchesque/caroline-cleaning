@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { todayNY } from '@/lib/utils'
+import { fetchAll } from '@/lib/supabase/fetch-all'
 
 export type Period = 'today' | 'week' | 'month' | 'last_month' | 'quarter' | 'year' | 'last_30' | 'last_90'
   | 'last_7' | 'last_3_months' | 'last_6_months' | 'last_12_months'
@@ -63,13 +64,20 @@ export async function fetchRevenueTotal(
   period: 'month' | 'last_month',
 ): Promise<{ total: number; error: string | null }> {
   const { start, end } = getDateRange(period)
-  const { data, error } = await supabase
-    .from('financeiro')
-    .select('valor')
-    .eq('tipo', 'receita')
-    .eq('status', 'pago')
-    .gte('data', start)
-    .lte('data', end)
-  if (error) return { total: 0, error: error.message }
-  return { total: (data ?? []).reduce((acc, r) => acc + Number(r.valor), 0), error: null }
+  try {
+    const rows = await fetchAll<{ valor: number }>((from, to) =>
+      supabase
+        .from('financeiro')
+        .select('valor')
+        .eq('tipo', 'receita')
+        .eq('status', 'pago')
+        .gte('data', start)
+        .lte('data', end)
+        .order('id')
+        .range(from, to),
+    )
+    return { total: rows.reduce((acc, r) => acc + Number(r.valor), 0), error: null }
+  } catch (e) {
+    return { total: 0, error: e instanceof Error ? e.message : String(e) }
+  }
 }

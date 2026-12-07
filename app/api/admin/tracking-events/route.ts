@@ -7,6 +7,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireAdmin, createAdminClient } from '@/lib/supabase/server'
 import { logger } from '@/lib/logger'
+import { fetchAll } from '@/lib/supabase/fetch-all'
 import { checkRateLimit, getClientIp, RATE_LIMITS } from '@/lib/rate-limit'
 
 export async function GET(req: NextRequest) {
@@ -55,13 +56,18 @@ export async function GET(req: NextRequest) {
 
     // Aggregate counts for the dashboard header (last 24h)
     const yesterday = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()
-    const { data: statsRows } = await admin
-      .from('tracking_events')
-      .select('event_name, sent_to_meta')
-      .gte('created_at', yesterday)
+    const statsRows = await fetchAll<{ event_name: string; sent_to_meta: boolean }>((a, b) =>
+      admin
+        .from('tracking_events')
+        .select('event_name, sent_to_meta')
+        .gte('created_at', yesterday)
+        .order('created_at')
+        .order('id')
+        .range(a, b)
+    )
 
     const stats: Record<string, { total: number; ok: number }> = {}
-    for (const r of statsRows || []) {
+    for (const r of statsRows) {
       const name = (r as { event_name: string }).event_name
       const ok = (r as { sent_to_meta: boolean }).sent_to_meta
       if (!stats[name]) stats[name] = { total: 0, ok: 0 }

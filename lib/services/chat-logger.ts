@@ -15,6 +15,7 @@
 // lib/services/chat-logger.ts
 import { createAdminClient } from '@/lib/supabase/server'
 import { logger } from '@/lib/logger'
+import { fetchAll } from '@/lib/supabase/fetch-all'
 import { escapeCSV } from '@/lib/export-utils'
 import type { LLMCallRecord } from '@/lib/ai/llm'
 
@@ -153,33 +154,34 @@ class ChatLoggerService {
     const pageSize = Math.min(params.page_size || 20, 100)
     const offset = (page - 1) * pageSize
 
-    // Build query for session aggregation
-    let query = supabase
-      .from('chat_logs')
-      .select('session_id, cliente_id, state_after, errors, response_time_ms, created_at', { count: 'exact' })
+    // Build query for session aggregation (rebuilt per page: fetchAll asks for ranges)
+    const buildQuery = () => {
+      let query = supabase
+        .from('chat_logs')
+        .select('session_id, cliente_id, state_after, errors, response_time_ms, created_at')
 
-    if (params.from) {
-      query = query.gte('created_at', params.from)
-    }
-    if (params.to) {
-      query = query.lte('created_at', params.to)
-    }
-    if (params.cliente_id) {
-      query = query.eq('cliente_id', params.cliente_id)
-    }
-    if (params.has_errors) {
-      query = query.not('errors', 'eq', '[]')
+      if (params.from) {
+        query = query.gte('created_at', params.from)
+      }
+      if (params.to) {
+        query = query.lte('created_at', params.to)
+      }
+      if (params.cliente_id) {
+        query = query.eq('cliente_id', params.cliente_id)
+      }
+      if (params.has_errors) {
+        query = query.not('errors', 'eq', '[]')
+      }
+      return query
     }
 
-    // TODO: Move to DB-level aggregation (Supabase RPC or view) when row counts grow.
-    // Current approach fetches up to 5000 rows and aggregates in JS, which won't scale
-    // beyond a few hundred sessions.
-    const { data: logs, count: totalLogCount, error } = await query
-      .order('created_at', { ascending: false })
-      .limit(5000)
-
-    if (error) {
-      logger.error('ChatLogger.getSessions error', { error, totalLogCount })
+    let logs: any[]
+    try {
+      logs = await fetchAll<any>((a, b) =>
+        buildQuery().order('created_at', { ascending: false }).order('id').range(a, b)
+      )
+    } catch (error) {
+      logger.error('ChatLogger.getSessions error', { error })
       return { sessions: [], pagination: { page, page_size: pageSize, total_count: 0, total_pages: 0 } }
     }
 
@@ -197,7 +199,7 @@ class ChatLoggerService {
       total_response_time_ms: number
     }>()
 
-    for (const log of logs || []) {
+    for (const log of logs) {
       const existing = sessionMap.get(log.session_id)
       if (existing) {
         existing.message_count++
