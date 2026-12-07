@@ -69,22 +69,31 @@ export const RATE_LIMITS = {
 /**
  * Helper: extract client IP from request headers.
  *
- * Order: `cf-connecting-ip` (Cloudflare), then, only when the app is behind a
- * proxy we control (`TRUST_PROXY=1`, e.g. Easypanel, or `VERCEL=1`): `x-real-ip`,
- * then the LAST `x-forwarded-for` item (the one our proxy appended; earlier
- * items are client-supplied and forgeable). Otherwise `'unknown'`.
+ * Every header here is client-forgeable unless a proxy we control sets it, so
+ * each is gated by an env flag:
+ *   1. `cf-connecting-ip` only with `TRUST_CLOUDFLARE=1` (Cloudflare in front).
+ *   2. With `TRUST_PROXY=1` (e.g. Easypanel) or `VERCEL=1`: the LAST non-empty
+ *      `x-forwarded-for` item (what our proxy appended; earlier items are
+ *      client-supplied), else `x-real-ip`.
+ *   3. Otherwise `'unknown'`.
  */
 export function getClientIp(request: Request): string {
   const header = (name: string) => request.headers.get(name)?.trim() || ''
 
-  const cf = header('cf-connecting-ip')
-  if (cf) return cf
+  if (process.env.TRUST_CLOUDFLARE === '1') {
+    const cf = header('cf-connecting-ip')
+    if (cf) return cf
+  }
 
   if (process.env.TRUST_PROXY === '1' || process.env.VERCEL === '1') {
+    const last = header('x-forwarded-for')
+      .split(',')
+      .map((p) => p.trim())
+      .filter(Boolean)
+      .pop()
+    if (last) return last
     const real = header('x-real-ip')
     if (real) return real
-    const last = header('x-forwarded-for').split(',').pop()?.trim()
-    if (last) return last
   }
 
   return 'unknown'

@@ -3,11 +3,16 @@ import { checkRateLimit, getClientIp } from '../rate-limit'
 const req = (headers: Record<string, string>) => new Request('http://localhost/', { headers })
 
 describe('getClientIp', () => {
-  const saved = { TRUST_PROXY: process.env.TRUST_PROXY, VERCEL: process.env.VERCEL }
+  const saved = {
+    TRUST_PROXY: process.env.TRUST_PROXY,
+    VERCEL: process.env.VERCEL,
+    TRUST_CLOUDFLARE: process.env.TRUST_CLOUDFLARE,
+  }
 
   beforeEach(() => {
     delete process.env.TRUST_PROXY
     delete process.env.VERCEL
+    delete process.env.TRUST_CLOUDFLARE
   })
 
   afterEach(() => {
@@ -32,9 +37,28 @@ describe('getClientIp', () => {
     expect(getClientIp(req({ 'x-real-ip': '203.0.113.7' }))).toBe('203.0.113.7')
   })
 
-  it('cf-connecting-ip tem prioridade', () => {
-    process.env.TRUST_PROXY = '1'
+  it('cf-connecting-ip tem prioridade com TRUST_CLOUDFLARE=1', () => {
+    process.env.TRUST_CLOUDFLARE = '1'
     expect(getClientIp(req({ 'cf-connecting-ip': '198.51.100.2', 'x-real-ip': '10.0.0.1' }))).toBe('198.51.100.2')
+  })
+
+  it('cf-connecting-ip e ignorado sem TRUST_CLOUDFLARE (so TRUST_PROXY)', () => {
+    process.env.TRUST_PROXY = '1'
+    expect(getClientIp(req({ 'cf-connecting-ip': '6.6.6.6', 'x-forwarded-for': '203.0.113.7' }))).toBe('203.0.113.7')
+  })
+
+  it('cf-connecting-ip sozinho, sem nenhuma flag, e unknown', () => {
+    expect(getClientIp(req({ 'cf-connecting-ip': '6.6.6.6' }))).toBe('unknown')
+  })
+
+  it('x-forwarded-for vence x-real-ip forjado', () => {
+    process.env.TRUST_PROXY = '1'
+    expect(getClientIp(req({ 'x-real-ip': '6.6.6.6', 'x-forwarded-for': '1.1.1.1, 203.0.113.7' }))).toBe('203.0.113.7')
+  })
+
+  it('virgula final em x-forwarded-for e ignorada', () => {
+    process.env.TRUST_PROXY = '1'
+    expect(getClientIp(req({ 'x-forwarded-for': '203.0.113.7, ' }))).toBe('203.0.113.7')
   })
 
   it('sem TRUST_PROXY ignora x-real-ip e x-forwarded-for', () => {
