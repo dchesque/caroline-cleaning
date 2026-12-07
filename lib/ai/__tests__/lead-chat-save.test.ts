@@ -11,6 +11,7 @@ type MockChoice = {
 const mockDb = {
   existing: null as { id: string; status: string | null } | null,
   lookupError: null as { message: string } | null,
+  updateError: null as { message: string } | null,
   lookups: [] as unknown[],
   lookupShape: [] as unknown[],
   inserts: [] as Array<Record<string, unknown>>,
@@ -52,7 +53,7 @@ jest.mock('@/lib/supabase/server', () => ({
       update: (patch: Record<string, unknown>) => ({
         eq: async () => {
           mockDb.updates.push(patch)
-          return { error: null }
+          return { error: mockDb.updateError }
         },
       }),
     }),
@@ -93,6 +94,7 @@ const complete = (overrides: Partial<LeadContext> = {}): LeadContext => ({
 beforeEach(() => {
   mockDb.existing = null
   mockDb.lookupError = null
+  mockDb.updateError = null
   mockDb.lookupShape = []
   mockDb.lookups = []
   mockDb.inserts = []
@@ -132,8 +134,8 @@ describe('saveLead', () => {
     expect(notifyAdmins).not.toHaveBeenCalled()
   })
 
-  it.each(['lead', 'contatado', 'retorno_futuro', 'descartado'])(
-    'notifies admins when an existing lead comes back (%s)',
+  it.each(['lead', 'contatado', 'retorno_futuro', 'descartado', 'cancelado', 'inativo', 'pausado'])(
+    'notifies admins when an existing lead or former client comes back (%s)',
     async (status) => {
       mockDb.existing = { id: 'old-1', status }
       const result = await saveLeadForTest(complete(), 's1')
@@ -155,6 +157,13 @@ describe('saveLead', () => {
     expect(notifyAdmins).not.toHaveBeenCalled()
     expect(mockDb.inserts).toHaveLength(0)
     expect(mockDb.updates).toHaveLength(0)
+  })
+
+  it('reports a failed lead_incomplete upgrade as not saved', async () => {
+    mockDb.existing = { id: 'old-3', status: 'lead_incomplete' }
+    mockDb.updateError = { message: 'update failed' }
+    expect(await saveLeadForTest(complete(), 's1')).toBeNull()
+    expect(notifyAdmins).not.toHaveBeenCalled()
   })
 })
 
@@ -196,12 +205,32 @@ describe('saveIncompleteLead', () => {
     expect(notifyAdmins).not.toHaveBeenCalled()
   })
 
-  it('refuses a forged ZIP that is not covered', async () => {
+  it('keeps the lead and drops the ZIP when the ZIP is not covered', async () => {
     const ctx = complete({ zip: '10001', address: null, attempts: { name: 0, phone: 0, zip: 0, address: 5 } })
     const result = await saveIncompleteLeadForTest(ctx)
-    expect(result).toBeNull()
-    expect(mockDb.lookups).toHaveLength(0)
+    expect(result).toEqual({ id: 'new-1' })
+    expect(mockDb.inserts).toHaveLength(1)
+    expect(mockDb.inserts[0]).toMatchObject({ telefone: '7045551234', zip_code: null, status: 'lead_incomplete' })
+    expect(notifyAdmins).toHaveBeenCalledTimes(1)
+  })
+
+  it('stores a lead that gave only a phone', async () => {
+    const result = await saveIncompleteLeadForTest({ ...defaultLeadContext(), phone: '7045551234' })
+    expect(result).toEqual({ id: 'new-1' })
+    expect(mockDb.inserts[0]).toMatchObject({ nome: 'Chat visitor', telefone: '7045551234', status: 'lead_incomplete' })
+  })
+
+  it.each(['cancelado', 'lead'])('notifies admins when an existing row comes back (%s)', async (status) => {
+    mockDb.existing = { id: 'old-1', status }
+    expect(await saveIncompleteLeadForTest(complete({ address: null }))).toEqual({ id: 'old-1' })
     expect(mockDb.inserts).toHaveLength(0)
+    expect(notifyAdmins).toHaveBeenCalledTimes(1)
+    expect(notifyAdmins).toHaveBeenCalledWith('newLead', expect.objectContaining({ source: 'Chat (returning lead)' }))
+  })
+
+  it('does not notify for an existing active client', async () => {
+    mockDb.existing = { id: 'old-2', status: 'ativo' }
+    expect(await saveIncompleteLeadForTest(complete({ address: null }))).toEqual({ id: 'old-2' })
     expect(notifyAdmins).not.toHaveBeenCalled()
   })
 
@@ -210,6 +239,42 @@ describe('saveIncompleteLead', () => {
     expect(result).toEqual({ id: 'new-1' })
     expect(mockDb.inserts[0]).toMatchObject({ zip_code: '28202', status: 'lead_incomplete' })
     expect(notifyAdmins).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('processLeadMessage fallbacks that promise a call', () => {
+  const goodbye: MockChoice = { finish_reason: 'stop', message: { content: 'Our team will call you soon!' } }
+
+  it('saves an incomplete lead when the off-topic fallback gets a phone, even without a name', async () => {
+    mockDb.llm = [goodbye]
+    const result = await processLeadMessage({
+      message: '704-555-1234',
+      sessionId: 's1',
+      history: [],
+      context: { ...defaultLeadContext(), name: null, offTopicCount: 3 },
+    })
+    expect(mockDb.inserts).toHaveLength(1)
+    expect(mockDb.inserts[0]).toMatchObject({ nome: 'Chat visitor', telefone: '7045551234', status: 'lead_incomplete' })
+    expect(notifyAdmins).toHaveBeenCalledTimes(1)
+    expect(result.context.leadSaved).toBe(true)
+
+    // the nameless visitor is not greeted with an empty name afterwards
+    const bye = await processLeadMessage({ message: 'no', sessionId: 's1', history: [], context: result.context })
+    expect(bye.message).toContain('Thanks for chatting, there!')
+  })
+
+  it('saves name and phone after three questions in a row (no attempt counter at 5)', async () => {
+    mockDb.llm = [goodbye]
+    const result = await processLeadMessage({
+      message: 'do you bring supplies?',
+      sessionId: 's1',
+      history: [],
+      context: { ...defaultLeadContext(), name: 'Maria', phone: '7045551234', offTopicCount: 3, attempts: { name: 0, phone: 0, zip: 3, address: 0 } },
+    })
+    expect(mockDb.inserts).toHaveLength(1)
+    expect(mockDb.inserts[0]).toMatchObject({ nome: 'Maria', status: 'lead_incomplete' })
+    expect(notifyAdmins).toHaveBeenCalledTimes(1)
+    expect(result.context.leadSaved).toBe(true)
   })
 })
 

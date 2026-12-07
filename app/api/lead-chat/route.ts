@@ -41,7 +41,8 @@ export async function POST(req: NextRequest) {
   const sessionIdFinal = sessionId ?? nanoid(16)
 
   // Merge incoming context with defaults (client may send partial or nothing)
-  const context = { ...defaultLeadContext(), ...rawContext }
+  // shouldCloseChat is output-only: a value echoed back by the browser would close the chat again.
+  const context = { ...defaultLeadContext(), ...rawContext, shouldCloseChat: false }
 
   // Merge client-sent browser context with server-known IP + UA fallback.
   // Server headers are authoritative for IP; client UA is trusted over nothing.

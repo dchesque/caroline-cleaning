@@ -165,6 +165,11 @@ describe('incrementAttempts', () => {
     expect(result).toEqual({ name: 3, phone: 0, zip: 0, address: 0 })
   })
 
+  it('stops at the schema cap of 100', () => {
+    const before = { ...baseCtx, attempts: { name: 100, phone: 0, zip: 0, address: 0 } }
+    expect(incrementAttemptsForTest(before, before, 'name').name).toBe(100)
+  })
+
   it('uses zipConfirmed (not zip) to decide if zip is still missing', () => {
     // Customer typed 99999, extraction set zip=null but zipRejected handled it elsewhere.
     // For this test: zip stays unconfirmed, counter should bump.
@@ -222,6 +227,16 @@ describe('post-save flow', () => {
 
     const r3 = await send('no', r2.context)
     expect(r3.context.shouldCloseChat).toBe(true)
+  })
+
+  it('offers to close once, on the third message, then the model answers again', async () => {
+    const r3 = await send('And windows?', { ...saved, askedClosingQuestion: true, postSaveInteractionCount: 2 })
+    expect(r3.message).toContain('are we all set for now')
+    expect(r3.llmCalls).toHaveLength(0)
+
+    const r4 = await send("yes, we're all set", r3.context)
+    expect(r4.message).toBe('We clean kitchens too.')
+    expect(r4.llmCalls).toHaveLength(1)
   })
 
   it('keeps postSaveInteractionCount within the schema cap of 100', async () => {

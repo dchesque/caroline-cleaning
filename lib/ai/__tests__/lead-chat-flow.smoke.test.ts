@@ -82,6 +82,7 @@ jest.mock('@/lib/supabase/server', () => ({
 
 import { processLeadMessage } from '../lead-chat-agent'
 import { notifyAdmins } from '@/lib/services/evolutionService'
+import { LeadContextSchema } from '@/lib/validation/schemas'
 
 const text = (content: string): MockChoice => ({ finish_reason: 'stop', message: { content } })
 
@@ -254,6 +255,53 @@ describe('single-turn flows', () => {
     expect(mockState.inserts).toHaveLength(1)
     expect(mockState.inserts[0].table).toBe('clientes')
     expect(mockState.inserts[0].row).toMatchObject({ nome: 'John', telefone: '7045551234', status: 'lead_incomplete' })
+  })
+
+  it('does not count an address attempt once the visitor has typed a street address', async () => {
+    const ctx = complete({ address: null, attempts: { name: 0, phone: 0, zip: 0, address: 2 } })
+    mockState.llm = [text('Just to confirm: 14 Oak St. All good?')]
+    const typed = await run("it's 14 Oak St actually", ctx)
+    expect(typed.context.attempts.address).toBe(2)
+
+    mockState.llm = [text('Saving now.')]
+    const confirmed = await processLeadMessage({
+      message: 'yes',
+      sessionId: 's1',
+      history: [{ role: 'user', content: '12 Oak St' }, { role: 'assistant', content: 'Got it: 12 Oak St?' }],
+      context: ctx,
+    })
+    expect(confirmed.context.attempts.address).toBe(2)
+  })
+
+  it("saves the name the visitor typed when the context holds a first message that was not a name", async () => {
+    mockState.llm = [saveCall({ name: 'Maria Silva', phone: '7045551234', zip: '28202', address: '123 Main St' })]
+    const res = await processLeadMessage({
+      message: 'yes',
+      sessionId: 's1',
+      history: [
+        { role: 'user', content: 'Pricing' },
+        { role: 'assistant', content: 'What is your name?' },
+        { role: 'user', content: 'Maria Silva' },
+      ],
+      context: complete({ name: 'Pricing' }),
+    })
+    expect(mockState.inserts).toHaveLength(1)
+    expect(mockState.inserts[0].row).toMatchObject({ nome: 'Maria Silva' })
+    expect(res.context.name).toBe('Maria Silva')
+    expect(res.message).toMatch(/Perfect, Maria!/)
+  })
+
+  it('cuts an over-long address from the model so the context still passes the schema', async () => {
+    mockState.llm = [saveCall({ name: 'John', phone: '7045551234', zip: '28202', address: '1 Oak St ' + 'x'.repeat(300) })]
+    const res = await run('yes', complete({ address: null }))
+    expect(res.context.address).toHaveLength(200)
+    expect(LeadContextSchema.safeParse(res.context).success).toBe(true)
+  })
+
+  it('keeps the off-topic counter within the schema cap of 100', async () => {
+    mockState.llm = [text('I only help with cleaning.')]
+    const res = await run('whats the weather like?', { ...defaultLeadContext(), offTopicCount: 100 })
+    expect(res.context.offTopicCount).toBe(100)
   })
 
   it('counts an off-topic message and resets on an on-topic one', async () => {

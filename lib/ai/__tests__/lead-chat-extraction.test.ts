@@ -146,6 +146,13 @@ describe('extractPartialContext — corrected ZIP, phrases, names, phones', () =
     },
   )
 
+  it.each(['Pricing', 'Hola', 'Oi', 'Olá', 'Bom dia', 'Boa tarde', 'Buenas tardes', 'Estimate', 'Just browsing', "I'm interested"])(
+    'does not take the opener "%s" as a name',
+    async (s) => {
+      expect((await extract([], s, base)).updates.name).toBeUndefined()
+    },
+  )
+
   it('extracts real names, keeping accents, hyphens and apostrophes', async () => {
     expect((await extract([], 'Maria', base)).updates.name).toBe('Maria')
     expect((await extract([], 'José Álvarez', base)).updates.name).toBe('José Álvarez')
@@ -281,5 +288,27 @@ describe('reconcileToolArgs — name', () => {
 
   it("keeps the model's name when the context has none", () => {
     expect(reconcileToolArgsForTest(args, {}, base).name).toBe('MARIA SILVA')
+  })
+
+  const maria = { ...args, name: 'Maria Silva' }
+
+  it("the model's name wins over a different context name when the visitor typed it", () => {
+    const typed = ['Pricing', 'my name is maria silva']
+    expect(reconcileToolArgsForTest(maria, {}, { ...base, name: 'Pricing' }, typed).name).toBe('Maria Silva')
+  })
+
+  it('the context name wins over a name the visitor never typed', () => {
+    expect(reconcileToolArgsForTest(maria, {}, { ...base, name: 'Ana' }, ['Ana', 'yes']).name).toBe('Ana')
+  })
+
+  it("the context name wins when the model's name is only a part of it", () => {
+    const first = { ...args, name: 'Maria' }
+    expect(reconcileToolArgsForTest(first, {}, { ...base, name: 'Maria Silva' }, ['Maria Silva']).name).toBe('Maria Silva')
+  })
+
+  it('cuts name and address from the model to 200 characters', () => {
+    const long = reconcileToolArgsForTest({ ...args, name: 'n'.repeat(300), address: 'a'.repeat(300) }, {}, base)
+    expect(long.name).toHaveLength(200)
+    expect(long.address).toHaveLength(200)
   })
 })

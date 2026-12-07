@@ -232,6 +232,9 @@ const NOT_NAME_WORDS = new Set([
   'good', 'morning', 'afternoon', 'evening', 'areas', 'serve', 'service', 'windows', 'help', 'book',
   'schedule', 'please', 'thanks', 'thank', 'yes', 'no', 'ok', 'okay', 'hi', 'hello', 'hey', 'sure',
   'yep', 'nope', 'bye',
+  // openers and PT/ES greetings (closed list)
+  'hola', 'oi', 'olá', 'ola', 'bom', 'dia', 'boa', 'tarde', 'noite', 'buenos', 'dias', 'buenas',
+  'pricing', 'estimate', 'browsing', 'interested',
 ])
 const NAME_WORD = /^\p{L}[\p{L}'’-]*$/u
 // strong: "my name is X"; weak: the others (apostrophe may be straight or curly)
@@ -427,13 +430,19 @@ function reconcileToolArgs(
   args: { name: string; phone: string; zip: string; address: string },
   extracted: Partial<LeadContext>,
   ctx: LeadContext,
+  userTexts: string[] = [],
 ): { name: string; phone: string; zip: string; address: string } {
-  const reconciled = { ...args }
+  // LeadContextSchema caps text at 200: a longer value would make every later request a 400.
+  const reconciled = { ...args, name: args.name?.slice(0, 200), address: args.address?.slice(0, 200) }
 
   const ctxName = ctx.name ?? extracted.name
   if (ctxName && args.name && ctxName !== args.name) {
     logger.warn('[lead-chat] tool name diverges from context')
-    reconciled.name = ctxName
+    // The context name can be a first message that was not a name ("Pricing"): the model's name
+    // wins when the visitor typed it and it is not just a part or a recasing of the context name.
+    const modelName = args.name.toLowerCase()
+    const typed = userTexts.some((t) => t.toLowerCase().includes(modelName))
+    if (!typed || ctxName.toLowerCase().includes(modelName)) reconciled.name = ctxName
   }
 
   // Context phone wins only if it is valid; otherwise use the model's phone if valid.
@@ -477,7 +486,7 @@ function incrementAttempts(
   if (!stillMissing) return after.attempts
   return {
     ...before.attempts,
-    [askedField]: before.attempts[askedField] + 1,
+    [askedField]: Math.min(before.attempts[askedField] + 1, 100), // LeadContextSchema caps it at 100
   }
 }
 
@@ -504,8 +513,6 @@ interface SaveLeadResult {
   isNew: boolean
   conversion?: ServerConversionResult
 }
-
-const RETURNING_LEAD_STATUSES = ['lead', 'contatado', 'retorno_futuro', 'descartado']
 
 async function saveLead(context: LeadContext, sessionId: string, browserContext?: BrowserContext): Promise<SaveLeadResult | null> {
   try {
@@ -564,7 +571,7 @@ async function saveLead(context: LeadContext, sessionId: string, browserContext?
           .eq('id', existingId)
         if (updateError) {
           logger.error('[lead-chat] failed to upgrade lead_incomplete', { error: updateError.message })
-          return { id: existingId, isNew: false }
+          return null
         }
         logger.info('[lead-chat] upgraded lead_incomplete → lead', { id: existingId })
 
@@ -598,8 +605,8 @@ async function saveLead(context: LeadContext, sessionId: string, browserContext?
         })
         return { id: existingId, isNew: false, conversion }
       }
-      // A lead the team already knows came back: tell them. Clients (ativo, …) are not leads.
-      const returningLead = RETURNING_LEAD_STATUSES.includes(existingStatus ?? '')
+      // Someone the team already knows came back (lead or former client): tell them. Active clients are not leads.
+      const returningLead = existingStatus !== 'ativo'
       if (returningLead) {
         void notifyAdmins('newLead', {
           name: context.name,
@@ -665,7 +672,7 @@ async function saveLead(context: LeadContext, sessionId: string, browserContext?
 async function saveIncompleteLead(
   context: LeadContext,
 ): Promise<{ id: string } | null> {
-  if (!context.name || !context.phone) return null
+  if (!context.phone) return null
   try {
     const supabase = createAdminClient()
     const phone = normalizePhone(context.phone)
@@ -673,15 +680,12 @@ async function saveIncompleteLead(
       logger.warn('[lead-chat] phone does not normalise, incomplete lead not saved')
       return null
     }
-    // The ZIP comes from the browser too: an incomplete lead may have none, never an uncovered one.
-    if (context.zip && !(await isZipCovered(context.zip))) {
-      logger.warn('[lead-chat] zip not covered, incomplete lead not saved')
-      return null
-    }
+    // The ZIP comes from the browser too: an uncovered one (or a failed check) is dropped, the lead is kept.
+    const zip = context.zip && (await isZipCovered(context.zip)) ? context.zip : null
 
     const { data: existing, error: lookupError } = await supabase
       .from('clientes')
-      .select('id')
+      .select('id, status')
       .eq('telefone', phone)
       .order('created_at', { ascending: true })
       .limit(1)
@@ -692,15 +696,18 @@ async function saveIncompleteLead(
     }
 
     if (existing) {
+      if (existing.status !== 'ativo') {
+        void notifyAdmins('newLead', { name: context.name, phone, source: 'Chat (returning lead)' })
+      }
       return { id: existing.id as string }
     }
 
     const { data, error } = await supabase
       .from('clientes')
       .insert({
-        nome: context.name,
+        nome: context.name ?? 'Chat visitor', // clientes.nome is NOT NULL
         telefone: phone,
-        zip_code: context.zip,
+        zip_code: zip,
         endereco_completo: context.address,
         status: 'lead_incomplete',
         origem: 'lead_chat',
@@ -775,7 +782,7 @@ export async function processLeadMessage(req: LeadChatRequest): Promise<LeadChat
   // Lead already saved — handle closing conversation
   if (req.context.leadSaved) {
     const sanitized = sanitizeInput(req.message)
-    const firstName = (req.context.name ?? '').split(' ')[0] ?? 'there'
+    const firstName = (req.context.name ?? '').split(' ')[0] || 'there'
 
     const isClosingSignal = isClosingSignalText(sanitized)
 
@@ -808,8 +815,8 @@ export async function processLeadMessage(req: LeadChatRequest): Promise<LeadChat
       }
     }
 
-    // If user has interacted 3+ times with questions, offer to close more directly
-    if (interactionCount >= 3) {
+    // On the third message, offer once to close; after that the model answers again
+    if (interactionCount === 3) {
       logger.info('[lead-chat] Multiple interactions, offering to close', {
         interactionCount,
       })
@@ -958,15 +965,23 @@ export async function processLeadMessage(req: LeadChatRequest): Promise<LeadChat
     }
   }
 
-  updatedContext.attempts = incrementAttempts(req.context, updatedContext, askedField)
+  const userTexts = [...recentHistory.filter((m) => m.role === 'user').map((m) => m.content), sanitized]
 
-  // Fallback: 5+ attempts on the same field with at least name+phone collected.
+  // The address only enters the context inside save_lead, so once the visitor has typed one,
+  // further turns (a correction, the "yes") are not failed attempts.
+  const addressTyped = askedField === 'address' && userTexts.some((t) => /\d+\s+\p{L}{2,}/u.test(t))
+  if (!addressTyped) {
+    updatedContext.attempts = incrementAttempts(req.context, updatedContext, askedField)
+  }
+
+  // Fallback: the prompt below tells the model to promise a call (5+ attempts on one field, or 3
+  // off-topic messages). With a phone in hand, save what we have so the promise is kept.
   const maxAttempts = Math.max(
     updatedContext.attempts.name,
     updatedContext.attempts.zip,
     updatedContext.attempts.address,
   )
-  if (maxAttempts >= 5 && updatedContext.phone && updatedContext.name && !updatedContext.leadSaved) {
+  if ((maxAttempts >= 5 || updatedContext.offTopicCount >= 3) && updatedContext.phone && !updatedContext.leadSaved) {
     const partial = await saveIncompleteLead(updatedContext)
     if (partial) {
       updatedContext.leadSaved = true
@@ -1033,7 +1048,7 @@ export async function processLeadMessage(req: LeadChatRequest): Promise<LeadChat
           address: string
         }
 
-        const reconciled = reconcileToolArgs(args, extracted, updatedContext)
+        const reconciled = reconcileToolArgs(args, extracted, updatedContext, userTexts)
         updatedContext.name    = reconciled.name    ?? updatedContext.name
         updatedContext.phone   = reconciled.phone   ?? updatedContext.phone
         updatedContext.address = reconciled.address ?? updatedContext.address
@@ -1171,7 +1186,7 @@ export async function processLeadMessage(req: LeadChatRequest): Promise<LeadChat
         try {
           const fn = (forcedChoice.message.tool_calls[0] as { function: { arguments: string } }).function
           const args = JSON.parse(fn.arguments) as { name: string; phone: string; zip: string; address: string }
-          const reconciled = reconcileToolArgs(args, extracted, updatedContext)
+          const reconciled = reconcileToolArgs(args, extracted, updatedContext, userTexts)
           updatedContext.name    = reconciled.name    ?? updatedContext.name
           updatedContext.phone   = reconciled.phone   ?? updatedContext.phone
           updatedContext.address = reconciled.address ?? updatedContext.address
@@ -1222,7 +1237,7 @@ export async function processLeadMessage(req: LeadChatRequest): Promise<LeadChat
     }
 
     if (isLikelyOffTopic(sanitized, extracted, false)) {
-      updatedContext.offTopicCount = updatedContext.offTopicCount + 1
+      updatedContext.offTopicCount = Math.min(updatedContext.offTopicCount + 1, 100) // LeadContextSchema caps it at 100
     } else {
       updatedContext.offTopicCount = 0
     }
