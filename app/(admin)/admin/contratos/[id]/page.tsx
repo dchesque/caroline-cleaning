@@ -19,6 +19,7 @@ import { formatCurrency, formatDate } from '@/lib/utils'
 import { SERVICE_TYPES, FREQUENCIES, WEEKDAYS } from '@/lib/constants'
 import { SendContractButton } from './SendContractButton'
 import { formatPhoneUS } from '@/lib/formatters'
+import { logger } from '@/lib/logger'
 
 const STATUS_CONTRACT = {
     pendente: { label: 'Pendente', variant: 'secondary' },
@@ -60,7 +61,8 @@ export default async function ContratoDetalhePage({ params }: PageProps) {
         .from('recorrencias')
         .select('*')
         .eq('cliente_id', contract.cliente_id)
-    if (recError) console.error('[contratos] recorrencias query failed', recError.code)
+        .order('created_at', { ascending: false })
+    if (recError) logger.error('[contratos] recorrencias query failed', { contractId: id, code: recError.code })
     const recurrences = recorrencias ?? []
 
     const statusConfig = STATUS_CONTRACT[contract.status as keyof typeof STATUS_CONTRACT]

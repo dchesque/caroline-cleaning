@@ -1,4 +1,5 @@
 import { createAdminClient } from '@/lib/supabase/server'
+import { logger } from '@/lib/logger'
 import { CheckCircle, AlertCircle } from 'lucide-react'
 import { SignForm } from './sign-form'
 
@@ -21,9 +22,12 @@ export default async function SignContractPage({ params }: { params: Promise<{ i
     const { id } = await params
 
     // Only the columns the page shows; the browser never sees the service key or the other contract data.
-    const { data: contract } = UUID_RE.test(id)
-        ? await createAdminClient().from('contratos').select('status, documento_corpo').eq('id', id).maybeSingle()
-        : { data: null }
+    let contract: { status: string; documento_corpo: string | null } | null = null
+    if (UUID_RE.test(id)) {
+        const { data, error } = await createAdminClient().from('contratos').select('status, documento_corpo').eq('id', id).maybeSingle()
+        if (error) logger.error('[CONTRACT] public page read failed', { contractId: id, code: error.code })
+        contract = data
+    }
 
     if (contract?.status === 'assinado') {
         return <Message ok title="Already signed" text="This agreement has already been signed. Thank you!" />

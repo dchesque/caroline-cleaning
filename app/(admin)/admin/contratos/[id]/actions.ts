@@ -12,13 +12,16 @@ export async function requestContractSignature(contractId: string): Promise<{ su
 
     const { data: contract, error: fetchError } = await supabase
         .from('contratos')
-        .select('id, clientes(nome, telefone)')
+        .select('id, status, clientes(nome, telefone)')
         .eq('id', contractId)
         .single()
 
     const cliente = Array.isArray(contract?.clientes) ? contract.clientes[0] : contract?.clientes
     if (fetchError || !contract || !cliente) {
         return { success: false, error: 'Contrato não encontrado' }
+    }
+    if (!['pendente', 'enviado'].includes(contract.status)) {
+        return { success: false, error: 'Este contrato não pode ser enviado (já assinado, cancelado ou expirado)' }
     }
     if (!cliente.telefone) {
         return { success: false, error: 'Cliente sem telefone cadastrado' }
@@ -34,13 +37,16 @@ export async function requestContractSignature(contractId: string): Promise<{ su
         return { success: false, error: `SMS não enviado: ${sms.error ?? 'falha desconhecida'}` }
     }
 
-    const { error: updateError } = await supabase
+    // The SMS cannot be undone, so it runs first; the conditional update then records it.
+    const { data: updated, error: updateError } = await supabase
         .from('contratos')
         .update({ status: 'enviado', enviado_em: new Date().toISOString() })
         .eq('id', contractId)
-    if (updateError) {
-        logger.error('[CONTRACT] status update failed after SMS', { contractId, code: updateError.code })
-        return { success: false, error: 'SMS enviado, mas não foi possível atualizar o status do contrato' }
+        .in('status', ['pendente', 'enviado'])
+        .select('id')
+    if (updateError || !updated || updated.length === 0) {
+        logger.error('[CONTRACT] status update failed after SMS', { contractId, code: updateError?.code, rows: updated?.length ?? 0 })
+        return { success: false, error: 'SMS enviado, mas o status do contrato não foi atualizado (o contrato pode ter sido assinado ou alterado). Atualize a página.' }
     }
 
     revalidatePath(`/admin/contratos/${contractId}`)

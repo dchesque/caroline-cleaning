@@ -1,16 +1,24 @@
 -- NOT APPLIED. Written from supabase/schema.sql only (the live database was never audited) and never
 -- executed (no Postgres on the machine that wrote it, so not even a syntax run): dry-run it first.
 --
--- 1. generate_contract_number() read SPLIT_PART(numero, '-', 2), which is the YEAR of 'CPC-2026-0001'.
---    The sequence is the THIRD part. With the wrong part every contract of a year got number ...-0001
---    (MAX(year)+1 = 2027 -> 'CPC-2026-2027', then 2028...) and the numbers stopped being sequential.
---    Fixed: SPLIT_PART(numero, '-', 3), and only rows matching 'CPC-<year>-<digits>' are counted.
--- 2. Concurrency: two inserts at the same moment would both read the same MAX and get the same number.
---    The function now takes a transaction-scoped advisory lock (pg_advisory_xact_lock) before reading MAX,
---    so the second insert waits for the first to commit and then sees its number. This is the smallest
---    correct fix: contratos.numero already has UNIQUE, which would only turn the race into an error
---    that the caller would have to retry. The lock is released at commit/rollback by itself.
--- 3. contratos.enviado_em is in schema.sql, but may be missing in the live database: added if absent.
+-- What this file does
+-- 1. Replaces generate_contract_number() (the BEFORE INSERT trigger on contratos that fills numero,
+--    format 'CPC-<year>-<4 digits>'). The old one read SPLIT_PART(numero, '-', 2), which is the YEAR,
+--    not the sequence: the 1st contract of a year got ...-0001, the 2nd got ...-<year+1> (e.g.
+--    'CPC-2026-2027') and every later insert computed that same value again and failed on the UNIQUE
+--    constraint of numero. Now it reads the THIRD part, and only counts rows that match
+--    'CPC-<year>-<digits>'.
+-- 2. The year is taken in America/New_York (not the server clock); the function has
+--    SET search_path = public, pg_temp.
+-- 3. Concurrency: the function takes a transaction-scoped advisory lock (pg_advisory_xact_lock) before
+--    reading MAX, so a second simultaneous insert waits for the first to commit and then sees its number.
+--    Smallest correct fix: numero is already UNIQUE, which alone would only turn the race into an error
+--    for the caller to retry. The lock is released by commit/rollback.
+-- 4. contratos.enviado_em is in schema.sql but may be missing live: ADD COLUMN IF NOT EXISTS.
+-- 5. Self-check: inserts a throw-away client and three contracts, ASSERTs the numbers are distinct and
+--    increasing, then raises 'rollback-ok' (caught) so every test row is undone. Any other error,
+--    including a failed ASSERT, aborts the migration. It needs clientes to accept (nome, telefone) only;
+--    if a NOT NULL column is missing from that INSERT the dry run will say so.
 --
 -- HOW TO APPLY
 --   psql -v ON_ERROR_STOP=1 -f <this file>
@@ -32,7 +40,7 @@ DECLARE
   v_ano TEXT;
   v_sequencia INTEGER;
 BEGIN
-  v_ano := TO_CHAR(NOW(), 'YYYY');
+  v_ano := TO_CHAR(NOW() AT TIME ZONE 'America/New_York', 'YYYY');
   PERFORM pg_advisory_xact_lock(hashtext('contratos.numero'));
   SELECT COALESCE(MAX(CAST(SPLIT_PART(numero, '-', 3) AS INTEGER)), 0) + 1 INTO v_sequencia
     FROM public.contratos
@@ -40,7 +48,7 @@ BEGIN
   NEW.numero := 'CPC-' || v_ano || '-' || LPAD(v_sequencia::TEXT, 4, '0');
   RETURN NEW;
 END;
-$$ LANGUAGE plpgsql;
+$ LANGUAGE plpgsql SET search_path = public, pg_temp;
 
 -- Self-check: its own throw-away client and three contracts, then everything is rolled back by raising
 -- 'rollback-ok' inside the block. Any other error (including a failed ASSERT) aborts the migration.

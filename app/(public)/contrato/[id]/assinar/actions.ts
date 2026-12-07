@@ -5,7 +5,7 @@ import { createAdminClient } from '@/lib/supabase/server'
 import { logger } from '@/lib/logger'
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-const PNG_PREFIX = 'data:image/png;base64,'
+const PNG_DATA_URL_RE = /^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/
 const MAX_SIGNATURE_LENGTH = 300_000
 const SIGNABLE = ['pendente', 'enviado']
 
@@ -17,9 +17,8 @@ export async function signContract(id: string, signature: string): Promise<SignC
   if (
     typeof id !== 'string' || !UUID_RE.test(id) ||
     typeof signature !== 'string' ||
-    !signature.startsWith(PNG_PREFIX) ||
-    signature.length === PNG_PREFIX.length ||
-    signature.length > MAX_SIGNATURE_LENGTH
+    signature.length > MAX_SIGNATURE_LENGTH ||
+    !PNG_DATA_URL_RE.test(signature)
   ) {
     return { ok: false, error: 'invalid' }
   }
