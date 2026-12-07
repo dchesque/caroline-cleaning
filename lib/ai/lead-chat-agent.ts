@@ -209,8 +209,8 @@ After 3 off-topic messages in a row, the system will switch you into a "have som
 ${collected.length > 0 ? `Already collected — ${collected.join(', ')}.` : 'No data collected yet.'}
 ${nextField ? `Next field to collect: ${nextField.label}.` : 'All fields collected. Confirm naturally with the customer, then call save_lead.'}
 ${stuckField ? `\n## Heads up\nYou've already asked for ${stuckField} more than once. Apologize briefly and rephrase very simply (e.g., "Sorry, I'm having trouble — could you just type your ${stuckField}?").` : ''}
-${giveUpField ? `\n## Fallback\nYou've asked for ${giveUpField} 5 times without success. Stop trying. Say warmly: "Let me have someone from our team give you a call instead. What's the best phone number to reach you?" If we already have a phone (${context.phone ?? 'not yet collected'}), say goodbye and let them know the team will call soon. The system will save what we have.` : ''}
-${context.offTopicCount >= 3 ? `\n## Off-topic fallback\nThe customer has been off-topic for 3 messages. Stop trying to redirect to fields. Say warmly: "I see you have other questions — let me have someone from our team give you a call to chat directly. What's the best phone number to reach you?" Once you have a phone, save what we have and say goodbye.` : ''}`
+${giveUpField ? `\n## Fallback\nYou've asked for ${giveUpField} 5 times without success. Stop trying. Say warmly: "Let me have someone from our team give you a call instead. What's the best phone number to reach you?" If we already have a phone (${context.phone ?? 'not yet collected'}), only say a short goodbye and let them know the team will call soon. The system saves what we have by itself (this replaces the rule about calling save_lead before a goodbye): do NOT call save_lead on this turn.` : ''}
+${context.offTopicCount >= 3 ? `\n## Off-topic fallback\nThe customer has been off-topic for 3 messages. Stop trying to redirect to fields. Say warmly: "I see you have other questions — let me have someone from our team give you a call to chat directly. What's the best phone number to reach you?" If we already have a phone (${context.phone ?? 'not yet collected'}), only say a short goodbye and let them know the team will call soon. The system saves what we have by itself (this replaces the rule about calling save_lead before a goodbye): do NOT call save_lead on this turn.` : ''}`
 }
 
 // ─── Post-save system prompt ──────────────────────────────────────────────────
@@ -981,9 +981,11 @@ export async function processLeadMessage(req: LeadChatRequest): Promise<LeadChat
     updatedContext.attempts.zip,
     updatedContext.attempts.address,
   )
+  let fallbackSaved = false
   if ((maxAttempts >= 5 || updatedContext.offTopicCount >= 3) && updatedContext.phone && !updatedContext.leadSaved) {
     const partial = await saveIncompleteLead(updatedContext)
     if (partial) {
+      fallbackSaved = true
       updatedContext.leadSaved = true
       updatedContext.leadId = partial.id
       toolCalls.push({
@@ -1034,6 +1036,19 @@ export async function processLeadMessage(req: LeadChatRequest): Promise<LeadChat
       completion_tokens: completion.usage?.completion_tokens,
       duration_ms: llmDuration,
     })
+
+    // Fallback turn: the incomplete lead is already saved and the prompt forbids save_lead.
+    // A call made anyway is ignored, so the visitor never reads a save error here.
+    if (fallbackSaved && choice.message.tool_calls?.length) {
+      logger.warn('[lead-chat] save_lead called on a fallback turn, ignored')
+      return {
+        message: 'Thanks! Someone from our team will give you a call soon. 😊',
+        context: updatedContext,
+        timestamp,
+        llmCalls,
+        toolCalls,
+      }
+    }
 
     // Tool call: LLM wants to save the lead
     if (choice.finish_reason === 'tool_calls' && choice.message.tool_calls?.length) {

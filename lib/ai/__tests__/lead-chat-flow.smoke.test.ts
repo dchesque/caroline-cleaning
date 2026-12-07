@@ -252,6 +252,7 @@ describe('single-turn flows', () => {
     )
     expect(res.context.attempts.address).toBe(5)
     expect(res.context.leadSaved).toBe(true)
+    expect(res.llmCalls[0].prompt_content).toMatch(/## Fallback[^]*do NOT call save_lead/)
     expect(mockState.inserts).toHaveLength(1)
     expect(mockState.inserts[0].table).toBe('clientes')
     expect(mockState.inserts[0].row).toMatchObject({ nome: 'John', telefone: '7045551234', status: 'lead_incomplete' })

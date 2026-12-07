@@ -275,6 +275,32 @@ describe('processLeadMessage fallbacks that promise a call', () => {
     expect(mockDb.inserts[0]).toMatchObject({ nome: 'Maria', status: 'lead_incomplete' })
     expect(notifyAdmins).toHaveBeenCalledTimes(1)
     expect(result.context.leadSaved).toBe(true)
+    expect(result.llmCalls[0].prompt_content).toMatch(/Off-topic fallback[^]*do NOT call save_lead/)
+  })
+
+  it('says goodbye, not a save error, when the model still calls save_lead on the fallback turn', async () => {
+    mockDb.llm = [{
+      finish_reason: 'tool_calls',
+      message: {
+        content: null,
+        tool_calls: [{
+          function: { name: 'save_lead', arguments: JSON.stringify({ name: 'Maria', phone: '7045551234', zip: '', address: '' }) },
+        }],
+      },
+    }]
+    const result = await processLeadMessage({
+      message: 'do you bring supplies?',
+      sessionId: 's1',
+      history: [],
+      context: { ...defaultLeadContext(), name: 'Maria', phone: '7045551234', offTopicCount: 3 },
+    })
+    expect(result.message).toMatch(/team will give you a call/)
+    expect(result.message).not.toMatch(/one more time|again|once more|service area/)
+    expect(mockDb.inserts).toHaveLength(1)
+    expect(mockDb.inserts[0]).toMatchObject({ status: 'lead_incomplete' })
+    expect(mockDb.updates).toHaveLength(0)
+    expect(notifyAdmins).toHaveBeenCalledTimes(1)
+    expect(result.context.leadSaved).toBe(true)
   })
 })
 
