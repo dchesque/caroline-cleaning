@@ -1,41 +1,56 @@
 -- NOT APPLIED. Written without access to the live database; discovers views, tables and policies at apply time. Read the NOTICE output when applying.
 --
 -- What it does, in one transaction (any failed check rolls everything back):
+--   0. preflight (is_admin() usable, migration 34 in effect); saves every policy of schemas public and storage in
+--      public.policy_backup (created if missing; RLS on, no policy: service-role only); records what role anon
+--      really reads from the WHITELIST tables;
 --   1. every view in public gets security_invoker = true (the caller's RLS applies);
 --   2. every table in public gets RLS enabled; a table that had RLS off and no policy at all
 --      also gets an admin-only policy (admin_all_<table>), so admin screens keep working;
 --   3. every policy in public that is not admin-only is dropped and recreated as
 --      public.is_admin(), role authenticated. Survivors: the anonymous SELECTs in the
---      WHITELIST below and the user's own row on user_profiles (auth.uid() = id).
+--      WHITELIST below and the user's own row on user_profiles (auth.uid() = id);
+--   4. reads the WHITELIST tables as anon again and aborts if the set of configuracoes keys anon can read changed,
+--      if a row count changed, or if anon can read a configuracoes key that looks like a secret.
 --
 -- HOW TO APPLY
+--   APPLY WITH psql, NEVER WITH THE DASHBOARD SQL EDITOR: the SQL Editor shows no NOTICE, and the NOTICEs are the
+--   only place that says what was dropped, kept and created.  psql -v ON_ERROR_STOP=1 -f <this file>
+--   Run it as the login role, with no SET ROLE before it (the anon check ends with RESET ROLE).
 --   1. Dry run with psql: replace the final "COMMIT;" with "ROLLBACK;" and run the file. Nothing is saved.
---   2. Read every NOTICE, above all "RLS enabled" and "no policy: ... reachable only with the service-role key"
---      (a table with no policy returns 0 rows to the admin panel, with no error).
+--   2. Read every NOTICE, above all "RLS enabled", "no policy: ... reachable only with the service-role key"
+--      (a table with no policy returns 0 rows to the admin panel, with no error), "policy kept" (read the
+--      expression: "is_admin() OR something" is kept as it is) and "anon can read".
 --   3. Put "COMMIT;" back and run it for real.
+--   The executing role must be allowed to SET ROLE anon (postgres on Supabase is). If it is not, or anon has no
+--   SELECT grant on a WHITELIST table, the migration aborts with "permission denied" and saves nothing: intended.
+--   Rollback source: select * from public.policy_backup where migration = '35' order by taken_at, tablename, policyname;
+--   (one snapshot per committed run; the earliest taken_at is the state before this migration.)
 --
 -- PREREQUISITES (code that must be on the service-role client before applying)
---   app/api/contact/route.ts:24,32                      INSERT contact_leads with the anon server client
---                                                       -- covered by plan 01 task 7
---   app/api/webhook/n8n/route.ts:65,110,130,184,222     writes mensagens_chat, chat_sessions, clientes, agendamentos
---                                                       -- covered by plan 01 task 7
---   app/api/notifications/send/route.ts:26,58,87,106    writes notificacoes (the bearer path has no logged-in user)
---                                                       -- covered by plan 01 task 7
---   app/(public)/contrato/[id]/assinar/page.tsx:30,60   reads and updates contratos from the browser
---                                                       -- covered by plan 04 task 6 (server action signContract)
---   NOT covered by plan 01 task 7 or plan 04 task 6:
---   app/api/slots/route.ts:15,35        rpc get_available_slots with the anon server client. The function is
---                                       SECURITY INVOKER, so for a visitor it reads agendamentos and configuracoes
---                                       under RLS, sees no appointment and reports every slot as free.
---                                       No caller in the repo; roadmap D12 deletes the route in plan 05.
---   app/api/chat/status/route.ts:23,27  reads mensagens_chat with the anon server client: a visitor always gets
---                                       "no new message". No caller in the repo; roadmap D12 deletes it in plan 05.
+--   app/api/contact/route.ts                     INSERT contact_leads
+--                                                -- DONE on this branch (service-role client)
+--   app/api/webhook/n8n/route.ts                 writes mensagens_chat, chat_sessions, clientes, agendamentos
+--                                                -- DONE on this branch (service-role client)
+--   app/api/notifications/send/route.ts          writes notificacoes (the bearer path has no logged-in user)
+--                                                -- DONE on this branch (service-role client)
+--   app/(public)/contrato/[id]/assinar/page.tsx  reads and updates contratos from the browser
+--                                                -- plan 04 task 6 (server action signContract):
+--                                                -- DO NOT APPLY 35 BEFORE THAT CODE IS DEPLOYED
+--   app/api/slots/route.ts                       rpc get_available_slots with the anon server client (SECURITY INVOKER)
+--   app/api/chat/status/route.ts                 reads mensagens_chat with the anon server client
+--                                                -- both have no caller in the repo and already read nothing as anon
+--                                                -- (every slot "free", "no new message"), so 35 changes nothing for
+--                                                -- them. Confirm with n8n that no flow calls them before applying.
+--                                                -- Roadmap D12 deletes both in plan 05.
 --   public.sistema_heartbeat            migration 23 kept an anon UPDATE policy ("Allow ANON heartbeat update").
 --                                       It becomes admin-only here. Nothing in the repo pings that table: whatever
 --                                       does (n8n, an uptime cron) with the anon key will update 0 rows, no error.
 --   anything outside the repo using the anon key (n8n flows, scripts): after this it reads only the WHITELIST
 --   and writes nothing. servicos_tipos, addons and precos_base lose their anonymous read (no public code uses it).
 BEGIN;
+SET LOCAL lock_timeout = '5s';          -- fail fast instead of queueing the site behind a long query
+SET LOCAL plpgsql.check_asserts = on;   -- the ASSERTs are the safety net: a session setting must not skip them
 
 -- WHITELIST: the only anonymous access left after this migration. One row per table the public
 -- site reads with the anon key. Existing policies are kept exactly as they are, never created or widened.
@@ -65,7 +80,85 @@ BEGIN
   IF NOT has_function_privilege('authenticated', 'public.is_admin()', 'EXECUTE') THEN
     RAISE EXCEPTION 'role authenticated cannot execute public.is_admin()';
   END IF;
+  -- Without migration 34 the own-row policy kept below still lets any signed-in user set role = 'admin'.
+  IF has_column_privilege('authenticated', 'public.user_profiles', 'role', 'UPDATE')
+     OR has_column_privilege('authenticated', 'public.user_profiles', 'role', 'INSERT') THEN
+    RAISE EXCEPTION 'role authenticated can still write user_profiles.role: apply migration 34 first';
+  END IF;
 END $$;
+
+-- Rollback source, saved before any change. RLS is enabled here and no policy is ever created, so step 2
+-- (tables with RLS off) and step 3 (existing policies) never pick this table up: it ends service-role only.
+CREATE TABLE IF NOT EXISTS public.policy_backup (
+  taken_at   timestamptz DEFAULT now(),
+  migration  text,
+  schemaname text,
+  tablename  text,
+  policyname text,
+  permissive text,
+  roles      text[],
+  cmd        text,
+  qual       text,
+  with_check text
+);
+ALTER TABLE public.policy_backup ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.policy_backup FROM anon, authenticated;
+INSERT INTO public.policy_backup (migration, schemaname, tablename, policyname, permissive, roles, cmd, qual, with_check)
+SELECT '35', schemaname, tablename, policyname, permissive, roles::text[], cmd, qual, with_check
+FROM pg_policies
+WHERE schemaname IN ('public', 'storage');
+
+-- What role anon really reads from the WHITELIST tables: taken here and again after the sweep, compared in the
+-- final ASSERT block. pg_policies only has the policy text; the function below reads the tables as anon.
+--   * Carried between statements in a temp table created here, by the executing role, BEFORE any role switch.
+--     The function reads into PL/pgSQL variables while it is anon, goes back with RESET ROLE and only then
+--     inserts: anon needs no privilege on the temp table (it has none). A typed table (bigint, text[]) instead
+--     of set_config('m35.anon_keys', ..., true): no array-to-text round trip, and a mistyped setting name would
+--     read back as NULL instead of failing.
+--   * SET LOCAL ROLE lasts at most until the end of the transaction. Nothing between SET LOCAL ROLE and
+--     RESET ROLE raises on purpose (no ASSERT, no RAISE). If the read itself fails, the transaction is aborted
+--     and its rollback restores the role: the session can never be left as anon. On the success path
+--     RESET ROLE runs right after the read.
+--   * The reads go through EXECUTE, so they are planned while the role is anon.
+--   * request.jwt.* is what PostgREST sets for a visitor: policies written with auth.role() / auth.jwt() need it.
+CREATE TEMP TABLE _m35_anon_read (phase text, tablename text, n bigint, keys text[]) ON COMMIT DROP;
+
+CREATE OR REPLACE FUNCTION pg_temp._m35_read_as_anon(p_phase text) RETURNS void
+LANGUAGE plpgsql AS $fn$
+DECLARE
+  tabs   text[];
+  t      text;
+  v_n    bigint;
+  v_keys text[];
+BEGIN
+  -- Whitelist and catalog are read as the executing role, before the role switch.
+  SELECT array_agg(w.tablename ORDER BY w.tablename) INTO tabs
+  FROM _m35_anon_whitelist w
+  WHERE w.cmd = 'SELECT' AND to_regclass(format('public.%I', w.tablename)) IS NOT NULL;
+
+  FOREACH t IN ARRAY coalesce(tabs, ARRAY[]::text[]) LOOP
+    v_keys := NULL;
+    PERFORM set_config('request.jwt.claims', '{"role":"anon"}', true);
+    PERFORM set_config('request.jwt.claim.role', 'anon', true);
+    SET LOCAL ROLE anon;
+    IF t = 'configuracoes' THEN
+      EXECUTE 'SELECT count(*), coalesce(array_agg(chave::text ORDER BY chave::text), ARRAY[]::text[]) '
+           || 'FROM public.configuracoes' INTO v_n, v_keys;
+    ELSE
+      EXECUTE format('SELECT count(*) FROM public.%I', t) INTO v_n;
+    END IF;
+    RESET ROLE;
+    PERFORM set_config('request.jwt.claims', '', true);
+    PERFORM set_config('request.jwt.claim.role', '', true);
+
+    INSERT INTO _m35_anon_read (phase, tablename, n, keys) VALUES (p_phase, t, v_n, v_keys);
+    RAISE NOTICE 'anon can read (%): public.% -> % rows%', p_phase, t, v_n,
+      CASE WHEN v_keys IS NULL THEN '' ELSE ', keys: ' || array_to_string(v_keys, ', ') END;
+  END LOOP;
+END
+$fn$;
+
+SELECT pg_temp._m35_read_as_anon('before');
 
 -- 1. Views obey the caller's RLS.
 DO $$
@@ -147,7 +240,7 @@ BEGIN
          WHERE w.tablename = r.tablename AND w.cmd = r.cmd
            AND (w.qual_must_match IS NULL OR r.qual ~ w.qual_must_match)) THEN
       RAISE NOTICE 'policy kept (whitelist): "%" on public.% (%, roles %, using %)',
-        r.policyname, r.tablename, r.cmd, r.roles, left(r.qual, 120);
+        r.policyname, r.tablename, r.cmd, r.roles, r.qual;
       CONTINUE;
     END IF;
 
@@ -161,14 +254,19 @@ BEGIN
       -- Already admin-only or the user's own profile row: expressions untouched, anonymous roles removed.
       IF r.roles && anon_roles THEN
         EXECUTE format('ALTER POLICY %I ON public.%I TO authenticated', r.policyname, r.tablename);
-        RAISE NOTICE 'policy narrowed: "%" on public.% roles % -> {authenticated}', r.policyname, r.tablename, r.roles;
+        RAISE NOTICE 'policy narrowed: "%" on public.% (%) roles % -> {authenticated}, using %, with check %',
+          r.policyname, r.tablename, r.cmd, r.roles, r.qual, r.with_check;
+      ELSE
+        -- Printed in full so "is_admin() OR something" can be read and judged by a person.
+        RAISE NOTICE 'policy kept: "%" on public.% (%, roles %, using %, with check %)',
+          r.policyname, r.tablename, r.cmd, r.roles, r.qual, r.with_check;
       END IF;
       CONTINUE;
     END IF;
 
     EXECUTE format('DROP POLICY %I ON public.%I', r.policyname, r.tablename);
     RAISE NOTICE 'policy dropped: "%" on public.% (%, roles %, using %, with check %)',
-      r.policyname, r.tablename, r.cmd, r.roles, left(r.qual, 120), left(r.with_check, 120);
+      r.policyname, r.tablename, r.cmd, r.roles, r.qual, r.with_check;
 
     -- One admin policy per table and command, however many open ones were dropped.
     new_name := left(format('admin_%s_%s', lower(r.cmd), r.tablename), 63);
@@ -198,9 +296,14 @@ BEGIN
   END LOOP;
 END $$;
 
+-- 4. Same reads as anon, on the final state: nothing below this line changes a policy, a grant or a table.
+SELECT pg_temp._m35_read_as_anon('after');
+
 DO $$
 DECLARE
   offenders text;
+  lost text;
+  gained text;
 BEGIN
   ASSERT NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname='public' AND NOT rowsecurity),
          'tabela sem RLS';
@@ -238,6 +341,45 @@ BEGIN
                  WHERE schemaname = 'public' AND tablename = 'user_profiles'
                    AND cmd IN ('SELECT', 'ALL') AND qual ~ 'auth\.uid\(\)'),
          'user_profiles ficou sem a policy da propria linha (auth.uid() = id)';
+
+  -- The rollback source stays service-role only (its RLS is covered by 'tabela sem RLS' above).
+  ASSERT NOT EXISTS (SELECT 1 FROM pg_policies WHERE schemaname = 'public' AND tablename = 'policy_backup'),
+         'policy_backup tem policy: deve ficar acessivel so com a service-role key';
+
+  -- What anon really reads must be exactly what it read before the sweep.
+  ASSERT (SELECT count(*) > 0
+             AND count(*) FILTER (WHERE phase = 'before') = count(*) FILTER (WHERE phase = 'after')
+          FROM _m35_anon_read),
+         'leitura como anon nao foi registrada antes e depois da varredura';
+
+  SELECT string_agg(k, ', ' ORDER BY k) INTO lost
+  FROM (SELECT unnest(keys) FROM _m35_anon_read WHERE phase = 'before' AND tablename = 'configuracoes'
+        EXCEPT
+        SELECT unnest(keys) FROM _m35_anon_read WHERE phase = 'after'  AND tablename = 'configuracoes') AS d(k);
+  SELECT string_agg(k, ', ' ORDER BY k) INTO gained
+  FROM (SELECT unnest(keys) FROM _m35_anon_read WHERE phase = 'after'  AND tablename = 'configuracoes'
+        EXCEPT
+        SELECT unnest(keys) FROM _m35_anon_read WHERE phase = 'before' AND tablename = 'configuracoes') AS d(k);
+  ASSERT lost IS NULL AND gained IS NULL,
+         format('a varredura mudou o que anon le em configuracoes. Chaves perdidas: %s. Chaves ganhas: %s. '
+                || 'O site publico (pixels de tracking, textos da landing) le essas chaves: antes de aplicar, '
+                || 'inclua as perdidas na lista de chaves da policy anonima de configuracoes (modelo: migration 32).',
+                coalesce(lost, 'nenhuma'), coalesce(gained, 'nenhuma'));
+
+  SELECT string_agg(format('%s (antes %s, depois %s)', b.tablename, b.n, coalesce(a.n::text, 'nao lido')),
+                    ', ' ORDER BY b.tablename) INTO offenders
+  FROM _m35_anon_read b
+  LEFT JOIN _m35_anon_read a ON a.phase = 'after' AND a.tablename = b.tablename
+  WHERE b.phase = 'before' AND a.n IS DISTINCT FROM b.n;
+  ASSERT offenders IS NULL,
+         'a varredura mudou quantas linhas anon le (a landing mudaria): ' || offenders;
+
+  -- Final state: no secret readable with the anon key, however the surviving policy is written.
+  SELECT string_agg(k, ', ' ORDER BY k) INTO offenders
+  FROM (SELECT unnest(keys) FROM _m35_anon_read WHERE phase = 'after' AND tablename = 'configuracoes') AS d(k)
+  WHERE k ~* 'access_token|secret|api_key|private|password|service_role';
+  ASSERT offenders IS NULL,
+         'anon le chaves de configuracoes que parecem segredo (restrinja a policy anonima antes de aplicar): ' || offenders;
 END $$;
 
 COMMIT;
