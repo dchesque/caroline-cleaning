@@ -666,6 +666,11 @@ async function saveIncompleteLead(
       logger.warn('[lead-chat] phone does not normalise, incomplete lead not saved')
       return null
     }
+    // The ZIP comes from the browser too: an incomplete lead may have none, never an uncovered one.
+    if (context.zip && !(await isZipCovered(context.zip))) {
+      logger.warn('[lead-chat] zip not covered, incomplete lead not saved')
+      return null
+    }
 
     const { data: existing } = await supabase
       .from('clientes')

@@ -112,8 +112,9 @@ describe('saveLead', () => {
     expect(mockDb.inserts[0]).toMatchObject({ telefone: '7045551234', status: 'lead', origem: 'lead_chat' })
   })
 
-  it('refuses a phone that does not normalise', async () => {
-    const result = await saveLeadForTest(complete({ phone: '704555123' }), 's1')
+  // 9 digits, and 11 digits that do not start with 1 (the old length check stored the latter)
+  it.each(['704555123', '27045551234'])('refuses a phone that does not normalise (%s)', async (phone) => {
+    const result = await saveLeadForTest(complete({ phone }), 's1')
     expect(result).toBeNull()
     expect(mockDb.inserts).toHaveLength(0)
     expect(notifyAdmins).not.toHaveBeenCalled()
@@ -146,14 +147,8 @@ describe('saveLead', () => {
 })
 
 describe('saveIncompleteLead', () => {
-  it('saves an incomplete lead after 5 failed attempts on one field', async () => {
-    const ctx = complete({
-      phone: '+1 (704) 555-1234',
-      zip: null,
-      zipConfirmed: false,
-      address: null,
-      attempts: { name: 0, phone: 5, zip: 0, address: 0 },
-    })
+  it('stores an incomplete lead with status lead_incomplete and a 10-digit phone', async () => {
+    const ctx = complete({ phone: '+1 (704) 555-1234', zip: null, zipConfirmed: false, address: null })
     const result = await saveIncompleteLeadForTest(ctx)
     expect(result).toEqual({ id: 'new-1' })
     expect(mockDb.lookups).toEqual(['7045551234'])
@@ -161,11 +156,27 @@ describe('saveIncompleteLead', () => {
     expect(mockDb.inserts[0]).toMatchObject({ telefone: '7045551234', status: 'lead_incomplete' })
   })
 
-  it('refuses a phone that does not normalise', async () => {
-    const result = await saveIncompleteLeadForTest(complete({ phone: '704555123', address: null }))
+  it.each(['704555123', '27045551234'])('refuses a phone that does not normalise (%s)', async (phone) => {
+    const result = await saveIncompleteLeadForTest(complete({ phone, address: null }))
     expect(result).toBeNull()
     expect(mockDb.inserts).toHaveLength(0)
     expect(notifyAdmins).not.toHaveBeenCalled()
+  })
+
+  it('refuses a forged ZIP that is not covered', async () => {
+    const ctx = complete({ zip: '10001', address: null, attempts: { name: 0, phone: 0, zip: 0, address: 5 } })
+    const result = await saveIncompleteLeadForTest(ctx)
+    expect(result).toBeNull()
+    expect(mockDb.lookups).toHaveLength(0)
+    expect(mockDb.inserts).toHaveLength(0)
+    expect(notifyAdmins).not.toHaveBeenCalled()
+  })
+
+  it('still stores a covered ZIP', async () => {
+    const result = await saveIncompleteLeadForTest(complete({ address: null }))
+    expect(result).toEqual({ id: 'new-1' })
+    expect(mockDb.inserts[0]).toMatchObject({ zip_code: '28202', status: 'lead_incomplete' })
+    expect(notifyAdmins).toHaveBeenCalledTimes(1)
   })
 })
 

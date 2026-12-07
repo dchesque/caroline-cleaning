@@ -5,27 +5,30 @@
 -- app writes. It only ever widens: the new allowed set is the union of
 --   (a) every value the old CHECK allowed, (b) every value present in the column right now,
 --   (c) status: lead, lead_incomplete, contatado, retorno_futuro, descartado, ativo, pausado,
---       cancelado, inativo; origem: lead_chat.
+--       cancelado, inativo; origem: lead_chat, chat_carol.
 -- A column with no CHECK stays unconstrained (nothing is created). A CHECK that already accepts
 -- (c) is left untouched, so running this twice changes nothing the second time.
--- The old definitions are only printed as NOTICEs, not stored anywhere: keep the dry-run output.
 --
--- Dry run with psql (read the NOTICEs before applying for real):
---   SET app.dry_run = 'on';
---   \i supabase/migrations/38_lead_status_values.sql
--- It runs everything, then stops with "ERROR: DRY RUN" and the COMMIT at the end reports ROLLBACK.
--- Do NOT dry-run with "BEGIN; \i ...; ROLLBACK;": this file has its own COMMIT, which would
--- commit your outer BEGIN. To apply for real: RESET app.dry_run; (or a new session) and \i again.
+-- HOW TO APPLY
+--   APPLY WITH psql, NEVER WITH THE DASHBOARD SQL EDITOR: the SQL Editor shows no NOTICE, and the NOTICEs are the
+--   only place where the old CHECK definitions are printed (they are not stored anywhere).
+--   psql -v ON_ERROR_STOP=1 -f <this file>
+--   1. Dry run with psql: replace the final "COMMIT;" with "ROLLBACK;" and run the file. Nothing is saved.
+--   2. Read every NOTICE, above all "is currently" (the old definition: keep a copy) and "it now allows".
+--   3. Put "COMMIT;" back and run it for real.
+--   Do NOT wrap the file in an outer "BEGIN; ... ROLLBACK;": this file has its own COMMIT, which would
+--   commit the outer BEGIN and apply the migration for real.
 BEGIN;
 
-SET LOCAL lock_timeout = '5s';
+SET LOCAL lock_timeout = '5s';          -- fail fast instead of queueing the site behind a long query
+SET LOCAL plpgsql.check_asserts = on;   -- the ASSERTs are the safety net: a session setting must not skip them
 LOCK TABLE public.clientes IN ACCESS EXCLUSIVE MODE;
 
 CREATE TEMP TABLE m38_required (col text, required text[]) ON COMMIT DROP;
 INSERT INTO m38_required VALUES
   ('status', ARRAY['lead', 'lead_incomplete', 'contatado', 'retorno_futuro', 'descartado',
                    'ativo', 'pausado', 'cancelado', 'inativo']),
-  ('origem', ARRAY['lead_chat']);
+  ('origem', ARRAY['lead_chat', 'chat_carol']);
 
 DO $$
 DECLARE
@@ -135,10 +138,6 @@ BEGIN
       ASSERT refused IS NULL, format('CHECK %s on clientes.%s still refuses %s', con.conname, spec.col, refused);
     END LOOP;
   END LOOP;
-
-  IF current_setting('app.dry_run', true) = 'on' THEN
-    RAISE EXCEPTION 'DRY RUN (app.dry_run = on): nothing was changed, the COMMIT below rolls back';
-  END IF;
 END $$;
 
 COMMIT;
