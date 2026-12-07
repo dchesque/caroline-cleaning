@@ -1,4 +1,4 @@
-import { TrackingEventSchema, LeadContextSchema, parseJson } from '../schemas'
+import { TrackingEventSchema, LeadContextSchema, ContactRequestSchema, parseJson } from '../schemas'
 import { defaultLeadContext, type LeadContext } from '@/types/lead-chat'
 
 describe('TrackingEventSchema', () => {
@@ -62,5 +62,17 @@ describe('LeadContextSchema', () => {
 
     it('rejeita contador de tentativas fora do limite', () => {
         expect(LeadContextSchema.safeParse({ attempts: { name: 999 } }).success).toBe(false)
+    })
+})
+
+describe('ContactRequestSchema', () => {
+    it('normaliza o telefone para 10 dígitos', () => {
+        expect(ContactRequestSchema.parse({ nome: 'Ana', telefone: '(803) 792-1351' }).telefone).toBe('8037921351')
+    })
+
+    it('rejeita telefone incompleto com mensagem em inglês', () => {
+        const r = ContactRequestSchema.safeParse({ nome: 'Ana', telefone: '(803) 792-13' })
+        expect(r.success).toBe(false)
+        expect(r.error?.issues[0].message).toBe('Please enter a valid 10-digit phone number')
     })
 })

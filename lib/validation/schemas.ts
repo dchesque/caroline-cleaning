@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { normalizePhone } from '@/lib/formatters'
 import type { TrackingEventName } from '@/lib/tracking/types'
 import type { LeadContext } from '@/types/lead-chat'
 
@@ -20,8 +21,15 @@ export const ContactRequestSchema = z.object({
     nome: z.string().min(1).max(200),
     telefone: z
         .string()
-        .regex(/^[\d\s\-\(\)\+]{10,}$/, 'Formato de telefone inválido')
-        .max(30),
+        .max(30)
+        .transform((v, ctx) => {
+            const phone = normalizePhone(v)
+            if (!phone) {
+                ctx.addIssue({ code: 'custom', message: 'Please enter a valid 10-digit phone number' })
+                return z.NEVER
+            }
+            return phone
+        }),
     cidade: z.string().max(100).optional(),
     mensagem: z.string().max(500).optional(),
 })
