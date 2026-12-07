@@ -4,7 +4,7 @@
 
 **Goal:** Create `_smoke_crud.js` — a Node.js smoke test script that exercises every CRUD flow in the admin module (Clients, Appointments, Contracts, Finance, Team, Leads, Services, Chat Logs, Profile, Config, Analytics) using the Supabase REST API and authenticated Next.js API routes, with full teardown.
 
-**Architecture:** Single Node.js script that authenticates as the test admin user (`claude.smoketest@carolinas.dev`), then runs 16 sequential sections — one per admin module. Each section creates test data, reads it back, updates it, and deletes it. Data is prefixed with `_smoke_` so a cleanup pass can wipe all traces even if a test run crashes. The script exits `0` on full pass, `1` on any failure.
+**Architecture:** Single Node.js script that authenticates as the test admin user (`<redacted>`), then runs 16 sequential sections — one per admin module. Each section creates test data, reads it back, updates it, and deletes it. Data is prefixed with `_smoke_` so a cleanup pass can wipe all traces even if a test run crashes. The script exits `0` on full pass, `1` on any failure.
 
 **Tech Stack:** Node.js fetch (no dependencies), Supabase REST API (`https://gkgogtmtlktsabkjvfom.supabase.co/rest/v1`), Next.js API routes (`http://localhost:3000/api`), Bearer token auth from Supabase password grant.
 
@@ -43,15 +43,15 @@ All test records use names/descriptions starting with `_smoke_` so the cleanup q
 ```javascript
 // _smoke_crud.js
 // Full CRUD smoke test for every admin module.
-// Test account: claude.smoketest@carolinas.dev / SmokeTest#2026!
+// Test account: <redacted> / <redacted>
 // Run: node _smoke_crud.js   (requires dev server on :3000)
 
 const BASE         = 'http://localhost:3000'
 const SUPA         = 'https://gkgogtmtlktsabkjvfom.supabase.co/rest/v1'
-const ANON         = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImdrZ29ndG10bGt0c2Fia2p2Zm9tIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzU3NDM5NjgsImV4cCI6MjA5MTEwMzk2OH0.dhEUhz0OoIg0ZeNY7OGOsCSQmU7kvkwl6VvdPNeoMkE'
+const ANON         = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
 const SUPABASE_URL = 'https://gkgogtmtlktsabkjvfom.supabase.co'
-const EMAIL        = 'claude.smoketest@carolinas.dev'
-const PASSWORD     = 'SmokeTest#2026!'
+const EMAIL        = process.env.SMOKE_EMAIL
+const PASSWORD     = process.env.SMOKE_PASSWORD
 
 let TOKEN = ''   // set after auth
 const pass = [], fail = []
