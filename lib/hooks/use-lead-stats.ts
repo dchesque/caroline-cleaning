@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from 'react'
 import { createClient } from '@/lib/supabase/client'
+import { CHAT_LEAD_STATUSES } from '@/components/leads'
 import type { LeadStats } from '@/types/leads'
 
 export function useLeadStats() {
@@ -20,7 +21,7 @@ export function useLeadStats() {
         const { data: chatLeads } = await supabase
           .from('clientes')
           .select('status, created_at')
-          .in('status', ['lead', 'lead_incomplete'])
+          .in('status', CHAT_LEAD_STATUSES)
           .is('deleted_at', null)
 
         // Count form leads

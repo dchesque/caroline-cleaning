@@ -319,6 +319,7 @@ export const translations = {
                 existingClient: '⚠️ Já existe um cliente com este telefone. O lead será vinculado ao cliente existente.',
                 success: 'Lead convertido com sucesso!',
                 error: 'Erro ao converter lead. Tente novamente.',
+                invalidPhone: 'Telefone do lead inválido. Corrija o telefone antes de converter.',
                 warning: 'Após converter, o lead será movido para a lista de clientes.'
             },
             success: {
@@ -1963,6 +1964,7 @@ export const translations = {
                 existingClient: '⚠️ A client with this phone already exists. The lead will be linked to the existing client.',
                 success: 'Lead converted successfully!',
                 error: 'Error converting lead. Please try again.',
+                invalidPhone: 'Lead phone is invalid. Fix the phone before converting.',
                 warning: 'After conversion, the lead will be moved to the clients list.'
             },
             success: {

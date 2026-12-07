@@ -26,6 +26,7 @@ import {
 } from '@/components/ui/select'
 import { Users, Phone, MessageSquare, MapPin, Trash2, Calendar } from 'lucide-react'
 import { format } from 'date-fns'
+import { phoneHref } from '@/components/leads'
 import { ptBR, enUS } from 'date-fns/locale'
 
 interface LeadDetailModalProps {
@@ -97,17 +98,22 @@ export function LeadDetailModal({ lead, open, onOpenChange, onLeadUpdated, onCon
         return
       }
 
+      // clientes has no 'novo'/'convertido' status: chat leads use 'lead'/'ativo'
       if (lead.source === 'chat') {
-        await supabase.from('clientes').update(updateData).eq('id', lead.id)
-      } else {
-        await supabase.from('contact_leads').update(updateData).eq('id', lead.id)
+        updateData.status = newStatus === 'novo' ? 'lead' : newStatus === 'convertido' ? 'ativo' : newStatus
       }
 
-      toast.success(leadsT.actions?.convert || 'Status atualizado')
+      const { error } = await supabase
+        .from(lead.source === 'chat' ? 'clientes' : 'contact_leads')
+        .update(updateData)
+        .eq('id', lead.id)
+      if (error) throw error
+
+      toast.success(leadsT.success?.statusUpdated || 'Status atualizado')
       onLeadUpdated()
       onOpenChange(false)
     } catch (err) {
-      toast.error('Erro ao atualizar status')
+      toast.error(leadsT.error?.updateStatus || 'Erro ao atualizar status')
       console.error(err)
     } finally {
       setIsSaving(false)
@@ -128,11 +134,11 @@ export function LeadDetailModal({ lead, open, onOpenChange, onLeadUpdated, onCon
         data_retorno: returnDate
       }
 
-      if (lead.source === 'chat') {
-        await supabase.from('clientes').update(updateData).eq('id', lead.id)
-      } else {
-        await supabase.from('contact_leads').update(updateData).eq('id', lead.id)
-      }
+      const { error } = await supabase
+        .from(lead.source === 'chat' ? 'clientes' : 'contact_leads')
+        .update(updateData)
+        .eq('id', lead.id)
+      if (error) throw error
 
       toast.success('Lead marcado para retorno')
       onLeadUpdated()
@@ -151,11 +157,10 @@ export function LeadDetailModal({ lead, open, onOpenChange, onLeadUpdated, onCon
     setIsSaving(true)
 
     try {
-      if (lead.source === 'chat') {
-        await supabase.from('clientes').update({ notas_internas: notes }).eq('id', lead.id)
-      } else {
-        await supabase.from('contact_leads').update({ notas: notes }).eq('id', lead.id)
-      }
+      const { error } = lead.source === 'chat'
+        ? await supabase.from('clientes').update({ notas_internas: notes }).eq('id', lead.id)
+        : await supabase.from('contact_leads').update({ notas: notes }).eq('id', lead.id)
+      if (error) throw error
 
       toast.success('Notas salvas')
       onLeadUpdated()
@@ -173,11 +178,11 @@ export function LeadDetailModal({ lead, open, onOpenChange, onLeadUpdated, onCon
     setIsDeleting(true)
 
     try {
-      if (lead.source === 'chat') {
-        await supabase.from('clientes').update({ deleted_at: new Date().toISOString() }).eq('id', lead.id)
-      } else {
-        await supabase.from('contact_leads').update({ deleted_at: new Date().toISOString() }).eq('id', lead.id)
-      }
+      const { error } = await supabase
+        .from(lead.source === 'chat' ? 'clientes' : 'contact_leads')
+        .update({ deleted_at: new Date().toISOString() })
+        .eq('id', lead.id)
+      if (error) throw error
 
       toast.success('Lead excluído')
       onLeadUpdated()
@@ -222,7 +227,7 @@ export function LeadDetailModal({ lead, open, onOpenChange, onLeadUpdated, onCon
             <div className="p-3 bg-muted rounded-lg space-y-2">
               <div className="flex items-center gap-2 text-sm">
                 <Phone className="w-4 h-4 text-muted-foreground" />
-                <a href={`tel:${lead.telefone}`} className="text-brandy-rose-600 hover:underline">
+                <a href={phoneHref('tel', lead.telefone)} className="text-brandy-rose-600 hover:underline">
                   {formatPhone(lead.telefone)}
                 </a>
               </div>
@@ -235,11 +240,11 @@ export function LeadDetailModal({ lead, open, onOpenChange, onLeadUpdated, onCon
             </div>
 
             <div className="grid grid-cols-2 gap-2">
-              <a href={`tel:${lead.telefone}`} className="flex items-center justify-center gap-2 p-2 rounded-lg bg-green-50 text-green-700 hover:bg-green-100 transition-colors text-sm">
+              <a href={phoneHref('tel', lead.telefone)} className="flex items-center justify-center gap-2 p-2 rounded-lg bg-green-50 text-green-700 hover:bg-green-100 transition-colors text-sm">
                 <Phone className="w-4 h-4" />
                 {leadsT.actions?.call || 'Ligar'}
               </a>
-              <a href={`sms:${lead.telefone}`} className="flex items-center justify-center gap-2 p-2 rounded-lg bg-blue-50 text-blue-700 hover:bg-blue-100 transition-colors text-sm">
+              <a href={phoneHref('sms', lead.telefone)} className="flex items-center justify-center gap-2 p-2 rounded-lg bg-blue-50 text-blue-700 hover:bg-blue-100 transition-colors text-sm">
                 <MessageSquare className="w-4 h-4" />
                 {leadsT.actions?.sms || 'SMS'}
               </a>

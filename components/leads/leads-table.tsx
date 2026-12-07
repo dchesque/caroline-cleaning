@@ -13,6 +13,7 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { MessageSquare, MessageSquareOff } from 'lucide-react'
+import { phoneHref } from '@/components/leads'
 import { formatDistanceToNow } from 'date-fns'
 import { ptBR, enUS } from 'date-fns/locale'
 
@@ -95,7 +96,7 @@ export function LeadsTable({ leads, onViewDetails }: LeadsTableProps) {
               <TableCell className="font-medium">{lead.nome}</TableCell>
               <TableCell>
                 <a
-                  href={`tel:${lead.telefone}`}
+                  href={phoneHref('tel', lead.telefone)}
                   className="text-brandy-rose-600 hover:underline"
                 >
                   {formatPhone(lead.telefone)}
