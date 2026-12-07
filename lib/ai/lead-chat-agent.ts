@@ -7,6 +7,8 @@ import { env } from '@/lib/env'
 import { createAdminClient } from '@/lib/supabase/server'
 import { notifyAdmins } from '@/lib/services/evolutionService'
 import { logger } from '@/lib/logger'
+import { normalizePhone } from '@/lib/formatters'
+import { extractPhoneFromText } from '@/lib/ai/state-machine/validators'
 import type { LeadContext } from '@/types/lead-chat'
 import { defaultLeadContext } from '@/types/lead-chat'
 import type { LLMCallRecord } from '@/lib/ai/llm'
@@ -222,6 +224,56 @@ If they say goodbye or thanks, say goodbye warmly by first name (${firstName}) a
 Do NOT ask for any information. Do NOT mention tools or saving. No em-dashes. 1-2 emojis max.`
 }
 
+// ─── Name extraction ─────────────────────────────────────────────────────────
+
+const NOT_NAME_WORDS = new Set([
+  'need', 'want', 'do', 'does', 'can', 'could', 'how', 'what', 'when', 'where', 'why', 'is', 'are',
+  'you', 'your', 'clean', 'cleaning', 'deep', 'house', 'home', 'price', 'cost', 'much', 'quote',
+  'good', 'morning', 'afternoon', 'evening', 'areas', 'serve', 'service', 'windows', 'help', 'book',
+  'schedule', 'please', 'thanks', 'thank', 'yes', 'no', 'ok', 'okay', 'hi', 'hello', 'hey', 'sure',
+  'yep', 'nope', 'bye',
+])
+const NAME_WORD = /^[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ'’-]*$/
+// strong: "my name is X"; weak: the others (apostrophe may be straight or curly)
+const STRONG_NAME = /(?<![\w'’])my name is\s+([^.,!?;:]*)/i
+const WEAK_NAME = /(?<![\w'’])(?:i['’]m|i am|this is|it['’]s)\s+([^.,!?;:]*)/i
+
+function validNameWords(candidate: string, maxWords: number): string[] | null {
+  const words = candidate.trim().split(/\s+/).filter(Boolean)
+  if (words.length < 1 || words.length > maxWords) return null
+  if (!words.every((w) => NAME_WORD.test(w) && !NOT_NAME_WORDS.has(w.toLowerCase()))) return null
+  return words
+}
+
+function extractName(userTexts: string[], existing: LeadContext): string | null {
+  // newest first; index 0 is the current message
+  const texts = [...userTexts].reverse()
+  for (let i = 0; i < texts.length; i++) {
+    const text = texts[i].trim()
+    const isCurrent = i === 0
+    const clause = (m: RegExpMatchArray) => m[1].split(/\s+(?:and|but)\s+/i)[0].trim()
+
+    const strong = text.match(STRONG_NAME)
+    if (strong) {
+      const words = validNameWords(clause(strong), 4)
+      if (words) return words.join(' ')
+      continue
+    }
+    const weak = text.match(WEAK_NAME)
+    if (weak) {
+      const words = validNameWords(clause(weak), 3)
+      const capitalised = words?.every((w) => w[0] !== w[0].toLowerCase())
+      if (words && (capitalised || (isCurrent && nextFieldKey(existing) === 'name'))) return words.join(' ')
+      continue
+    }
+    if (isCurrent && nextFieldKey(existing) === 'name' && !text.endsWith('?')) {
+      const words = validNameWords(text.replace(/[.!,;:]+$/, ''), 3)
+      if (words) return words.join(' ')
+    }
+  }
+  return null
+}
+
 // ─── Partial context extraction from conversation history ─────────────────────
 
 async function extractPartialContext(
@@ -245,54 +297,39 @@ async function extractPartialContext(
     currentMessage: currentMessage.substring(0, 50)
   })
 
-  // Phone extraction — accept 9-11 digits (supports Brazil 9-digit + 2 DD, or US 10-digit)
+  // Phone: newest message first. A valid phone in the CURRENT message also corrects a
+  // different one already collected, until the lead is saved.
+  const phoneOf = (t: string) => normalizePhone(extractPhoneFromText(t) ?? t)
   if (!existing.phone) {
-    for (const text of userTexts) {
-      const digits = text.replace(/\D/g, '')
-      // Accept 9-11 digits: 9 (BR mobile), 10 (US), 11 (BR with DD)
-      if (digits.length >= 9 && digits.length <= 11) {
-        updates.phone = digits
-        logger.info('[lead-chat] extracted phone', { phone: digits, source: text.substring(0, 30) })
+    for (const text of [...userTexts].reverse()) {
+      const phone = phoneOf(text)
+      if (phone) {
+        updates.phone = phone
         break
       }
     }
+  } else if (!existing.leadSaved) {
+    const phone = phoneOf(currentMessage)
+    if (phone && phone !== existing.phone) updates.phone = phone
   }
 
-  // ZIP — only extract if not already confirmed; validate coverage inline.
+  // ZIP: only the newest message that is exactly 5 digits is evaluated (a correction
+  // replaces an earlier rejected one); older ones are not looked at again.
   if (!existing.zipConfirmed) {
-    for (const text of userTexts) {
-      const trimmed = text.trim()
-      if (/^\d{5}$/.test(trimmed)) {
-        const covered = await isZipCovered(trimmed)
-        if (covered) {
-          updates.zip = trimmed
-          updates.zipConfirmed = true
-        } else {
-          zipRejected = true
-        }
-        break
+    const zipText = [...userTexts].reverse().map((t) => t.trim()).find((t) => /^\d{5}$/.test(t))
+    if (zipText) {
+      if (await isZipCovered(zipText)) {
+        updates.zip = zipText
+        updates.zipConfirmed = true
+      } else {
+        zipRejected = true
       }
     }
   }
 
   if (!existing.name) {
-    // Filler words that, on their own, are not names (full-string match).
-    const SKIP = new Set(['yes', 'no', 'ok', 'hey', 'hi', 'hello', 'bye', 'thanks', 'thank', 'sure', 'yep', 'nope'])
-    // Common sentence-starters — if the FIRST word is one of these, treat
-    // the whole thing as a sentence, not a name (e.g., "my name is John").
-    const FIRST_WORD_SKIP = new Set(['my', 'i', "i'm", 'im', 'the', 'a', 'an', 'please', 'this', 'it', 'its', "it's"])
-    // Accept up to 5 words, with letters / hyphens / apostrophes / accents.
-    const NAME_RE = /^[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ.'-]{1,29}(\s+[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ.'-]{0,29}){0,4}$/
-    for (const text of userTexts) {
-      const trimmed = text.trim()
-      const lower = trimmed.toLowerCase()
-      if (!NAME_RE.test(trimmed)) continue
-      if (SKIP.has(lower)) continue
-      const firstWord = lower.split(/\s+/)[0]
-      if (FIRST_WORD_SKIP.has(firstWord)) continue
-      updates.name = trimmed
-      break
-    }
+    const name = extractName(userTexts, existing)
+    if (name) updates.name = name
   }
 
   return { updates, zipRejected }
@@ -393,14 +430,12 @@ function reconcileToolArgs(
     reconciled.name = ctxName
   }
 
-  const ctxPhone = ctx.phone ?? extracted.phone
-  if (ctxPhone) {
-    const argDigits = (args.phone ?? '').replace(/\D/g, '')
-    if (argDigits !== ctxPhone) {
-      logger.warn('[lead-chat] tool phone diverges from context', { tool: argDigits, ctx: ctxPhone })
-      reconciled.phone = ctxPhone
-    }
+  // Context phone wins only if it is valid; otherwise use the model's phone if valid.
+  const phone = normalizePhone(ctx.phone ?? extracted.phone ?? '') ?? normalizePhone(args.phone ?? '')
+  if (phone !== (args.phone ?? '')) {
+    logger.warn('[lead-chat] tool phone diverges from context')
   }
+  reconciled.phone = phone ?? ''
 
   const ctxZip = ctx.zip ?? extracted.zip
   if (ctxZip && args.zip && args.zip !== ctxZip) {

@@ -6,8 +6,9 @@ jest.mock('@/lib/supabase/server', () => ({
     from: () => ({
       select: () => ({
         eq: () => ({
-          contains: () => ({
-            limit: async () => ({ data: [{ id: 'fake' }], error: null }),
+          contains: (_col: string, zips: string[]) => ({
+            // 10001 is the "outside the service area" ZIP in these tests
+            limit: async () => ({ data: zips[0] === '10001' ? [] : [{ id: 'fake' }], error: null }),
           }),
         }),
       }),
@@ -43,9 +44,9 @@ describe('extractPartialContext — name', () => {
     expect(updates.name).toBeUndefined()
   })
 
-  it('does not extract sentences', async () => {
+  it('extracts the name from "my name is X"', async () => {
     const { updates } = await extractPartialContextForTest([], 'my name is John', empty)
-    expect(updates.name).toBeUndefined()
+    expect(updates.name).toBe('John')
   })
 
   it('does not overwrite existing name', async () => {
@@ -70,7 +71,7 @@ describe('extractPartialContext — phone', () => {
 
   it('extracts 11-digit phone (with country code)', async () => {
     const { updates } = await extractPartialContextForTest([], '17045551234', empty)
-    expect(updates.phone).toBe('17045551234')
+    expect(updates.phone).toBe('7045551234')
   })
 
   it('does not extract short numbers', async () => {
@@ -118,5 +119,89 @@ describe('extractPartialContext — zip rejection', () => {
     expect(zipRejected).toBe(true)
     expect(updates.zip).toBeUndefined()
     expect(updates.zipConfirmed).toBeUndefined()
+  })
+})
+
+describe('extractPartialContext — corrected ZIP, phrases, names, phones', () => {
+  const base = defaultLeadContext()
+  const named = { ...base, name: 'Ana' }
+  const extract = extractPartialContextForTest
+
+  it('accepts a corrected ZIP', async () => {
+    const r = await extract([{ role: 'user', content: '10001' }], '29708', base)
+    expect(r.updates).toMatchObject({ zip: '29708', zipConfirmed: true })
+    expect(r.zipRejected).toBe(false)
+  })
+
+  it('does not re-evaluate an older ZIP after the most recent one', async () => {
+    const r = await extract([{ role: 'user', content: '29708' }], '10001', base)
+    expect(r.zipRejected).toBe(true)
+    expect(r.updates.zip).toBeUndefined()
+  })
+
+  it.each(['Need a deep cleaning', 'Do you clean windows', 'How much does it cost', 'Good morning', 'What areas do you serve'])(
+    'does not take "%s" as a name',
+    async (s) => {
+      expect((await extract([], s, base)).updates.name).toBeUndefined()
+    },
+  )
+
+  it('extracts real names, keeping accents, hyphens and apostrophes', async () => {
+    expect((await extract([], 'Maria', base)).updates.name).toBe('Maria')
+    expect((await extract([], 'José Álvarez', base)).updates.name).toBe('José Álvarez')
+    expect((await extract([], "Mary-Ann O'Neil", base)).updates.name).toBe("Mary-Ann O'Neil")
+    expect((await extract([], 'my name is John Smith', base)).updates.name).toBe('John Smith')
+  })
+
+  it('bare phrase is a name only when name is the requested field', async () => {
+    expect((await extract([], 'Charlotte', { ...base, name: 'Ana' })).updates.name).toBeUndefined()
+  })
+
+  it('bare phrase is not a name when it is a question', async () => {
+    expect((await extract([], 'Maria?', base)).updates.name).toBeUndefined()
+  })
+
+  it('bare phrase in history is not a name', async () => {
+    expect((await extract([{ role: 'user', content: 'Charlotte' }], '7045551234', base)).updates.name).toBeUndefined()
+  })
+
+  it("rejects \"I'm looking for a cleaner\"", async () => {
+    expect((await extract([], "I'm looking for a cleaner", { ...base, name: 'Ana' })).updates.name).toBeUndefined()
+  })
+
+  it('cuts the explicit capture at " and "', async () => {
+    expect((await extract([], "I'm Maria and I need a cleaning", base)).updates.name).toBe('Maria')
+    expect((await extract([], "I'm Maria", base)).updates.name).toBe('Maria')
+    expect((await extract([], 'my name is John Smith and I need a quote', base)).updates.name).toBe('John Smith')
+  })
+
+  it('weak pattern with lowercase name works when name is pending (kept as typed)', async () => {
+    expect((await extract([], "i'm maria", base)).updates.name).toBe('maria')
+  })
+
+  it('weak pattern, not pending and not capitalised, yields no name', async () => {
+    expect((await extract([], "it's urgent", named)).updates.name).toBeUndefined()
+  })
+
+  it('accepts the curly apostrophe', async () => {
+    expect((await extract([], 'I’m José', base)).updates.name).toBe('José')
+  })
+
+  it('extracts a phone inside a sentence', async () => {
+    expect((await extract([], 'call me at +1 (704) 555-1234 after 5', named)).updates.phone).toBe('7045551234')
+  })
+
+  it('rejects a 9-digit phone', async () => {
+    expect((await extract([], '704555123', named)).updates.phone).toBeUndefined()
+  })
+
+  it('replaces the phone when corrected and lead not saved', async () => {
+    const ctx = { ...named, phone: '7045551234' }
+    expect((await extract([], 'sorry, it is 704-555-9999', ctx)).updates.phone).toBe('7045559999')
+  })
+
+  it('does not replace the phone once the lead is saved', async () => {
+    const ctx = { ...named, phone: '7045551234', leadSaved: true }
+    expect((await extract([], '704-555-9999', ctx)).updates.phone).toBeUndefined()
   })
 })
