@@ -16,16 +16,20 @@ describe('redact', () => {
     expect(input).toEqual({ phone: '1', nested: { name: 'Ana' } })
   })
 
-  it('survives circular references', () => {
-    const a: any = { id: 1 }
+  it('survives circular references and still redacts', () => {
+    const a: any = { id: 1, phone: '7045551234' }
     a.self = a
-    expect(() => redact(a)).not.toThrow()
+    const out = redact(a) as any
+    expect(out.phone).toBe('[redacted]')
+    expect(out.id).toBe(1)
+    expect(out.self).toBe('[circular]')
   })
 
-  it('survives very deep objects', () => {
+  it('replaces anything beyond the depth cap with a marker', () => {
     let deep: any = { leaf: 1 }
     for (let i = 0; i < 1000; i++) deep = { child: deep }
-    expect(() => JSON.stringify(redact(deep))).not.toThrow()
+    expect(JSON.stringify(redact(deep))).toContain('[max-depth]')
+    expect(JSON.stringify(redact(deep))).not.toContain('leaf')
   })
 
   it('keeps Error, Date, null and undefined', () => {

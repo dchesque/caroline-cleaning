@@ -17,7 +17,7 @@ function delay(ms: number): Promise<void> {
 
 export async function sendSMS(to: string, body: string, useWhatsApp: boolean = false) {
   if (!client || !fromPhone) {
-    logger.warn('[TWILIO] Credentials not configured. Message not sent:', { to, body: body.substring(0, 50) });
+    logger.warn('[TWILIO] Credentials not configured. Message not sent:', { bodyLength: body.length });
     return { success: false, error: 'Twilio not configured' };
   }
 

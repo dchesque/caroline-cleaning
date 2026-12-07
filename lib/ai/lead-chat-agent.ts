@@ -291,7 +291,7 @@ async function extractPartialContext(
   ]
 
   logger.info('[lead-chat] extractPartialContext starting', {
-    hasPhone: !!existing.phone,
+    hasTel: !!existing.phone,
     hasName: !!existing.name,
     hasZip: !!existing.zip,
     zipConfirmed: existing.zipConfirmed,
@@ -526,7 +526,7 @@ async function saveLead(context: LeadContext, sessionId: string, browserContext?
       return null
     }
     if (!context.address || context.address.trim().length < 5) {
-      logger.warn('[lead-chat] invalid address, aborting save', { hasAddress: !!context.address })
+      logger.warn('[lead-chat] invalid address, aborting save', { hasStreet: !!context.address })
       return null
     }
     // zipConfirmed is a browser-supplied flag: ask the service area again.
@@ -759,10 +759,10 @@ export async function processLeadMessage(req: LeadChatRequest): Promise<LeadChat
     textLength: req.message.length,
     incomingContext: {
       hasName: !!req.context.name,
-      hasPhone: !!req.context.phone,
+      hasTel: !!req.context.phone,
       hasZip: !!req.context.zip,
       zipConfirmed: req.context.zipConfirmed,
-      hasAddress: !!req.context.address,
+      hasStreet: !!req.context.address,
       leadSaved: req.context.leadSaved,
       zipRejectedCount: req.context.zipRejectedCount,
       offTopicCount: req.context.offTopicCount,
@@ -1104,10 +1104,10 @@ export async function processLeadMessage(req: LeadChatRequest): Promise<LeadChat
           isNew: result.isNew,
           contextSnapshot: {
             hasName: !!updatedContext.name,
-            hasPhone: !!updatedContext.phone,
+            hasTel: !!updatedContext.phone,
             hasZip: !!updatedContext.zip,
             zipConfirmed: updatedContext.zipConfirmed,
-            hasAddress: !!updatedContext.address,
+            hasStreet: !!updatedContext.address,
             leadSaved: updatedContext.leadSaved,
           },
         })
@@ -1121,7 +1121,10 @@ export async function processLeadMessage(req: LeadChatRequest): Promise<LeadChat
           conversion: result.conversion,
         }
       } catch (parseErr) {
-        logger.warn('[lead-chat] tool args parse error', { error: String(parseErr) })
+        logger.warn('[lead-chat] tool args parse error', {
+          errorName: parseErr instanceof Error ? parseErr.name : 'unknown',
+          argsLength: (toolCall as { function?: { arguments?: string } }).function?.arguments?.length ?? 0,
+        })
         return {
           message: pickRandom(PARSE_ERROR_MESSAGES),
           context: updatedContext,
@@ -1208,7 +1211,10 @@ export async function processLeadMessage(req: LeadChatRequest): Promise<LeadChat
             }
           }
         } catch (err) {
-          logger.error('[lead-chat] forced save_lead parse failed', { error: String(err) })
+          logger.error('[lead-chat] forced save_lead parse failed', {
+            errorName: err instanceof Error ? err.name : 'unknown',
+            argsLength: (forcedChoice.message.tool_calls?.[0] as { function?: { arguments?: string } } | undefined)?.function?.arguments?.length ?? 0,
+          })
         }
       }
       // If forced call failed, fall through and let the original (premature) content
@@ -1226,7 +1232,7 @@ export async function processLeadMessage(req: LeadChatRequest): Promise<LeadChat
       sessionId: req.sessionId,
       outgoingContext: {
         hasName: !!updatedContext.name,
-        hasPhone: !!updatedContext.phone,
+        hasTel: !!updatedContext.phone,
         hasZip: !!updatedContext.zip,
         zipConfirmed: updatedContext.zipConfirmed,
         zipRejectedCount: updatedContext.zipRejectedCount,
