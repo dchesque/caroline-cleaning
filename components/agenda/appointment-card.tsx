@@ -2,7 +2,7 @@
 
 import { Clock, MapPin, User, DollarSign } from 'lucide-react'
 import { format } from 'date-fns'
-import { formatCurrencyUSD } from '@/lib/formatters'
+import { formatCurrencyUSD, formatPhoneUS } from '@/lib/formatters'
 import { cn } from '@/lib/utils'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
 
@@ -160,7 +160,7 @@ export function AppointmentCard({ appointment, onClick, showTooltip = true, vari
                                 <User className="size-4 text-[#C48B7F]" />
                                 <div>
                                     <p className="font-bold text-sm">{appointment.cliente?.nome || cardT?.client}</p>
-                                    <p className="text-xs text-gray-400">{appointment.cliente?.telefone || 'N/A'}</p>
+                                    <p className="text-xs text-gray-400">{formatPhoneUS(appointment.cliente?.telefone) || 'N/A'}</p>
                                 </div>
                             </div>
 

@@ -24,7 +24,7 @@ import {
     CheckCircle2
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { formatCurrencyUSD } from '@/lib/formatters'
+import { formatCurrencyUSD, formatPhoneUS } from '@/lib/formatters'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
 
 interface AppointmentDetailModalProps {
@@ -123,7 +123,7 @@ export function AppointmentDetailModal({
                             </p>
                             <div className="flex items-center gap-1.5 text-sm text-[#BE9982] mt-0.5 font-medium">
                                 <Phone className="w-3.5 h-3.5" />
-                                <span>{appointment.cliente?.telefone || 'N/A'}</span>
+                                <span>{formatPhoneUS(appointment.cliente?.telefone) || 'N/A'}</span>
                             </div>
                         </div>
                     </div>

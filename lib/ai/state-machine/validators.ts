@@ -1,5 +1,6 @@
 // lib/ai/state-machine/validators.ts
 // Helper functions for validation and normalization
+import { formatPhoneUS } from '@/lib/formatters'
 
 /**
  * Extract a US phone number from free text using regex.
@@ -21,31 +22,13 @@ export function extractPhoneFromText(text: string): string | null {
   return null
 }
 
-/**
- * Normalize a phone input to a 10-digit US phone number.
- * Strips all non-digits, removes leading +1 or 1 if 11 digits.
- * Returns the 10-digit string or null if invalid.
- */
-export function normalizePhone(input: string): string | null {
-  const digits = input.replace(/\D/g, '')
-
-  if (digits.length === 11 && digits.startsWith('1')) {
-    return digits.slice(1)
-  }
-
-  if (digits.length === 10) {
-    return digits
-  }
-
-  return null
-}
+export { normalizePhone } from '@/lib/formatters'
 
 /**
- * Format a 10-digit phone number as (XXX) XXX-XXXX.
+ * Format a 10-digit phone number as (XXX) XXX-XXXX; anything else is returned unchanged.
  */
 export function formatPhone(phone: string): string {
-  if (phone.length !== 10) return phone
-  return `(${phone.slice(0, 3)}) ${phone.slice(3, 6)}-${phone.slice(6)}`
+  return phone.length === 10 ? formatPhoneUS(phone) : phone
 }
 
 /**

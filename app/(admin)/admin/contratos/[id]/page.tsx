@@ -18,6 +18,7 @@ import {
 import { formatCurrency, formatDate } from '@/lib/utils'
 import { SERVICE_TYPES, FREQUENCIES, WEEKDAYS } from '@/lib/constants'
 import { SendContractButton } from './SendContractButton'
+import { formatPhoneUS } from '@/lib/formatters'
 
 const STATUS_CONTRACT = {
     pendente: { label: 'Pendente', variant: 'secondary' },
@@ -120,7 +121,7 @@ export default async function ContratoDetalhePage({ params }: PageProps) {
                                     >
                                         {contract.clientes?.nome}
                                     </Link>
-                                    <p className="text-body-sm text-muted-foreground">{contract.clientes?.telefone}</p>
+                                    <p className="text-body-sm text-muted-foreground">{formatPhoneUS(contract.clientes?.telefone)}</p>
                                     <p className="text-body-sm text-muted-foreground">{contract.clientes?.email}</p>
                                 </div>
                                 <div className="text-right">

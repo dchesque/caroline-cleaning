@@ -15,6 +15,7 @@ import { Loader2, ChevronLeft, ChevronRight, Plus, X } from 'lucide-react'
 import {
     formatPhoneUS,
     isValidPhoneUS,
+    normalizePhone,
     isValidEmail,
     formatZipCode,
     US_STATES
@@ -262,6 +263,11 @@ export function ClientModal({ open, onOpenChange, onSuccess }: ClientModalProps)
     }
 
     const handleSubmit = async () => {
+        const telefone = normalizePhone(formData.telefone)
+        if (!telefone) {
+            toast.error(clientsT.modal.validation.phoneInvalid)
+            return
+        }
         setIsLoading(true)
         try {
             // Preparar dados
@@ -274,7 +280,7 @@ export function ClientModal({ open, onOpenChange, onSuccess }: ClientModalProps)
                 .from('clientes')
                 .insert([{
                     nome: formData.nome.trim(),
-                    telefone: formData.telefone.trim(),
+                    telefone,
                     email: formData.email.trim() || null,
                     endereco_completo: formData.endereco_completo.trim(),
                     cidade: formData.cidade.trim() || null,

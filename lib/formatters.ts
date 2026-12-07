@@ -2,9 +2,12 @@
 /**
  * Formata telefone para padrão americano (XXX) XXX-XXXX
  */
-export function formatPhoneUS(value: string): string {
+export function formatPhoneUS(value: string | null | undefined): string {
     // Remove tudo que não é número
-    const numbers = value.replace(/\D/g, '')
+    let numbers = (value ?? '').replace(/\D/g, '')
+
+    // Valor legado com 11 dígitos (+1): descarta o 1
+    if (numbers.length === 11 && numbers.startsWith('1')) numbers = numbers.slice(1)
 
     // Limita a 10 dígitos
     const limited = numbers.slice(0, 10)
@@ -14,6 +17,16 @@ export function formatPhoneUS(value: string): string {
     if (limited.length <= 3) return `(${limited}`
     if (limited.length <= 6) return `(${limited.slice(0, 3)}) ${limited.slice(3)}`
     return `(${limited.slice(0, 3)}) ${limited.slice(3, 6)}-${limited.slice(6)}`
+}
+
+/**
+ * Normaliza para exatamente 10 dígitos (formato de armazenamento).
+ * 11 dígitos começando com 1 perde o 1. Qualquer outra coisa → null.
+ */
+export function normalizePhone(input: string): string | null {
+    const digits = input.replace(/\D/g, '')
+    if (digits.length === 11 && digits.startsWith('1')) return digits.slice(1)
+    return digits.length === 10 ? digits : null
 }
 
 /**

@@ -41,6 +41,7 @@ import {
 import { toast } from 'sonner'
 import { cn } from '@/lib/utils'
 import { AppointmentModal } from '@/components/agenda/appointment-modal'
+import { formatPhoneUS } from '@/lib/formatters'
 
 interface ClientHeaderProps {
     client: any
@@ -175,7 +176,7 @@ export function ClientHeader({ client }: ClientHeaderProps) {
                         <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-muted-foreground">
                             <span className="flex items-center gap-1">
                                 <Phone className="h-3.5 w-3.5" />
-                                {client.telefone}
+                                {formatPhoneUS(client.telefone)}
                             </span>
                             {client.email && (
                                 <span className="flex items-center gap-1">

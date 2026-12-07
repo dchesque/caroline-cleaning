@@ -48,6 +48,7 @@ import {
 import { toast } from 'sonner'
 import { cn } from '@/lib/utils'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
+import { formatPhoneUS } from '@/lib/formatters'
 
 interface Client {
     id: string
@@ -192,7 +193,7 @@ export function ClientsTable({ clients, isLoading, onRefresh }: ClientsTableProp
                                         {client.nome}
                                     </TableCell>
                                     <TableCell onClick={() => router.push(`/admin/clientes/${client.id}`)}>
-                                        {client.telefone}
+                                        {formatPhoneUS(client.telefone)}
                                     </TableCell>
                                     <TableCell onClick={() => router.push(`/admin/clientes/${client.id}`)}>
                                         {client.cidade || '-'}
@@ -299,7 +300,7 @@ export function ClientsTable({ clients, isLoading, onRefresh }: ClientsTableProp
                             <div className="flex justify-between items-start">
                                 <div onClick={() => router.push(`/admin/clientes/${client.id}`)}>
                                     <p className="font-semibold">{client.nome}</p>
-                                    <p className="text-sm text-muted-foreground">{client.telefone}</p>
+                                    <p className="text-sm text-muted-foreground">{formatPhoneUS(client.telefone)}</p>
                                 </div>
                                 <DropdownMenu>
                                     <DropdownMenuTrigger asChild>

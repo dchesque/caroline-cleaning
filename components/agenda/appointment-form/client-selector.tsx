@@ -3,6 +3,7 @@ import { Label } from '@/components/ui/label'
 import { Button } from '@/components/ui/button'
 import { Loader2, Search, X, User } from 'lucide-react'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
+import { formatPhoneUS } from '@/lib/formatters'
 
 interface ClientSelectorProps {
     selectedClient: any
@@ -34,7 +35,7 @@ export function ClientSelector({
                 <div className="flex items-center justify-between p-3 bg-[#FDF8F6] rounded-lg border border-[#C48B7F]/20">
                     <div>
                         <p className="font-medium">{selectedClient.nome}</p>
-                        <p className="text-sm text-muted-foreground">{selectedClient.telefone}</p>
+                        <p className="text-sm text-muted-foreground">{formatPhoneUS(selectedClient.telefone)}</p>
                         {selectedClient.endereco_completo && (
                             <p className="text-xs text-muted-foreground mt-1">{selectedClient.endereco_completo}</p>
                         )}
@@ -76,7 +77,7 @@ export function ClientSelector({
                                     }}
                                 >
                                     <p className="font-medium">{client.nome}</p>
-                                    <p className="text-sm text-muted-foreground">{client.telefone}</p>
+                                    <p className="text-sm text-muted-foreground">{formatPhoneUS(client.telefone)}</p>
                                 </div>
                             ))}
                         </div>

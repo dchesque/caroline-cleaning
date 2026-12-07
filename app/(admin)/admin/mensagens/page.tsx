@@ -11,6 +11,7 @@ import { MessageSquare, Search, Clock, User } from 'lucide-react'
 import { formatDistanceToNow } from 'date-fns'
 import { ptBR, enUS } from 'date-fns/locale'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
+import { formatPhoneUS } from '@/lib/formatters'
 
 export default function MensagensPage() {
     const [sessions, setSessions] = useState<any[]>([])
@@ -155,7 +156,7 @@ export default function MensagensPage() {
                                                     )}
                                                     {session.lead_info?.telefone && (
                                                         <span className="text-caption text-muted-foreground/70 hidden sm:inline">
-                                                            • {session.lead_info.telefone}
+                                                            • {formatPhoneUS(session.lead_info.telefone)}
                                                         </span>
                                                     )}
                                                 </div>

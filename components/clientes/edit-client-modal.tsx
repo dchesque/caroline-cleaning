@@ -21,11 +21,12 @@ import { toast } from 'sonner'
 import { Plus, X, Loader2 } from 'lucide-react'
 import {
     formatPhoneUS,
-    isValidPhoneUS,
+    normalizePhone,
     isValidEmail,
     formatZipCode,
     US_STATES
 } from '@/lib/formatters'
+import { useAdminI18n } from '@/lib/admin-i18n/context'
 
 interface EditClientModalProps {
     open: boolean
@@ -88,6 +89,8 @@ const TIPOS_ACESSO = [
 ]
 
 export function EditClientModal({ open, onOpenChange, clientId, onSuccess }: EditClientModalProps) {
+    const { t } = useAdminI18n()
+    const clientsT = t('clients')
     const supabase = createClient()
     const [isLoading, setIsLoading] = useState(false)
     const [isSaving, setIsSaving] = useState(false)
@@ -256,6 +259,11 @@ export function EditClientModal({ open, onOpenChange, clientId, onSuccess }: Edi
     }
 
     const handleSubmit = async () => {
+        const telefone = normalizePhone(formData.telefone)
+        if (!telefone) {
+            toast.error(clientsT.modal.validation.phoneInvalid)
+            return
+        }
         setIsSaving(true)
         try {
             const diasSelecionados = formData.diasServicos.map(ds => ds.dia)
@@ -264,7 +272,7 @@ export function EditClientModal({ open, onOpenChange, clientId, onSuccess }: Edi
 
             const clientData = {
                 nome: formData.nome.trim(),
-                telefone: formData.telefone.trim(),
+                telefone,
                 email: formData.email.trim() || null,
                 endereco_completo: formData.endereco_completo.trim(),
                 cidade: formData.cidade.trim() || null,

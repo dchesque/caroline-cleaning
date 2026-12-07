@@ -17,6 +17,7 @@ import {
 } from 'lucide-react'
 import { format } from 'date-fns'
 import { ptBR } from 'date-fns/locale'
+import { formatPhoneUS } from '@/lib/formatters'
 
 const FREQUENCIA_LABELS: Record<string, string> = {
     weekly: 'Semanal',
@@ -116,7 +117,7 @@ export async function TabInfo({ client }: TabInfoProps) {
                             <span className="text-sm text-muted-foreground">Telefone</span>
                             <span className="text-sm font-medium flex items-center gap-1">
                                 <Phone className="w-3 h-3" />
-                                {client.telefone}
+                                {formatPhoneUS(client.telefone)}
                             </span>
                         </div>
                         {client.email && (

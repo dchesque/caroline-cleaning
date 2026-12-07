@@ -20,6 +20,7 @@ import {
 import { ArrowLeft, Loader2, Save, Send, Search } from 'lucide-react'
 import { toast } from 'sonner'
 import { formatCurrency } from '@/lib/utils'
+import { formatPhoneUS } from '@/lib/formatters'
 
 const TIPOS_SERVICO = [
     { value: 'regular', label: 'Regular Cleaning' },
@@ -87,7 +88,7 @@ export default function NovoContratoPage() {
 CLIENT INFORMATION
 Name: ${selectedCliente?.nome || '___________________________'}
 Address: ${getFullAddress(selectedCliente)}
-Phone: ${selectedCliente?.telefone || '___________________________'}
+Phone: ${formatPhoneUS(selectedCliente?.telefone) || '___________________________'}
 Email: ${selectedCliente?.email || '___________________________'}
 
 1. Agreement Overview
@@ -288,7 +289,7 @@ Property Address: ${selectedCliente ? (selectedCliente.endereco_completo || '___
                                         >
                                             <p className="font-medium">{cliente.nome}</p>
                                             <p className="text-sm text-muted-foreground">
-                                                {cliente.telefone} • {cliente.email}
+                                                {formatPhoneUS(cliente.telefone)} • {cliente.email}
                                             </p>
                                         </div>
                                     ))}
@@ -301,7 +302,7 @@ Property Address: ${selectedCliente ? (selectedCliente.endereco_completo || '___
                                         <div>
                                             <p className="font-medium text-success">{selectedCliente.nome}</p>
                                             <p className="text-sm text-muted-foreground">
-                                                {selectedCliente.telefone}
+                                                {formatPhoneUS(selectedCliente.telefone)}
                                             </p>
                                             <p className="text-sm text-muted-foreground">
                                                 {selectedCliente.endereco_completo}

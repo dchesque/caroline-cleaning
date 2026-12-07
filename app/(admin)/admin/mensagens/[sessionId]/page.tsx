@@ -24,6 +24,7 @@ import { ptBR } from 'date-fns/locale'
 import { clsx } from 'clsx'
 import { cn } from '@/lib/utils'
 import { exportToMarkdown, exportLogs } from '@/lib/export-utils'
+import { formatPhoneUS } from '@/lib/formatters'
 
 export default function ConversaDetalhePage() {
     const params = useParams()
@@ -229,7 +230,7 @@ export default function ConversaDetalhePage() {
                                         {leadInfo.telefone && (
                                             <div>
                                                 <p className="text-caption text-muted-foreground mb-1 uppercase tracking-wider font-semibold">Telefone</p>
-                                                <p className="text-body font-medium">{leadInfo.telefone}</p>
+                                                <p className="text-body font-medium">{formatPhoneUS(leadInfo.telefone)}</p>
                                             </div>
                                         )}
                                         {leadInfo.email && (
