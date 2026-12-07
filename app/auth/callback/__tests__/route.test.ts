@@ -44,6 +44,22 @@ describe('GET /auth/callback', () => {
     expect(location(res)).toBe('https://example.test/admin')
   })
 
+  it.each(['%09', '%0A', '%0D'])('rejects next with control char %s between slashes', async (ch) => {
+    const res = await GET(req(`?code=abc&next=%2F${ch}%2Fevil.test`))
+    expect(new URL(location(res)!).host).toBe('example.test')
+    expect(location(res)).toBe('https://example.test/admin')
+  })
+
+  it('uses only the origin of an env value that carries a path', async () => {
+    process.env.NEXT_PUBLIC_APP_URL = 'https://example.test//base/'
+    expect(location(await GET(req()))).toBe('https://example.test/login?error=recovery_expired')
+  })
+
+  it('falls back to the request origin when the env is not a valid URL', async () => {
+    process.env.NEXT_PUBLIC_APP_URL = 'not a url'
+    expect(location(await GET(req()))).toBe('http://0.0.0.0:3000/login?error=recovery_expired')
+  })
+
   it('honours a valid relative next', async () => {
     const res = await GET(req('?code=abc&next=/admin/clientes'))
     expect(location(res)).toBe('https://example.test/admin/clientes')
