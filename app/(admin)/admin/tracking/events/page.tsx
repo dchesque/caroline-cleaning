@@ -37,7 +37,7 @@ const EVENT_NAMES = ['all', 'Lead', 'Schedule', 'Contact', 'PageView', 'Initiate
 
 export default function TrackingEventsPage() {
   const [events, setEvents] = useState<TrackingEvent[]>([])
-  const [stats, setStats] = useState<Stats24h>({})
+  const [stats, setStats] = useState<Stats24h | null>({})
   const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [eventName, setEventName] = useState('all')
@@ -59,7 +59,7 @@ export default function TrackingEventsPage() {
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
       const data = await res.json()
       setEvents(data.events || [])
-      setStats(data.stats_24h || {})
+      setStats(data.stats_24h ?? null) // null = the API could not compute them
       setPagination({
         page: data.pagination?.page || 1,
         total_pages: data.pagination?.total_pages || 0,
@@ -114,7 +114,7 @@ export default function TrackingEventsPage() {
 
       {/* Stats last 24h */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-        {Object.entries(stats).map(([name, s]) => {
+        {Object.entries(stats ?? {}).map(([name, s]) => {
           const pct = s.total > 0 ? Math.round((s.ok / s.total) * 100) : 0
           const unhealthy = s.total > 0 && pct < 80
           return (
@@ -133,7 +133,12 @@ export default function TrackingEventsPage() {
             </Card>
           )
         })}
-        {Object.keys(stats).length === 0 && !isLoading && (
+        {stats === null && !isLoading && (
+          <Card className="col-span-full">
+            <CardContent className="p-4 text-sm text-muted-foreground">24h stats: — (unavailable)</CardContent>
+          </Card>
+        )}
+        {stats !== null && Object.keys(stats).length === 0 && !isLoading && (
           <Card className="col-span-full">
             <CardContent className="p-4 text-sm text-muted-foreground">No events in the last 24h.</CardContent>
           </Card>

@@ -56,23 +56,26 @@ export async function GET(req: NextRequest) {
 
     // Aggregate counts for the dashboard header (last 24h)
     const yesterday = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()
-    const statsRows = await fetchAll<{ event_name: string; sent_to_meta: boolean }>((a, b) =>
-      admin
-        .from('tracking_events')
-        .select('event_name, sent_to_meta')
-        .gte('created_at', yesterday)
-        .order('created_at')
-        .order('id')
-        .range(a, b)
-    )
-
-    const stats: Record<string, { total: number; ok: number }> = {}
-    for (const r of statsRows) {
-      const name = (r as { event_name: string }).event_name
-      const ok = (r as { sent_to_meta: boolean }).sent_to_meta
-      if (!stats[name]) stats[name] = { total: 0, ok: 0 }
-      stats[name].total += 1
-      if (ok) stats[name].ok += 1
+    // Stats are secondary: if they fail, the list still returns and stats_24h is null ("unavailable").
+    let stats: Record<string, { total: number; ok: number }> | null = {}
+    try {
+      const statsRows = await fetchAll<{ event_name: string; sent_to_meta: boolean }>((a, b) =>
+        admin
+          .from('tracking_events')
+          .select('event_name, sent_to_meta')
+          .gte('created_at', yesterday)
+          .order('created_at')
+          .order('id')
+          .range(a, b)
+      )
+      for (const r of statsRows) {
+        if (!stats[r.event_name]) stats[r.event_name] = { total: 0, ok: 0 }
+        stats[r.event_name].total += 1
+        if (r.sent_to_meta) stats[r.event_name].ok += 1
+      }
+    } catch (err) {
+      logger.error('tracking-events stats failed', { error: err instanceof Error ? err.message : String(err) })
+      stats = null
     }
 
     return NextResponse.json({

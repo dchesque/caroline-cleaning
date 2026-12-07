@@ -88,7 +88,7 @@ export default function CarolPerformancePage() {
                 .gte('created_at', from)
                 .lt('created_at', to)
 
-            // Mensagens do período (session_id + created_at): sessões únicas e atividade diária saem desta única leitura.
+            // Mensagens do período (session_id, created_at, intent_detected): sessões únicas, intenções e atividade diária saem desta única leitura.
             const loadRows = async <T,>(build: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: unknown }>): Promise<T[]> => {
                 try {
                     return await fetchAll(build)
@@ -97,9 +97,9 @@ export default function CarolPerformancePage() {
                     return []
                 }
             }
-            const messageRows = await loadRows<{ session_id: string; created_at: string }>((a, b) => supabase
+            const messageRows = await loadRows<{ session_id: string; created_at: string; intent_detected: string | null }>((a, b) => supabase
                 .from('mensagens_chat')
-                .select('session_id, created_at')
+                .select('session_id, created_at, intent_detected')
                 .gte('created_at', from)
                 .lt('created_at', to)
                 .order('created_at')
@@ -124,18 +124,9 @@ export default function CarolPerformancePage() {
                 .gte('created_at', from)
                 .lt('created_at', to)
 
-            // Intenções detectadas
-            const intents = await loadRows<{ intent_detected: string | null }>((a, b) => supabase
-                .from('mensagens_chat')
-                .select('intent_detected')
-                .not('intent_detected', 'is', null)
-                .gte('created_at', from)
-                .lt('created_at', to)
-                .order('id')
-                .range(a, b))
-
+            // Intenções detectadas: vêm da mesma leitura de mensagens (linhas sem intenção são ignoradas)
             const intentMap = new Map()
-            intents.forEach(i => {
+            messageRows.filter(m => m.intent_detected !== null).forEach(i => {
                 const intent = i.intent_detected || 'outros'
                 intentMap.set(intent, (intentMap.get(intent) || 0) + 1)
             })

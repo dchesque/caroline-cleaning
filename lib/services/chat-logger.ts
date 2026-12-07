@@ -181,8 +181,9 @@ class ChatLoggerService {
         buildQuery().order('created_at', { ascending: false }).order('id').range(a, b)
       )
     } catch (error) {
+      // Rethrow: the route answers 500 and the page shows its error, instead of an empty list.
       logger.error('ChatLogger.getSessions error', { error })
-      return { sessions: [], pagination: { page, page_size: pageSize, total_count: 0, total_pages: 0 } }
+      throw error
     }
 
     // Aggregate by session.
