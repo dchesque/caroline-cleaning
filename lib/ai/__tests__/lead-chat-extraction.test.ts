@@ -1,4 +1,4 @@
-import { extractPartialContextForTest } from '../lead-chat-agent'
+import { extractPartialContextForTest, reconcileToolArgsForTest } from '../lead-chat-agent'
 import { defaultLeadContext } from '@/types/lead-chat'
 
 jest.mock('@/lib/supabase/server', () => ({
@@ -166,7 +166,7 @@ describe('extractPartialContext — corrected ZIP, phrases, names, phones', () =
   })
 
   it("rejects \"I'm looking for a cleaner\"", async () => {
-    expect((await extract([], "I'm looking for a cleaner", { ...base, name: 'Ana' })).updates.name).toBeUndefined()
+    expect((await extract([], "I'm looking for a cleaner", base)).updates.name).toBeUndefined()
   })
 
   it('cuts the explicit capture at " and "', async () => {
@@ -203,5 +203,70 @@ describe('extractPartialContext — corrected ZIP, phrases, names, phones', () =
   it('does not replace the phone once the lead is saved', async () => {
     const ctx = { ...named, phone: '7045551234', leadSaved: true }
     expect((await extract([], '704-555-9999', ctx)).updates.phone).toBeUndefined()
+  })
+})
+
+describe('extractPartialContext — fix round 1', () => {
+  const base = defaultLeadContext()
+  const named = { ...base, name: 'Ana' }
+  const extract = extractPartialContextForTest
+  const user = (content: string) => ({ role: 'user' as const, content })
+  const address = '12345 Providence Rd, Charlotte NC 28277'
+
+  it('an address does not overwrite a phone already set', async () => {
+    const ctx = { ...named, phone: '7045551234' }
+    expect((await extract([], address, ctx)).updates.phone).toBeUndefined()
+    expect((await extract([], '10510 Park Rd Apt 3, Charlotte NC 28210', ctx)).updates.phone).toBeUndefined()
+  })
+
+  it('an address is not taken as a phone when none is set', async () => {
+    expect((await extract([], address, named)).updates.phone).toBeUndefined()
+  })
+
+  it('an old rejected ZIP is not rejected again', async () => {
+    const r = await extract([user('10001')], 'what areas do you serve?', base)
+    expect(r.zipRejected).toBe(false)
+    expect(r.updates.zip).toBeUndefined()
+  })
+
+  it('the current uncovered ZIP is rejected', async () => {
+    expect((await extract([], '10001', base)).zipRejected).toBe(true)
+  })
+
+  it('names without apostrophe', async () => {
+    expect((await extract([], 'im maria', base)).updates.name).toBe('maria')
+    expect((await extract([], 'Im Maria', base)).updates.name).toBe('Maria')
+    expect((await extract([], 'im looking for a cleaner', base)).updates.name).toBeUndefined()
+  })
+
+  it('names in history', async () => {
+    expect((await extract([user("it's urgent")], 'ok', base)).updates.name).toBeUndefined()
+    expect((await extract([user("It's Maria")], 'ok', base)).updates.name).toBe('Maria')
+    expect((await extract([user('my name is John Smith')], 'ok', base)).updates.name).toBe('John Smith')
+  })
+
+  it('keeps only the leading name characters', async () => {
+    expect((await extract([], 'my name is Maria 😊', base)).updates.name).toBe('Maria')
+    expect((await extract([], "I'm Maria 🙂", base)).updates.name).toBe('Maria')
+    expect((await extract([], 'my name is John Smith 704-555-1234', base)).updates.name).toBe('John Smith')
+    expect((await extract([], 'Nguyễn', base)).updates.name).toBe('Nguyễn')
+  })
+})
+
+describe('reconcileToolArgs — phone', () => {
+  const base = defaultLeadContext()
+  const args = { name: 'Ana', phone: '(704) 555-9999', zip: '28202', address: 'x' }
+
+  it('a valid context phone beats the model phone', () => {
+    expect(reconcileToolArgsForTest(args, {}, { ...base, phone: '7045551234' }).phone).toBe('7045551234')
+  })
+
+  it('an invalid or empty context phone falls back to the model phone, normalised', () => {
+    expect(reconcileToolArgsForTest(args, {}, { ...base, phone: '12345' }).phone).toBe('7045559999')
+    expect(reconcileToolArgsForTest(args, {}, base).phone).toBe('7045559999')
+  })
+
+  it('neither valid gives an empty phone', () => {
+    expect(reconcileToolArgsForTest({ ...args, phone: '123' }, {}, { ...base, phone: '12345' }).phone).toBe('')
   })
 })

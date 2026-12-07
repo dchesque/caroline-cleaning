@@ -233,10 +233,10 @@ const NOT_NAME_WORDS = new Set([
   'schedule', 'please', 'thanks', 'thank', 'yes', 'no', 'ok', 'okay', 'hi', 'hello', 'hey', 'sure',
   'yep', 'nope', 'bye',
 ])
-const NAME_WORD = /^[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ'’-]*$/
+const NAME_WORD = /^\p{L}[\p{L}'’-]*$/u
 // strong: "my name is X"; weak: the others (apostrophe may be straight or curly)
 const STRONG_NAME = /(?<![\w'’])my name is\s+([^.,!?;:]*)/i
-const WEAK_NAME = /(?<![\w'’])(?:i['’]m|i am|this is|it['’]s)\s+([^.,!?;:]*)/i
+const WEAK_NAME = /(?<![\w'’])(?:i['’]?m|i am|this is|it['’]?s)\s+([^.,!?;:]*)/i
 
 function validNameWords(candidate: string, maxWords: number): string[] | null {
   const words = candidate.trim().split(/\s+/).filter(Boolean)
@@ -251,7 +251,9 @@ function extractName(userTexts: string[], existing: LeadContext): string | null 
   for (let i = 0; i < texts.length; i++) {
     const text = texts[i].trim()
     const isCurrent = i === 0
-    const clause = (m: RegExpMatchArray) => m[1].split(/\s+(?:and|but)\s+/i)[0].trim()
+    // leading run of name characters only (drops emoji, digits, etc. after the name)
+    const clause = (m: RegExpMatchArray) =>
+      m[1].split(/\s+(?:and|but)\s+/i)[0].match(/^\p{L}[\p{L}'’ -]*/u)?.[0].trim() ?? ''
 
     const strong = text.match(STRONG_NAME)
     if (strong) {
@@ -299,7 +301,9 @@ async function extractPartialContext(
 
   // Phone: newest message first. A valid phone in the CURRENT message also corrects a
   // different one already collected, until the lead is saved.
-  const phoneOf = (t: string) => normalizePhone(extractPhoneFromText(t) ?? t)
+  // whole-text fallback only for phone-only messages (an address must not become a phone)
+  const phoneOf = (t: string) =>
+    normalizePhone(extractPhoneFromText(t) ?? (/^[\d\s()+.-]+$/.test(t.trim()) ? t : ''))
   if (!existing.phone) {
     for (const text of [...userTexts].reverse()) {
       const phone = phoneOf(text)
@@ -316,12 +320,14 @@ async function extractPartialContext(
   // ZIP: only the newest message that is exactly 5 digits is evaluated (a correction
   // replaces an earlier rejected one); older ones are not looked at again.
   if (!existing.zipConfirmed) {
-    const zipText = [...userTexts].reverse().map((t) => t.trim()).find((t) => /^\d{5}$/.test(t))
-    if (zipText) {
-      if (await isZipCovered(zipText)) {
-        updates.zip = zipText
+    const zipTexts = [...userTexts].reverse().map((t) => t.trim())
+    const idx = zipTexts.findIndex((t) => /^\d{5}$/.test(t))
+    if (idx >= 0) {
+      if (await isZipCovered(zipTexts[idx])) {
+        updates.zip = zipTexts[idx]
         updates.zipConfirmed = true
-      } else {
+      } else if (idx === 0) {
+        // only the current message rejects; an older rejected ZIP must not count again
         zipRejected = true
       }
     }
@@ -432,7 +438,7 @@ function reconcileToolArgs(
 
   // Context phone wins only if it is valid; otherwise use the model's phone if valid.
   const phone = normalizePhone(ctx.phone ?? extracted.phone ?? '') ?? normalizePhone(args.phone ?? '')
-  if (phone !== (args.phone ?? '')) {
+  if (phone !== normalizePhone(args.phone ?? '')) {
     logger.warn('[lead-chat] tool phone diverges from context')
   }
   reconciled.phone = phone ?? ''
@@ -1211,5 +1217,6 @@ export const extractPartialContextForTest = extractPartialContext
 export const looksLikeFalsePromiseForTest = looksLikeFalsePromise
 export const isLikelyOffTopicForTest = isLikelyOffTopic
 export const incrementAttemptsForTest = incrementAttempts
+export const reconcileToolArgsForTest = reconcileToolArgs
 export const nextFieldKeyForTest = nextFieldKey
 export const isClosingSignalForTest = isClosingSignalText
