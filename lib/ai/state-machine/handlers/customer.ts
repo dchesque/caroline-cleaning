@@ -3,6 +3,8 @@
 import type { StateHandler } from '../types'
 import { MAX_COLLECTION_RETRIES } from '../types'
 import { extractZipFromAddress, getDurationForService } from '../validators'
+import { parseServiceType } from '../parsers'
+import { askAgain } from './ask-again'
 import { routeByIntent } from './guardrail'
 import { fireServerConversion } from '@/lib/tracking/server'
 import { getServiceAreaCities } from '../../coverage'
@@ -12,7 +14,7 @@ import { getServiceAreaCities } from '../../coverage'
  */
 export const handleNewCustomerName: StateHandler = async (message, context, _services, llm) => {
   const extracted = await llm.extract('name', message)
-  const name = extracted?.name ?? extracted?.value ?? null
+  const name = extracted?.name ?? null
 
   if (!name || name.length < 2) {
     const retries = (context.retry_count || 0) + 1
@@ -73,19 +75,17 @@ export const handleExplainFirstVisit: StateHandler = async (_message, context, _
  */
 export const handleCollectVisitPreferences: StateHandler = async (message, context, _services, llm) => {
   const extracted = await llm.extract('visit_preferences', message)
-  const serviceType = extracted?.service_type ?? null
+  // The model is still asked for the notes; the service type comes from the words first
+  const serviceType = parseServiceType(message) ?? extracted?.service_type ?? null
   const notes = extracted?.extra_notes ?? null
 
-  // If we couldn't extract anything meaningful, ask again once
+  // Nothing understood: ask again, then offer a call back
   if (!serviceType && !notes) {
-    const retries = (context.retry_count || 0) + 1
-    if (retries < 3) {
-      return {
-        nextState: 'COLLECT_VISIT_PREFERENCES',
-        response: await llm.generate('ask_visit_preferences', { name: context.cliente_nome }),
-        contextUpdates: { retry_count: retries },
-      }
-    }
+    return askAgain(
+      context,
+      'COLLECT_VISIT_PREFERENCES',
+      await llm.generate('ask_visit_preferences', { name: context.cliente_nome }),
+    )
   }
 
   return {
@@ -107,7 +107,7 @@ export const handleCollectVisitPreferences: StateHandler = async (message, conte
  */
 export const handleNewCustomerAddress: StateHandler = async (message, context, _services, llm) => {
   const extracted = await llm.extract('address', message)
-  const address = extracted?.address ?? extracted?.value ?? null
+  const address = extracted?.address ?? null
   const retries = (context.retry_count || 0) + 1
 
   if (!address || address.length < 5) {
@@ -125,7 +125,7 @@ export const handleNewCustomerAddress: StateHandler = async (message, context, _
     }
   }
 
-  let zip = extracted?.zip ?? extracted?.zip_code ?? null
+  let zip = extracted?.zip_code ?? null
 
   if (!zip) {
     zip = extractZipFromAddress(address)
@@ -334,7 +334,7 @@ export const handleDetectIntent: StateHandler = async (message, context, _servic
   // greeting / unknown / unrecognized — ask again or escalate
   const retries = intentRetries + 1
 
-  if (retries >= 3) {
+  if (retries >= MAX_COLLECTION_RETRIES) {
     // Escalate to callback after 3 failed classifications
     const response = await llm.generate('ask_intent', { name: context.cliente_nome })
     return {

@@ -2,7 +2,9 @@
 import { openrouter } from './openrouter'
 import { env } from '@/lib/env'
 import { logger } from '@/lib/logger'
+import { z } from 'zod'
 import { REPLIES, type ReplyKey } from './replies'
+import { SERVICE_TYPES } from './state-machine/parsers'
 
 // ═══ TYPES ═══
 
@@ -35,6 +37,42 @@ export type ExtractionType =
   | 'allergy_info'
   | 'visit_preferences'
   | 'addons_selection'
+
+// ═══ EXTRACTION SCHEMAS ═══
+// What the model returns is data to check, not to trust: a reply that does not fit makes `extract`
+// return null, and the handler asks the customer again.
+
+const text = (max = 200) => z.string().max(max).nullish()
+const hhmm = z.string().regex(/^([01]?\d|2[0-3]):[0-5]\d$/).nullish()
+const serviceType = z.enum(SERVICE_TYPES).nullish()
+
+export const EXTRACTION_SCHEMAS: Record<ExtractionType, z.ZodType> = {
+  phone: z.object({ phone: text(30) }),
+  name: z.object({ name: text(80) }),
+  address: z.object({ address: text(), zip_code: z.string().regex(/^\d{5}$/).nullish() }),
+  date: z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullish() }),
+  time: z.object({ time: hhmm }),
+  service_type: z.object({ service_type: serviceType }),
+  preference: z.object({ canal: z.enum(['sms', 'whatsapp']).nullish() }),
+  correction: z.object({
+    field: z.enum(['phone', 'address', 'date', 'time', 'name']).nullish(),
+    new_value: text(),
+  }),
+  appointment_selection: z.object({ index: z.number().int().min(1).nullish() }),
+  callback_time: z.object({ time: hhmm }),
+  client_update: z.object({
+    updates: z.object({
+      name: text(80),
+      phone: text(30),
+      address: text(),
+      email: z.string().email().max(120).nullish(),
+    }),
+  }),
+  pet_info: z.object({ pets: text(500), details: text(500) }),
+  allergy_info: z.object({ allergies: text(500), details: text(500) }),
+  visit_preferences: z.object({ service_type: serviceType, extra_notes: text(500) }),
+  addons_selection: z.object({ selected_codigos: z.array(z.string().max(60)).max(20) }),
+}
 
 // ═══ EXTRACTION PROMPTS ═══
 
@@ -71,7 +109,7 @@ function getExtractionPrompt(type: ExtractionType, extraContext?: any): string {
       return `${base} Extract the time from the message. Return {"time": "HH:MM"} in 24h format. If no time found, return {"time": null}.`
 
     case 'service_type':
-      return `${base} Extract the cleaning service type. Options: "regular" (recurring/weekly/biweekly), "deep" (deep clean/spring clean), "move_in_out" (move in/move out), "visit" (first visit/evaluation). Return {"service_type": "type"} or {"service_type": null}.`
+      return `${base} Extract the cleaning service type. Options: "regular" (recurring/weekly/biweekly), "deep" (deep clean/spring clean), "move_in_out" (move in/move out), "post_construction" (after construction/renovation), "office", "visit" (first visit/evaluation). Return {"service_type": "type"} or {"service_type": null}.`
 
     case 'preference':
       return `${base} Detect if the user prefers SMS or WhatsApp for communication. Return {"canal": "sms"}, {"canal": "whatsapp"}, or {"canal": null} if unclear.`
@@ -83,7 +121,7 @@ function getExtractionPrompt(type: ExtractionType, extraContext?: any): string {
       const appointments = extraContext?.appointments
         ? JSON.stringify(extraContext.appointments).substring(0, 2000)
         : '[]'
-      return `${base} The user is selecting an appointment from this list: ${appointments}. Identify which one by ID or list index (1-based). Return {"appointment_id": "id_here", "index": 1} or {"appointment_id": null, "index": null} if unclear.`
+      return `${base} The user is selecting an appointment from this list: ${appointments}. Identify which one by its list number (1-based). Return {"index": 1} or {"index": null} if unclear.`
     }
 
     case 'callback_time':
@@ -167,7 +205,7 @@ export class CarolLLM {
     type: ExtractionType,
     message: string,
     extraContext?: any
-  ): Promise<any> {
+  ): Promise<any | null> {
     const { data } = await this._extractRaw(type, message, extraContext)
     return data
   }
@@ -177,7 +215,7 @@ export class CarolLLM {
     type: ExtractionType,
     message: string,
     extraContext?: any
-  ): Promise<{ data: any; rawResponse: string; usage?: { total_tokens?: number; prompt_tokens?: number; completion_tokens?: number } }> {
+  ): Promise<{ data: any | null; rawResponse: string; usage?: { total_tokens?: number; prompt_tokens?: number; completion_tokens?: number } }> {
     const sanitizedMessage = sanitizeInput(message)
     const systemPrompt = getExtractionPrompt(type, extraContext)
 
@@ -195,7 +233,7 @@ export class CarolLLM {
       })
     } catch (error) {
       logger.error(`[CarolLLM] extract(${type}) API error:`, { error: error instanceof Error ? error.message : String(error) })
-      return { data: {}, rawResponse: '' }
+      return { data: null, rawResponse: '' }
     }
 
     const usage = response.usage
@@ -209,12 +247,16 @@ export class CarolLLM {
     const content = response.choices[0]?.message?.content || '{}'
     try {
       const parsed = JSON.parse(content)
-      // Detect empty or error responses and return null-safe defaults
-      if (parsed._error) return { data: {}, rawResponse: content, usage }
-      return { data: parsed, rawResponse: content, usage }
+      if (parsed._error) return { data: null, rawResponse: content, usage }
+      const checked = EXTRACTION_SCHEMAS[type].safeParse(parsed)
+      if (!checked.success) {
+        logger.warn(`[CarolLLM] extract(${type}): reply does not fit the schema`, { content })
+        return { data: null, rawResponse: content, usage }
+      }
+      return { data: checked.data, rawResponse: content, usage }
     } catch (error) {
       logger.error(`[CarolLLM] JSON parse error in extract(${type}):`, { content, error: error instanceof Error ? error.message : String(error) })
-      return { data: {}, rawResponse: content, usage }
+      return { data: null, rawResponse: content, usage }
     }
   }
 

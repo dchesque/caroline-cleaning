@@ -1,9 +1,17 @@
 // lib/ai/state-machine/handlers/booking.ts
 
-import type { StateHandler } from '../types'
-import { MAX_COLLECTION_RETRIES } from '../types'
-import { isFutureDate, isSunday, getDurationForService } from '../validators'
+import type { StateHandler, SessionContext } from '../types'
+import type { CarolLLM } from '../../llm'
+import { isSunday, getDurationForService } from '../validators'
+import { parseChannel, parseClockTime, parseServiceType, parseTime, parseYesNo, validDate } from '../parsers'
+import { askAgain, readDate, readYesNo } from './ask-again'
 import { fireServerConversion } from '@/lib/tracking/server'
+import { todayNY } from '@/lib/utils'
+
+/** Service type from the customer's words: the parser first, then the model (checked against the closed list). */
+async function readServiceType(message: string, llm: CarolLLM) {
+  return parseServiceType(message) ?? (await llm.extract('service_type', message))?.service_type ?? null
+}
 
 /**
  * CONFIRM_ADDRESS: Show the customer's current address and ask if it's still correct.
@@ -28,24 +36,29 @@ export const handleConfirmAddress: StateHandler = async (message, context, _serv
     }
   }
 
-  // User responded: classify yes/no
-  const intent = await llm.classifyIntent(message, ['yes', 'no'])
+  // User responded: yes / no, or "that address is wrong"
+  const answer = await readYesNo(message, llm)
 
-  if (intent === 'yes') {
+  if (answer === null) {
+    return askAgain(context, 'CONFIRM_ADDRESS', await llm.generate('confirm_address', { address: context.cliente_endereco ?? '' }))
+  }
+
+  if (answer === 'yes') {
     return {
       nextState: 'ASK_SERVICE_TYPE',
       response: '',
       silent: true,
+      contextUpdates: { retry_count: 0 },
     }
   }
 
-  // User said no — go back to collect a new address
+  // User said no (or that the address is wrong) — go back to collect a new address
   const response = await llm.generate('ask_address_again', {})
 
   return {
     nextState: 'NEW_CUSTOMER_ADDRESS',
     response,
-    contextUpdates: { cliente_endereco: null },
+    contextUpdates: { cliente_endereco: null, retry_count: 0 },
   }
 }
 
@@ -63,27 +76,10 @@ export const handleAskServiceType: StateHandler = async (message, context, _serv
     }
   }
 
-  const extracted = await llm.extract('service_type', message)
-  const serviceType = extracted?.service_type ?? extracted?.value ?? null
+  const serviceType = await readServiceType(message, llm)
 
   if (!serviceType) {
-    const retries = (context.retry_count || 0) + 1
-
-    if (retries >= MAX_COLLECTION_RETRIES) {
-      const response = await llm.generate('ask_service_type', {})
-      return {
-        nextState: 'ASK_CALLBACK_TIME',
-        response: response + "\n\nI'm having trouble understanding. Would you like someone to call you back?",
-        contextUpdates: { retry_count: 0 },
-      }
-    }
-
-    const response = await llm.generate('ask_service_type', {})
-    return {
-      nextState: 'ASK_SERVICE_TYPE',
-      response,
-      contextUpdates: { retry_count: retries },
-    }
+    return askAgain(context, 'ASK_SERVICE_TYPE', await llm.generate('ask_service_type', {}))
   }
 
   const duration = getDurationForService(serviceType)
@@ -99,6 +95,7 @@ export const handleAskServiceType: StateHandler = async (message, context, _serv
       service_type: serviceType,
       duration_minutes: duration,
       selected_addons: [],
+      retry_count: 0,
     },
   }
 }
@@ -133,8 +130,19 @@ export const handleAskAddons: StateHandler = async (message, context, services, 
 
   // User responded — extract which add-ons they want
   const addonsListJson = JSON.stringify(addons.map(a => ({ codigo: a.codigo, nome: a.nome })))
-  const extracted = await llm.extract('addons_selection', message, { addons_list: addonsListJson })
-  const selectedCodigos: string[] = extracted?.selected_codigos ?? []
+  // "skip" / "no thanks" declines; anything else is up to the model, and only codes from the list count
+  const declined = parseYesNo(message) === 'no' || /\b(skip|none|nothing)\b/i.test(message)
+  const extracted = declined ? null : await llm.extract('addons_selection', message, { addons_list: addonsListJson })
+  const selectedCodigos: string[] = declined ? [] : extracted?.selected_codigos ?? []
+
+  // Not understood, or a bare "yes" that does not say which: ask again
+  if (!declined && (!extracted || selectedCodigos.length === 0)) {
+    return askAgain(
+      context,
+      'ASK_ADDONS',
+      await llm.generate('ask_addons', { addons_list: addonsList, service_type: context.service_type }),
+    )
+  }
 
   const selectedAddons = addons.filter(a => selectedCodigos.includes(a.codigo))
   const extraMinutes = selectedAddons.reduce((sum, a) => sum + a.minutos_adicionais, 0)
@@ -147,6 +155,7 @@ export const handleAskAddons: StateHandler = async (message, context, services, 
     contextUpdates: {
       selected_addons: selectedAddons,
       duration_minutes: baseMinutes + extraMinutes,
+      retry_count: 0,
     },
   }
 }
@@ -162,8 +171,7 @@ export const handleAskDate: StateHandler = async (message, context, services, ll
   // (e.g. "regular cleaning") and force them to repeat it.
   if (!context.service_type) {
     if (message && message.trim()) {
-      const extracted = await llm.extract('service_type', message)
-      const serviceType = extracted?.service_type ?? extracted?.value ?? null
+      const serviceType = await readServiceType(message, llm)
       if (serviceType) {
         // Delegate to the service-type handler by updating context and
         // continuing the booking chain. Use a silent transition so the next
@@ -193,10 +201,9 @@ export const handleAskDate: StateHandler = async (message, context, services, ll
 
   // If the user already supplied a date in this message, try to extract and validate it
   if (message && message.trim()) {
-    const extracted = await llm.extract('date', message)
-    const dateStr = extracted?.date ?? extracted?.value ?? null
+    const dateStr = validDate(await readDate(message, llm), todayNY(), message)
 
-    if (dateStr && isFutureDate(dateStr) && !isSunday(dateStr)) {
+    if (dateStr) {
       // Valid date provided inline — skip the prompt and go straight to availability check
       return {
         nextState: 'CHECK_AVAILABILITY',
@@ -222,45 +229,18 @@ export const handleAskDate: StateHandler = async (message, context, services, ll
  * Must be in the future and not a Sunday.
  */
 export const handleCollectDate: StateHandler = async (message, context, _services, llm) => {
-  const extracted = await llm.extract('date', message)
-  const dateStr = extracted?.date ?? extracted?.value ?? null
-
-  const dateRetries = (context.retry_count || 0) + 1
+  const today = todayNY()
+  const candidate = await readDate(message, llm)
+  const dateStr = validDate(candidate, today, message)
 
   if (!dateStr) {
-    if (dateRetries >= MAX_COLLECTION_RETRIES) {
-      return {
-        nextState: 'ASK_CALLBACK_TIME',
-        response: "I'm having trouble understanding the date. Would you like someone to call you back?",
-        contextUpdates: { retry_count: 0 },
-      }
-    }
-    const response = await llm.generate('invalid_date', {})
-    return { nextState: 'COLLECT_DATE', response, contextUpdates: { retry_count: dateRetries } }
-  }
-
-  if (!isFutureDate(dateStr)) {
-    if (dateRetries >= MAX_COLLECTION_RETRIES) {
-      return {
-        nextState: 'ASK_CALLBACK_TIME',
-        response: "I'm having trouble understanding the date. Would you like someone to call you back?",
-        contextUpdates: { retry_count: 0 },
-      }
-    }
-    const response = await llm.generate('date_in_past', {})
-    return { nextState: 'COLLECT_DATE', response, contextUpdates: { retry_count: dateRetries } }
-  }
-
-  if (isSunday(dateStr)) {
-    if (dateRetries >= MAX_COLLECTION_RETRIES) {
-      return {
-        nextState: 'ASK_CALLBACK_TIME',
-        response: "I'm having trouble understanding the date. Would you like someone to call you back?",
-        contextUpdates: { retry_count: 0 },
-      }
-    }
-    const response = await llm.generate('date_is_sunday', {})
-    return { nextState: 'COLLECT_DATE', response, contextUpdates: { retry_count: dateRetries } }
+    // Say why: a past date, a Sunday, or just not understood
+    const reply = !candidate
+      ? 'invalid_date'
+      : candidate <= today ? 'date_in_past'
+      : isSunday(candidate) ? 'date_is_sunday'
+      : 'invalid_date'
+    return askAgain(context, 'COLLECT_DATE', await llm.generate(reply, {}))
   }
 
   return {
@@ -269,6 +249,7 @@ export const handleCollectDate: StateHandler = async (message, context, _service
     silent: true,
     contextUpdates: {
       selected_date: dateStr,
+      retry_count: 0,
     },
   }
 }
@@ -378,51 +359,23 @@ export const handleCollectTime: StateHandler = async (message, context, _service
     }
   }
 
-  const extracted = await llm.extract('time', message)
-  const timeStr = extracted?.time ?? extracted?.value ?? null
-
-  if (!timeStr) {
-    const timeRetries = (context.retry_count || 0) + 1
-
-    if (timeRetries >= MAX_COLLECTION_RETRIES) {
-      return {
-        nextState: 'ASK_CALLBACK_TIME',
-        response: "I'm having trouble understanding the time. Would you like someone to call you back?",
-        contextUpdates: { retry_count: 0 },
-      }
-    }
-
-    const response = await llm.generate('invalid_time', { slots })
-    return { nextState: 'COLLECT_TIME', response, contextUpdates: { retry_count: timeRetries } }
+  let time = parseTime(message, slots)
+  // A time the customer asked for that is not open (so the reply can say so)
+  let asked: string | null = null
+  if (!time) {
+    const modelTime = parseClockTime(message) ?? (await llm.extract('time', message))?.time ?? null
+    const hhmm = modelTime && modelTime.length === 4 ? `0${modelTime}` : modelTime
+    // A time from the model only counts when it is one of the open slots
+    if (hhmm && slots.includes(hhmm)) time = hhmm
+    else asked = hhmm
   }
 
-  // Normalize to HH:MM for comparison
-  const normalizedTime = timeStr.length === 4 && !timeStr.includes(':')
-    ? `${timeStr.slice(0, 2)}:${timeStr.slice(2)}`
-    : timeStr
-
-  const isAvailable = slots.includes(normalizedTime)
-
-  if (!isAvailable) {
-    const unavailRetries = (context.retry_count || 0) + 1
-
-    if (unavailRetries >= MAX_COLLECTION_RETRIES) {
-      return {
-        nextState: 'ASK_CALLBACK_TIME',
-        response: "I'm having trouble finding the right time. Would you like someone to call you back?",
-        contextUpdates: { retry_count: 0 },
-      }
-    }
-
-    const response = await llm.generate('time_not_available', {
-      time: normalizedTime,
-      slots,
-    })
-    return {
-      nextState: 'COLLECT_TIME',
-      response,
-      contextUpdates: { retry_count: unavailRetries },
-    }
+  if (!time) {
+    return askAgain(
+      context,
+      'COLLECT_TIME',
+      asked ? await llm.generate('time_not_available', { time: asked, slots }) : await llm.generate('invalid_time', { slots }),
+    )
   }
 
   return {
@@ -430,7 +383,8 @@ export const handleCollectTime: StateHandler = async (message, context, _service
     response: '',
     silent: true,
     contextUpdates: {
-      selected_time: normalizedTime,
+      selected_time: time,
+      retry_count: 0,
     },
   }
 }
@@ -562,31 +516,29 @@ export const handleCreateBooking: StateHandler = async (_message, context, servi
 export const handleConfirmSummary: StateHandler = async (message, context, services, llm) => {
   if (!message) {
     // Silent entry — regenerate summary so user sees the confirmation prompt
-    const { cliente_telefone: phone, cliente_endereco: address, selected_date: date, selected_time: time } = context
-    if (!phone || !address || !date || !time) {
+    const response = await summaryReply(context, llm)
+    if (response === null) {
       return {
         nextState: 'ASK_DATE',
         response: await llm.generate('booking_error', {}),
         contextUpdates: { last_error: 'Missing summary fields' },
       }
     }
-    const service = context.service_type ?? 'regular'
-    const response = await llm.generate('confirm_summary', {
-      name: context.cliente_nome,
-      phone,
-      address,
-      date,
-      time,
-      service,
-      duration: context.duration_minutes ?? getDurationForService(service),
-    })
     return {
       nextState: 'CONFIRM_SUMMARY',
       response,
     }
   }
 
-  const intent = await llm.classifyIntent(message, ['yes', 'no', 'correction'])
+  const intent = await readYesNo(message, llm)
+
+  // Not understood: ask again. Nothing is confirmed or cancelled on a guess.
+  if (intent === null) {
+    const response = await summaryReply(context, llm)
+    return response === null
+      ? { nextState: 'ASK_DATE', response: await llm.generate('booking_error', {}), contextUpdates: { last_error: 'Missing summary fields' } }
+      : askAgain(context, 'CONFIRM_SUMMARY', response)
+  }
 
   if (intent === 'yes') {
     // Confirm the appointment
@@ -600,16 +552,14 @@ export const handleConfirmSummary: StateHandler = async (message, context, servi
 
     // Check if the user already stated their channel preference in the same message
     // e.g. "Yes, WhatsApp please" — avoid forcing them to repeat it
-    const prefExtracted = await llm.extract('preference', message)
-    const prefValue = prefExtracted?.canal ?? prefExtracted?.preference ?? prefExtracted?.value ?? null
-    const normalizedPref = normalizePreference(prefValue)
+    const channel = parseChannel(message)
 
-    if (normalizedPref) {
+    if (channel) {
       return {
         nextState: 'UPDATE_PREFERENCE',
         response: '',
         silent: true,
-        contextUpdates: { canal_preferencia: normalizedPref },
+        contextUpdates: { canal_preferencia: channel, retry_count: 0 },
       }
     }
 
@@ -619,6 +569,7 @@ export const handleConfirmSummary: StateHandler = async (message, context, servi
     return {
       nextState: 'COLLECT_PREFERENCE',
       response,
+      contextUpdates: { retry_count: 0 },
     }
   }
 
@@ -643,6 +594,7 @@ export const handleConfirmSummary: StateHandler = async (message, context, servi
         selected_date: null,
         selected_time: null,
         available_slots: null,
+        retry_count: 0,
       },
     }
   }
@@ -667,37 +619,35 @@ export const handleConfirmSummary: StateHandler = async (message, context, servi
       selected_date: null,
       selected_time: null,
       available_slots: null,
+      retry_count: 0,
     },
   }
+}
+
+/** The booking summary, or null when something it must show is missing. */
+async function summaryReply(context: SessionContext, llm: CarolLLM): Promise<string | null> {
+  const { cliente_telefone: phone, cliente_endereco: address, selected_date: date, selected_time: time } = context
+  if (!phone || !address || !date || !time) return null
+  const service = context.service_type ?? 'regular'
+  return llm.generate('confirm_summary', {
+    name: context.cliente_nome,
+    phone,
+    address,
+    date,
+    time,
+    service,
+    duration: context.duration_minutes ?? getDurationForService(service),
+  })
 }
 
 /**
  * COLLECT_PREFERENCE: Extract SMS or WhatsApp preference from the user's response.
  */
 export const handleCollectPreference: StateHandler = async (message, context, _services, llm) => {
-  const extracted = await llm.extract('preference', message)
-  const preference = extracted?.canal ?? extracted?.preference ?? extracted?.value ?? null
+  const channel = parseChannel(message) ?? (await llm.extract('preference', message))?.canal ?? null
 
-  const normalized = normalizePreference(preference)
-
-  if (!normalized) {
-    const retries = (context.retry_count || 0) + 1
-
-    if (retries >= MAX_COLLECTION_RETRIES) {
-      // Default to SMS and inform user
-      return {
-        nextState: 'UPDATE_PREFERENCE',
-        response: "I'll send the confirmation via SMS, okay? 😊",
-        contextUpdates: { canal_preferencia: 'sms', retry_count: 0 },
-      }
-    }
-
-    const response = await llm.generate('ask_preference_again', {})
-    return {
-      nextState: 'COLLECT_PREFERENCE',
-      response,
-      contextUpdates: { retry_count: retries },
-    }
+  if (!channel) {
+    return askAgain(context, 'COLLECT_PREFERENCE', await llm.generate('ask_preference_again', {}))
   }
 
   return {
@@ -705,7 +655,8 @@ export const handleCollectPreference: StateHandler = async (message, context, _s
     response: '',
     silent: true,
     contextUpdates: {
-      canal_preferencia: normalized,
+      canal_preferencia: channel,
+      retry_count: 0,
     },
   }
 }
@@ -751,20 +702,4 @@ export const handleUpdatePreference: StateHandler = async (_message, context, se
     nextState: 'DONE',
     response,
   }
-}
-
-// ─────────────────────────────────────────
-// Internal helpers
-// ─────────────────────────────────────────
-
-function normalizePreference(value: string | null): 'sms' | 'whatsapp' | null {
-  if (!value) return null
-  const lower = value.toLowerCase().trim()
-  if (lower.includes('whatsapp') || lower.includes('wpp') || lower.includes('whats') || lower.includes('zap')) {
-    return 'whatsapp'
-  }
-  if (lower.includes('sms') || lower.includes('text') || lower.includes('message') || lower.includes('texto')) {
-    return 'sms'
-  }
-  return null
 }

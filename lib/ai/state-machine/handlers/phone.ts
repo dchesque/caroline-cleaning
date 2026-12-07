@@ -3,6 +3,7 @@
 import type { StateHandler } from '../types'
 import { MAX_COLLECTION_RETRIES } from '../types'
 import { normalizePhone, formatPhone, extractPhoneFromText } from '../validators'
+import { askAgain, readYesNo } from './ask-again'
 
 /**
  * COLLECT_PHONE: Extract and validate a US phone number from the message.
@@ -22,7 +23,7 @@ export const handleCollectPhone: StateHandler = async (message, context, service
   const regexPhone = extractPhoneFromText(message)
   // Fall back to LLM only if regex found nothing
   const extracted = regexPhone ? null : await llm.extract('phone', message)
-  const raw = regexPhone ?? extracted?.phone ?? extracted?.value ?? null
+  const raw = regexPhone ?? extracted?.phone ?? null
 
   if (!raw) {
     const retries = (context.retry_count || 0) + 1
@@ -82,7 +83,12 @@ export const handleCollectPhone: StateHandler = async (message, context, service
  * CONFIRM_PHONE: User confirms or corrects the phone number.
  */
 export const handleConfirmPhone: StateHandler = async (message, context, services, llm) => {
-  const intent = await llm.classifyIntent(message, ['yes', 'no', 'correction'])
+  const intent = await readYesNo(message, llm)
+
+  // Not understood: confirm again, nothing else happens
+  if (intent === null) {
+    return askAgain(context, 'CONFIRM_PHONE', await llm.generate('confirm_phone', { phone: context.cliente_telefone ?? '' }))
+  }
 
   if (intent === 'yes') {
     // Proceed to lookup — silent transition, no user-facing message needed
@@ -90,12 +96,13 @@ export const handleConfirmPhone: StateHandler = async (message, context, service
       nextState: 'LOOKUP_CUSTOMER',
       response: '',
       silent: true,
+      contextUpdates: { retry_count: 0 },
     }
   }
 
   if (intent === 'correction') {
     const extracted = await llm.extract('phone', message)
-    const raw = extracted?.phone ?? extracted?.value ?? ''
+    const raw = extracted?.phone ?? ''
     const normalized = normalizePhone(String(raw))
 
     if (normalized) {

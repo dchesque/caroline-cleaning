@@ -1,6 +1,7 @@
 // lib/ai/state-machine/handlers/reschedule.ts
 
 import type { StateHandler } from '../types'
+import { askAgain, readYesNo } from './ask-again'
 import { logger } from '@/lib/logger'
 
 /**
@@ -9,34 +10,36 @@ import { logger } from '@/lib/logger'
  * If no → return to DETECT_INTENT.
  */
 export const handleConfirmReschedule: StateHandler = async (message, context, services, llm) => {
-  if (!message) {
-    // Silent entry — show the reschedule confirmation prompt
-    const appointment = (context.appointments ?? []).find(
-      (a: any) => a.id === context.target_appointment_id
-    )
+  const selected = (context.appointments ?? []).find(
+    (a: any) => a.id === context.target_appointment_id
+  )
 
-    if (!appointment) {
-      return {
-        nextState: 'SHOW_APPOINTMENTS',
-        response: await llm.generate('invalid_selection', {}),
-        contextUpdates: { target_appointment_id: null },
-      }
-    }
-
-    const response = await llm.generate('confirm_reschedule', {
-      date: appointment.date,
-      time: appointment.time,
-    })
-
+  if (!selected) {
     return {
-      nextState: 'CONFIRM_RESCHEDULE',
-      response,
+      nextState: 'SHOW_APPOINTMENTS',
+      response: await llm.generate('invalid_selection', {}),
+      contextUpdates: { target_appointment_id: null },
     }
   }
 
-  const intent = await llm.classifyIntent(message, ['yes', 'no'])
+  const confirmation = () => llm.generate('confirm_reschedule', { date: selected.date, time: selected.time })
 
-  if (intent === 'yes') {
+  if (!message) {
+    // Silent entry — show the reschedule confirmation prompt
+    return {
+      nextState: 'CONFIRM_RESCHEDULE',
+      response: await confirmation(),
+    }
+  }
+
+  const answer = await readYesNo(message, llm)
+
+  // Only a clear yes reschedules. Not understood (or "actually, ..."): ask again, nothing changes.
+  if (answer === null || answer === 'correction') {
+    return askAgain(context, 'CONFIRM_RESCHEDULE', await confirmation())
+  }
+
+  if (answer === 'yes') {
     // Cancel the old appointment first
     const appointmentId = context.target_appointment_id
     if (appointmentId) {
@@ -69,6 +72,7 @@ export const handleConfirmReschedule: StateHandler = async (message, context, se
         booking_id: null,
         booking_confirmed: false,
         service_type: serviceType,
+        retry_count: 0,
       },
     }
   }
@@ -81,6 +85,7 @@ export const handleConfirmReschedule: StateHandler = async (message, context, se
     response,
     contextUpdates: {
       target_appointment_id: null,
+      retry_count: 0,
     },
   }
 }

@@ -1,6 +1,9 @@
 // lib/ai/state-machine/handlers/cancel.ts
 
 import type { StateHandler } from '../types'
+import { parseIndex } from '../parsers'
+import { askAgain, readYesNo } from './ask-again'
+import { todayNY } from '@/lib/utils'
 
 /**
  * SHOW_APPOINTMENTS: Fetch future appointments and display a numbered list.
@@ -26,7 +29,7 @@ export const handleShowAppointments: StateHandler = async (_message, context, se
   }
 
   // Filter to future appointments that are not cancelled/completed
-  const now = new Date().toISOString().slice(0, 10)
+  const now = todayNY()
   const futureAppointments = history.appointments.filter(
     (a: any) => a.date >= now && !['cancelado', 'concluido', 'reagendado'].includes(a.status)
   )
@@ -41,23 +44,17 @@ export const handleShowAppointments: StateHandler = async (_message, context, se
     }
   }
 
-  // Build numbered list — hardcoded to prevent LLM hallucination of dates/types
-  const list = futureAppointments.map((a: any, i: number) => {
-    return `${i + 1}. ${a.date} at ${a.time} — ${a.service_type}`
-  }).join('\n')
-
-  const flowLabel = context.intent_flow === 'reschedule' ? 'reschedule' : 'cancel'
-
-  // Build response directly without LLM to guarantee real data is shown
-  const intro = `${context.cliente_nome ? context.cliente_nome + ', h' : 'H'}ere are your upcoming appointments:\n\n${list}`
-  const prompt = `\n\nWhich one would you like to ${flowLabel}?`
-  const response = intro + prompt
+  // The numbered list the customer answers is the same one `parseIndex` reads
+  const response = await llm.generate('show_appointments', {
+    appointments: futureAppointments.map((a: any) => ({ date: a.date, time: a.time, service: a.service_type })),
+  })
 
   return {
     nextState: 'SELECT_APPOINTMENT',
     response,
     contextUpdates: {
       appointments: futureAppointments,
+      retry_count: 0,
     },
   }
 }
@@ -76,48 +73,25 @@ export const handleSelectAppointment: StateHandler = async (message, context, _s
     }
   }
 
-  const extracted = await llm.extract('appointment_selection', message, {
-    appointments: appointments.map((a: any, i: number) => ({
-      number: i + 1,
-      id: a.id,
-      date: a.date,
-      time: a.time,
-      service_type: a.service_type,
-    })),
-  })
-
-  let selectedId: string | null = null
-
-  // Try to match by extracted number or id
-  if (extracted?.number) {
-    const idx = parseInt(String(extracted.number), 10) - 1
-    if (idx >= 0 && idx < appointments.length) {
-      selectedId = appointments[idx].id
-    }
-  } else if (extracted?.id) {
-    selectedId = extracted.id
-  } else if (extracted?.appointment_id) {
-    selectedId = extracted.appointment_id
+  // The row is always picked by position in OUR list; an id or date from the model is never used
+  let index = parseIndex(message, appointments.length)
+  if (index === null) {
+    const extracted = await llm.extract('appointment_selection', message, {
+      appointments: appointments.map((a: any, i: number) => ({
+        number: i + 1,
+        date: a.date,
+        time: a.time,
+        service_type: a.service_type,
+      })),
+    })
+    const n = extracted?.index
+    if (typeof n === 'number' && n >= 1 && n <= appointments.length) index = n - 1
   }
 
-  // Fallback: try parsing a simple number from the message
-  if (!selectedId) {
-    const numMatch = message.trim().match(/^(\d+)$/)
-    if (numMatch) {
-      const idx = parseInt(numMatch[1], 10) - 1
-      if (idx >= 0 && idx < appointments.length) {
-        selectedId = appointments[idx].id
-      }
-    }
+  if (index === null) {
+    return askAgain(context, 'SELECT_APPOINTMENT', await llm.generate('invalid_selection', {}))
   }
-
-  if (!selectedId) {
-    const response = await llm.generate('invalid_selection', {})
-    return {
-      nextState: 'SELECT_APPOINTMENT',
-      response,
-    }
-  }
+  const selectedId: string = appointments[index].id
 
   const flow = context.intent_flow ?? 'cancel'
 
@@ -128,6 +102,7 @@ export const handleSelectAppointment: StateHandler = async (message, context, _s
       silent: true,
       contextUpdates: {
         target_appointment_id: selectedId,
+        retry_count: 0,
       },
     }
   }
@@ -138,6 +113,7 @@ export const handleSelectAppointment: StateHandler = async (message, context, _s
     silent: true,
     contextUpdates: {
       target_appointment_id: selectedId,
+      retry_count: 0,
     },
   }
 }
@@ -155,37 +131,40 @@ export const handleConfirmCancelResponse: StateHandler = async (message, context
     }
   }
 
-  if (!message) {
-    // Silent entry — show the confirmation prompt
-    const appointment = (context.appointments ?? []).find(
-      (a: any) => a.id === context.target_appointment_id
-    )
-    if (!appointment) {
-      return {
-        nextState: 'SHOW_APPOINTMENTS',
-        response: await llm.generate('invalid_selection', {}),
-        contextUpdates: { target_appointment_id: null },
-      }
-    }
-
-    const response = await llm.generate('confirm_cancel', {
-      date: appointment.date,
-      time: appointment.time,
-    })
-
+  const appointment = (context.appointments ?? []).find(
+    (a: any) => a.id === context.target_appointment_id
+  )
+  if (!appointment) {
     return {
-      nextState: 'CONFIRM_CANCEL',
-      response,
+      nextState: 'SHOW_APPOINTMENTS',
+      response: await llm.generate('invalid_selection', {}),
+      contextUpdates: { target_appointment_id: null },
     }
   }
 
-  const intent = await llm.classifyIntent(message, ['yes', 'no'])
+  const confirmation = () => llm.generate('confirm_cancel', { date: appointment.date, time: appointment.time })
 
-  if (intent === 'yes') {
+  if (!message) {
+    // Silent entry — show the confirmation prompt
+    return {
+      nextState: 'CONFIRM_CANCEL',
+      response: await confirmation(),
+    }
+  }
+
+  const answer = await readYesNo(message, llm)
+
+  // Only a clear yes cancels. Not understood (or "actually, ..."): ask again, nothing changes.
+  if (answer === null || answer === 'correction') {
+    return askAgain(context, 'CONFIRM_CANCEL', await confirmation())
+  }
+
+  if (answer === 'yes') {
     return {
       nextState: 'CANCEL_APPOINTMENT',
       response: '',
       silent: true,
+      contextUpdates: { retry_count: 0 },
     }
   }
 
@@ -197,6 +176,7 @@ export const handleConfirmCancelResponse: StateHandler = async (message, context
     response,
     contextUpdates: {
       target_appointment_id: null,
+      retry_count: 0,
     },
   }
 }

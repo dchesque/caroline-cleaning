@@ -1,6 +1,8 @@
 // lib/ai/state-machine/handlers/guardrail.ts
 
 import type { StateHandler, CarolState, HandlerResult } from '../types'
+import { MAX_COLLECTION_RETRIES } from '../types'
+import { normalizePhone } from '../validators'
 import type { SessionContext } from '@/lib/services/carol-services'
 
 /**
@@ -120,7 +122,7 @@ export const handleGuardrail: StateHandler = async (_message, context, _services
   // Prevent self-loop and ping-pong
   if (returnState === 'GUARDRAIL' || returnState === 'DETECT_INTENT') {
     const guardrailRetries = (context._guardrail_retries || 0) + 1
-    if (guardrailRetries >= 3) {
+    if (guardrailRetries >= MAX_COLLECTION_RETRIES) {
       return {
         nextState: 'ASK_CALLBACK_TIME',
         response,
@@ -154,28 +156,22 @@ export const handleUpdateClientInfo: StateHandler = async (message, context, ser
     }
   }
 
-  // Use LLM to extract what field(s) to update
-  const extracted = await llm.extract('correction', updateRequest, {
-    current_name: context.cliente_nome,
-    current_address: context.cliente_endereco,
-    current_email: context.cliente_email,
-    current_zip: context.cliente_zip,
-  })
+  // The `client_update` prompt answers {"updates": {name, phone, address, email}}; the schema checked it
+  const extracted = await llm.extract('client_update', updateRequest)
+  const found = extracted?.updates ?? {}
 
   const updates: Record<string, any> = {}
 
-  if (extracted?.name) updates.nome = extracted.name
-  if (extracted?.address) updates.endereco_completo = extracted.address
-  if (extracted?.email) updates.email = extracted.email
-  if (extracted?.zip_code || extracted?.zip) updates.zip_code = extracted.zip_code ?? extracted.zip
-  if (extracted?.phone) updates.telefone = extracted.phone
-  if (extracted?.city) updates.cidade = extracted.city
-  if (extracted?.state) updates.estado = extracted.state
+  if (found.name) updates.nome = found.name
+  if (found.address) updates.endereco_completo = found.address
+  if (found.email) updates.email = found.email
+  const phone = found.phone ? normalizePhone(String(found.phone)) : null
+  if (phone) updates.telefone = phone
 
   if (Object.keys(updates).length === 0) {
     const retries = (context.retry_count || 0) + 1
 
-    if (retries >= 3) {
+    if (retries >= MAX_COLLECTION_RETRIES) {
       return {
         nextState: 'DETECT_INTENT',
         response: await llm.generate('ask_intent', { name: context.cliente_nome }),
@@ -198,7 +194,7 @@ export const handleUpdateClientInfo: StateHandler = async (message, context, ser
   if (updates.nome) contextUpdates.cliente_nome = updates.nome
   if (updates.endereco_completo) contextUpdates.cliente_endereco = updates.endereco_completo
   if (updates.email) contextUpdates.cliente_email = updates.email
-  if (updates.zip_code) contextUpdates.cliente_zip = updates.zip_code
+  if (updates.telefone) contextUpdates.cliente_telefone = updates.telefone
 
   const response = await llm.generate('info_updated', {
     fields: result.updated_fields.join(', '),
