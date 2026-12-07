@@ -87,6 +87,14 @@ export const TEMPLATES: Record<NotificationType, (data: NotificationData) => str
         `⏰ *Lembrete de Serviço (em 1h)!*\n\nServiço: ${data.service}\nHora: ${data.time}\nCliente: ${data.name}`
 };
 
+const CUSTOMER_NEEDS: Partial<Record<NotificationType, ('date' | 'time')[]>> = {
+    appointment_created: ['date', 'time'],
+    appointment_confirmed: ['date', 'time'],
+    appointment_cancelled: ['date', 'time'],
+    appointment_rescheduled: ['date', 'time'],
+    visit_reminder: ['time'],
+};
+
 /**
  * Gerencia o envio de notificações formatadas
  */
@@ -101,6 +109,13 @@ export async function notify(
     if (!templateFn) {
         logger.error(`[NOTIFICATION] Template não encontrado: ${type}`);
         return { success: false, error: 'Template not found' };
+    }
+
+    // Never send a customer text with a blank date or time.
+    const needs = CUSTOMER_NEEDS[type];
+    if (needs && (needs.includes('date') && !longDate(data.date) || needs.includes('time') && !clock12(data.time))) {
+        logger.error('[NOTIFICATION] Missing date/time for template', { type });
+        return { success: false, error: 'Missing date or time' };
     }
 
     const message = templateFn(data);

@@ -76,13 +76,16 @@ class WebhookService {
                 try {
                     const result = await notify(recipient, notificationType, {
                         name: data.client_name || data.nome,
-                        date: data.date || data.data,
-                        time: data.time_start || data.horario,
+                        date: data.date || data.data || data.new_date,
+                        time: data.time_start || data.horario || data.new_time,
                         service: data.service_type || data.tipo
                     }, data.canal_preferencia || 'sms') as any;
 
                     if (result.success) {
                         return { success: true, data: { channel: 'twilio', sid: result.messageSid } };
+                    }
+                    if (result.error === 'Missing date or time') {
+                        return { success: false, error: result.error };
                     }
                 } catch (e) {
                     logger.error(`[WebhookService] Erro Twilio para ${event}`, { error: e instanceof Error ? e.message : String(e) });

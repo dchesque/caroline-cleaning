@@ -56,93 +56,90 @@ export async function GET(request: NextRequest) {
             return NextResponse.json({ success: true, count: 0 });
         }
 
-        const stats = { sent_to_owner: 0, sent_to_client: 0, skipped: 0, record_failed: 0 };
+        const stats = { sent_to_owner: 0, sent_to_client: 0, skipped: 0, lookup_failed: 0, claim_failed: 0, claim_release_failed: 0 };
 
-        // Já registrado para esta visita e este destinatário? (em erro, assume que sim: melhor não enviar do que duplicar)
-        const alreadySent = async (appointmentId: unknown, template: string) => {
-            const { data, error: lookupError } = await supabase
+        // Claim-before-send: the notificacoes row is the lock. One SMS per visit and recipient.
+        const deliver = async (
+            appt: { id: unknown },
+            template: 'owner_reminder' | 'visit_reminder',
+            canal: 'whatsapp' | 'sms',
+            destinatario: string | undefined,
+            send: () => Promise<{ success?: boolean }>
+        ): Promise<boolean> => {
+            const { data: existing, error: lookupError } = await supabase
                 .from('notificacoes')
                 .select('id')
                 .eq('template', template)
-                .filter('dados->>appointment_id', 'eq', String(appointmentId))
+                .filter('dados->>appointment_id', 'eq', String(appt.id))
                 .maybeSingle();
             if (lookupError) {
-                logger.error('[cron/reminders] Duplicate lookup failed', { appointmentId, template, error: lookupError.message });
-                return true;
+                stats.lookup_failed++;
+                logger.error('[cron/reminders] Duplicate lookup failed', { appointmentId: appt.id, template, error: lookupError.message });
+                return false;
             }
-            return !!data;
-        };
+            if (existing) {
+                stats.skipped++;
+                return false;
+            }
 
-        const record = async (appt: { id: unknown }, template: string, canal: string, destinatario: string | undefined, result: any) => {
-            const { error: insertError } = await supabase.from('notificacoes').insert({
-                canal,
-                destinatario,
-                template,
-                dados: { appointment_id: appt.id, sid: result.messageSid, channel: result.channel },
-                status: 'sent',
-                enviado_em: new Date().toISOString()
-            });
-            if (insertError) {
-                stats.record_failed++;
-                logger.error('[cron/reminders] Failed to persist notification record', {
+            const { data: claim, error: claimError } = await supabase
+                .from('notificacoes')
+                .insert({
+                    canal,
+                    destinatario,
+                    template,
+                    dados: { appointment_id: appt.id, channel: canal },
+                    status: 'sent',
+                    enviado_em: new Date().toISOString()
+                })
+                .select('id')
+                .single();
+            if (claimError || !claim) {
+                stats.claim_failed++;
+                logger.error('[cron/reminders] Could not claim reminder, not sending', { appointmentId: appt.id, template, error: claimError?.message });
+                return false;
+            }
+
+            let ok = false;
+            try {
+                ok = !!(await send()).success;
+            } catch (sendError) {
+                logger.error('[cron/reminders] Send failed', {
                     appointmentId: appt.id,
                     template,
-                    error: insertError.message,
+                    error: sendError instanceof Error ? sendError.message : String(sendError),
                 });
             }
+            if (ok) return true;
+
+            // Send failed: release the claim so the next run retries.
+            const { error: releaseError } = await supabase.from('notificacoes').delete().eq('id', claim.id);
+            if (releaseError) {
+                stats.claim_release_failed++;
+                logger.error('[cron/reminders] Could not release claim', { appointmentId: appt.id, template, error: releaseError.message });
+            }
+            return false;
         };
 
         for (const appt of appointments) {
             const time = appt.horario_inicio.substring(0, 5);
 
-            // 3. Notificar Proprietário (WhatsApp)
-            if (await alreadySent(appt.id, 'owner_reminder')) {
-                stats.skipped++;
-            } else {
-                try {
-                    const ownerResult = await notifyOwner('owner_reminder', {
-                        name: appt.clientes?.nome,
-                        service: appt.tipo,
-                        time,
-                        appointment_id: appt.id
-                    });
+            // 3. Proprietário (WhatsApp)
+            if (await deliver(appt, 'owner_reminder', 'whatsapp', process.env.OWNER_PHONE_NUMBER, () =>
+                notifyOwner('owner_reminder', {
+                    name: appt.clientes?.nome,
+                    service: appt.tipo,
+                    time,
+                    appointment_id: appt.id
+                }))) stats.sent_to_owner++;
 
-                    if (ownerResult.success) {
-                        stats.sent_to_owner++;
-                        await record(appt, 'owner_reminder', 'whatsapp', process.env.OWNER_PHONE_NUMBER, ownerResult);
-                    }
-                } catch (sendError) {
-                    logger.error('[cron/reminders] Owner notification send failed', {
-                        appointmentId: appt.id,
-                        error: sendError instanceof Error ? sendError.message : String(sendError),
-                    });
-                }
-            }
-
-            // 4. Notificar Cliente (SMS)
+            // 4. Cliente (SMS)
             if (appt.clientes?.telefone) {
-                if (await alreadySent(appt.id, 'visit_reminder')) {
-                    stats.skipped++;
-                } else {
-                    try {
-                        const clientResult = await notify(appt.clientes.telefone, 'visit_reminder', {
-                            name: appt.clientes.nome,
-                            time
-                        });
-                        if (clientResult.success) {
-                            stats.sent_to_client++;
-                            await record(appt, 'visit_reminder', 'sms', appt.clientes.telefone, clientResult);
-                        }
-                    } catch (clientSendError) {
-                        logger.error('[cron/reminders] Client notification send failed', {
-                            appointmentId: appt.id,
-                            error: clientSendError instanceof Error ? clientSendError.message : String(clientSendError),
-                        });
-                    }
-                }
+                const phone: string = appt.clientes.telefone;
+                if (await deliver(appt, 'visit_reminder', 'sms', phone, () =>
+                    notify(phone, 'visit_reminder', { name: appt.clientes.nome, time }))) stats.sent_to_client++;
             }
         }
-
 
         return NextResponse.json({ success: true, stats });
 

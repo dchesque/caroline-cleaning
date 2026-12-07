@@ -1,5 +1,5 @@
 import { NextRequest } from 'next/server'
-import { reminderWindow, TEMPLATES } from '../notifications'
+import { notify, reminderWindow, TEMPLATES } from '../notifications'
 
 const mockSendSMS = jest.fn()
 jest.mock('../twilio', () => ({ sendSMS: (...a: unknown[]) => mockSendSMS(...a) }))
@@ -8,6 +8,10 @@ jest.mock('@/lib/logger', () => ({ logger: { info: jest.fn(), warn: jest.fn(), e
 let visits: any[] = []
 let notificacoes: any[] = []
 let filters: Record<string, unknown> = {}
+let seq = 0
+let failLookup = false
+let failInsert = false
+let failDelete = false
 jest.mock('@/lib/supabase/server', () => ({
   createAdminClient: () => ({
     from: (table: string) => {
@@ -29,15 +33,36 @@ jest.mock('@/lib/supabase/server', () => ({
       }
       let tpl = ''
       let id = ''
+      let delId: unknown
       const q: any = {
         select: () => q,
-        eq: (_c: string, v: string) => { tpl = v; return q },
+        eq: (c: string, v: string) => {
+          if (c === 'id') { delId = v; return q }
+          tpl = v; return q
+        },
         filter: (_c: string, _o: string, v: string) => { id = v; return q },
-        maybeSingle: async () => ({
-          data: notificacoes.find((n) => n.template === tpl && String(n.dados.appointment_id) === id) ?? null,
-          error: null,
-        }),
-        insert: async (row: any) => { notificacoes.push(row); return { error: null } },
+        maybeSingle: async () =>
+          failLookup
+            ? { data: null, error: { message: 'boom' } }
+            : { data: notificacoes.find((n) => n.template === tpl && String(n.dados.appointment_id) === id) ?? null, error: null },
+        insert: (row: any) => {
+          const r = { ...row, id: ++seq }
+          const ins: any = {
+            select: () => ins,
+            single: async () => {
+              if (failInsert) return { data: null, error: { message: 'boom' } }
+              notificacoes.push(r)
+              return { data: { id: r.id }, error: null }
+            },
+          }
+          return ins
+        },
+        delete: () => q,
+        then: (res: any) => {
+          if (failDelete) return res({ error: { message: 'boom' } })
+          notificacoes = notificacoes.filter((n) => n.id !== delId)
+          return res({ error: null })
+        },
       }
       return q
     },
@@ -57,7 +82,7 @@ const visit = (over: any = {}) => ({
 beforeEach(() => {
   process.env.CRON_SECRET = 'secret'
   process.env.OWNER_PHONE_NUMBER = '9195550199'
-  visits = []; notificacoes = []; filters = {}
+  visits = []; notificacoes = []; filters = {}; failLookup = failInsert = failDelete = false
   mockSendSMS.mockReset().mockResolvedValue({ success: true, messageSid: 'SM1' })
 })
 
@@ -86,12 +111,12 @@ describe('customer templates', () => {
 describe('cron reminders route', () => {
   it('skips cancelled visits', async () => {
     visits = [visit({ status: 'cancelado' })]
-    await call()
+    expect((await call()).status).toBe(200)
     expect(mockSendSMS).not.toHaveBeenCalled()
   })
   it('skips deslocamento visits', async () => {
     visits = [visit({ tipo: 'deslocamento' })]
-    await call()
+    expect((await call()).status).toBe(200)
     expect(mockSendSMS).not.toHaveBeenCalled()
   })
   it('second run sends nothing, to owner or customer', async () => {
@@ -101,5 +126,69 @@ describe('cron reminders route', () => {
     expect(notificacoes.map((n) => n.template).sort()).toEqual(['owner_reminder', 'visit_reminder'])
     await call()
     expect(mockSendSMS).toHaveBeenCalledTimes(2)
+  })
+  it('insert fails: no SMS is sent and it is counted', async () => {
+    visits = [visit()]
+    failInsert = true
+    const body = await (await call()).json()
+    expect(mockSendSMS).not.toHaveBeenCalled()
+    expect(body.stats.claim_failed).toBe(2)
+  })
+  it('SMS fails: the claim is removed so the next run retries', async () => {
+    visits = [visit()]
+    mockSendSMS.mockResolvedValue({ success: false, error: 'x' })
+    await call()
+    expect(notificacoes).toHaveLength(0)
+    mockSendSMS.mockResolvedValue({ success: true, messageSid: 'SM2' })
+    await call()
+    expect(notificacoes).toHaveLength(2)
+  })
+  it('claim removal fails: counted', async () => {
+    visits = [visit()]
+    mockSendSMS.mockResolvedValue({ success: false, error: 'x' })
+    failDelete = true
+    const body = await (await call()).json()
+    expect(body.stats.claim_release_failed).toBe(2)
+  })
+  it('failed lookup is counted apart from skipped', async () => {
+    visits = [visit()]
+    failLookup = true
+    const body = await (await call()).json()
+    expect(mockSendSMS).not.toHaveBeenCalled()
+    expect(body.stats).toMatchObject({ lookup_failed: 2, skipped: 0 })
+  })
+})
+
+describe('notify never sends a blank date or time', () => {
+  it.each(['appointment_created', 'appointment_confirmed', 'appointment_cancelled', 'appointment_rescheduled'] as const)(
+    '%s without date or time is not sent',
+    async (type) => {
+      const r = await notify('9195550100', type, { name: 'Ann Lee', time: '14:00' })
+      const r2 = await notify('9195550100', type, { name: 'Ann Lee', date: '2026-12-14' })
+      expect(r.success).toBe(false)
+      expect(r2.success).toBe(false)
+      expect(mockSendSMS).not.toHaveBeenCalled()
+    }
+  )
+  it('visit_reminder without time is not sent', async () => {
+    expect((await notify('9195550100', 'visit_reminder', { name: 'Ann' })).success).toBe(false)
+    expect(mockSendSMS).not.toHaveBeenCalled()
+  })
+})
+
+describe('WebhookService rescheduled', () => {
+  it('uses new_date and new_time', async () => {
+    const { notifyAppointmentRescheduled } = await import('../services/webhookService')
+    const r = await notifyAppointmentRescheduled({
+      client_name: 'Ann Lee', client_phone: '9195550100', new_date: '2026-12-14', new_time: '14:00',
+    })
+    expect(r.success).toBe(true)
+    expect(mockSendSMS.mock.calls[0][1]).toBe('Hi Ann, your cleaning has been moved to Monday, December 14 at 2:00 PM.')
+  })
+  it('without a date it sends nothing and returns a failure', async () => {
+    const { notifyAppointmentRescheduled } = await import('../services/webhookService')
+    const r = await notifyAppointmentRescheduled({ client_name: 'Ann Lee', client_phone: '9195550100', new_time: '14:00' })
+    expect(r.success).toBe(false)
+    expect(mockSendSMS).not.toHaveBeenCalled()
   })
 })
