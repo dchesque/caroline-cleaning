@@ -1,0 +1,206 @@
+// The browser sends the conversation context with every message, so the save
+// functions must revalidate it. Supabase, admin notifications and the model are mocked.
+
+import { defaultLeadContext, type LeadContext } from '@/types/lead-chat'
+
+type MockChoice = {
+  finish_reason: 'stop' | 'tool_calls'
+  message: { content: string | null; tool_calls?: Array<{ function: { name: string; arguments: string } }> }
+}
+
+const mockDb = {
+  existing: null as { id: string; status: string | null } | null,
+  lookups: [] as unknown[],
+  inserts: [] as Array<Record<string, unknown>>,
+  updates: [] as Array<Record<string, unknown>>,
+  llm: [] as MockChoice[],
+}
+
+jest.mock('@/lib/supabase/server', () => ({
+  createAdminClient: () => ({
+    from: () => ({
+      select: () => ({
+        eq: (_col: string, val: unknown) => ({
+          contains: (_c: string, zips: string[]) => ({
+            // 10001 is the "outside the service area" ZIP in these tests
+            limit: async () => ({ data: zips[0] === '10001' ? [] : [{ id: 'fake' }], error: null }),
+          }),
+          maybeSingle: async () => {
+            mockDb.lookups.push(val)
+            return { data: mockDb.existing, error: null }
+          },
+        }),
+      }),
+      insert: (row: Record<string, unknown>) => ({
+        select: () => ({
+          single: async () => {
+            mockDb.inserts.push(row)
+            return { data: { id: 'new-1' }, error: null }
+          },
+        }),
+      }),
+      update: (patch: Record<string, unknown>) => ({
+        eq: async () => {
+          mockDb.updates.push(patch)
+          return { error: null }
+        },
+      }),
+    }),
+  }),
+}))
+
+jest.mock('@/lib/services/evolutionService', () => ({ notifyAdmins: jest.fn() }))
+
+jest.mock('@/lib/tracking/server', () => ({
+  fireServerConversion: jest.fn(() => ({ eventId: 'mock-event', eventName: 'Lead' })),
+}))
+
+jest.mock('@/lib/env', () => ({ env: { defaultModel: 'mock-model' } }))
+
+jest.mock('@/lib/ai/openrouter', () => ({
+  openrouter: {
+    chat: {
+      completions: {
+        create: jest.fn(async () => ({ choices: [mockDb.llm.shift()], usage: {} })),
+      },
+    },
+  },
+}))
+
+import { processLeadMessage, saveLeadForTest, saveIncompleteLeadForTest } from '../lead-chat-agent'
+import { notifyAdmins } from '@/lib/services/evolutionService'
+
+const complete = (overrides: Partial<LeadContext> = {}): LeadContext => ({
+  ...defaultLeadContext(),
+  name: 'John Smith',
+  phone: '7045551234',
+  zip: '28202',
+  zipConfirmed: true,
+  address: '123 Main St',
+  ...overrides,
+})
+
+beforeEach(() => {
+  mockDb.existing = null
+  mockDb.lookups = []
+  mockDb.inserts = []
+  mockDb.updates = []
+  mockDb.llm = []
+  jest.mocked(notifyAdmins).mockClear()
+})
+
+describe('saveLead', () => {
+  it('refuses a forged zipConfirmed when the ZIP is not covered', async () => {
+    const result = await saveLeadForTest(complete({ zip: '10001', zipConfirmed: true }), 's1')
+    expect(result).toBeNull()
+    expect(mockDb.inserts).toHaveLength(0)
+    expect(notifyAdmins).not.toHaveBeenCalled()
+  })
+
+  it('does not announce a returning lead when the ZIP is not covered', async () => {
+    mockDb.existing = { id: 'old-1', status: 'lead' }
+    const result = await saveLeadForTest(complete({ zip: '10001', zipConfirmed: true }), 's1')
+    expect(result).toBeNull()
+    expect(notifyAdmins).not.toHaveBeenCalled()
+  })
+
+  it('stores the phone as 10 digits', async () => {
+    const result = await saveLeadForTest(complete({ phone: '+1 (704) 555-1234' }), 's1')
+    expect(result).toMatchObject({ id: 'new-1', isNew: true })
+    expect(mockDb.lookups).toEqual(['7045551234'])
+    expect(mockDb.inserts).toHaveLength(1)
+    expect(mockDb.inserts[0]).toMatchObject({ telefone: '7045551234', status: 'lead', origem: 'lead_chat' })
+  })
+
+  it('refuses a phone that does not normalise', async () => {
+    const result = await saveLeadForTest(complete({ phone: '704555123' }), 's1')
+    expect(result).toBeNull()
+    expect(mockDb.inserts).toHaveLength(0)
+    expect(notifyAdmins).not.toHaveBeenCalled()
+  })
+
+  it.each(['lead', 'contatado', 'retorno_futuro', 'descartado'])(
+    'notifies admins when an existing lead comes back (%s)',
+    async (status) => {
+      mockDb.existing = { id: 'old-1', status }
+      const result = await saveLeadForTest(complete(), 's1')
+      expect(result).toMatchObject({ id: 'old-1', isNew: false })
+      expect(notifyAdmins).toHaveBeenCalledTimes(1)
+      expect(notifyAdmins).toHaveBeenCalledWith(
+        'newLead',
+        expect.objectContaining({ source: 'Chat (returning lead)' }),
+      )
+      expect(mockDb.inserts).toHaveLength(0)
+      expect(mockDb.updates).toHaveLength(0)
+    },
+  )
+
+  it('does not notify again for an existing active client', async () => {
+    mockDb.existing = { id: 'old-2', status: 'ativo' }
+    const result = await saveLeadForTest(complete(), 's1')
+    expect(result).toMatchObject({ id: 'old-2', isNew: false })
+    expect(notifyAdmins).not.toHaveBeenCalled()
+    expect(mockDb.inserts).toHaveLength(0)
+    expect(mockDb.updates).toHaveLength(0)
+  })
+})
+
+describe('saveIncompleteLead', () => {
+  it('saves an incomplete lead after 5 failed attempts on one field', async () => {
+    const ctx = complete({
+      phone: '+1 (704) 555-1234',
+      zip: null,
+      zipConfirmed: false,
+      address: null,
+      attempts: { name: 0, phone: 5, zip: 0, address: 0 },
+    })
+    const result = await saveIncompleteLeadForTest(ctx)
+    expect(result).toEqual({ id: 'new-1' })
+    expect(mockDb.lookups).toEqual(['7045551234'])
+    expect(mockDb.inserts).toHaveLength(1)
+    expect(mockDb.inserts[0]).toMatchObject({ telefone: '7045551234', status: 'lead_incomplete' })
+  })
+
+  it('refuses a phone that does not normalise', async () => {
+    const result = await saveIncompleteLeadForTest(complete({ phone: '704555123', address: null }))
+    expect(result).toBeNull()
+    expect(mockDb.inserts).toHaveLength(0)
+    expect(notifyAdmins).not.toHaveBeenCalled()
+  })
+})
+
+describe('processLeadMessage when the save is refused', () => {
+  const forged = () => complete({ zip: '10001', zipConfirmed: true })
+  const saveCall: MockChoice = {
+    finish_reason: 'tool_calls',
+    message: {
+      content: null,
+      tool_calls: [{
+        function: {
+          name: 'save_lead',
+          arguments: JSON.stringify({ name: 'John Smith', phone: '7045551234', zip: '10001', address: '123 Main St' }),
+        },
+      }],
+    },
+  }
+
+  it('says it could not save when the model calls save_lead', async () => {
+    mockDb.llm = [saveCall]
+    const result = await processLeadMessage({ message: 'yes', sessionId: 's1', history: [], context: forged() })
+    expect(result.context.leadSaved).toBe(false)
+    expect(mockDb.inserts).toHaveLength(0)
+    expect(result.message).toMatch(/one more time|again|once more/)
+  })
+
+  it('says it could not save on the forced save too, instead of the goodbye text', async () => {
+    mockDb.llm = [
+      { finish_reason: 'stop', message: { content: "Thanks John! We'll be in touch soon." } },
+      saveCall,
+    ]
+    const result = await processLeadMessage({ message: 'yes', sessionId: 's1', history: [], context: forged() })
+    expect(result.context.leadSaved).toBe(false)
+    expect(mockDb.inserts).toHaveLength(0)
+    expect(result.message).not.toMatch(/in touch/)
+    expect(result.message).toMatch(/one more time|again|once more/)
+  })
+})

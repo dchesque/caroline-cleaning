@@ -505,14 +505,16 @@ interface SaveLeadResult {
   conversion?: ServerConversionResult
 }
 
+const RETURNING_LEAD_STATUSES = ['lead', 'contatado', 'retorno_futuro', 'descartado']
+
 async function saveLead(context: LeadContext, sessionId: string, browserContext?: BrowserContext): Promise<SaveLeadResult | null> {
   try {
     const supabase = createAdminClient()
-    const phone = (context.phone ?? '').replace(/\D/g, '')
+    const phone = normalizePhone(context.phone ?? '')
 
-    // Server-side format validation before touching the database
-    if (phone.length < 10 || phone.length > 11) {
-      logger.warn('[lead-chat] invalid phone length, aborting save', { phone })
+    // Server-side validation before touching the database: the context comes from the browser.
+    if (!phone) {
+      logger.warn('[lead-chat] phone does not normalise, aborting save')
       return null
     }
     if (!context.zip || !/^\d{5}$/.test(context.zip)) {
@@ -525,6 +527,11 @@ async function saveLead(context: LeadContext, sessionId: string, browserContext?
     }
     if (!context.address || context.address.trim().length < 5) {
       logger.warn('[lead-chat] invalid address, aborting save', { address: context.address })
+      return null
+    }
+    // zipConfirmed is a browser-supplied flag: ask the service area again.
+    if (!(await isZipCovered(context.zip))) {
+      logger.warn('[lead-chat] zip not covered at save time, aborting save')
       return null
     }
 
@@ -584,7 +591,16 @@ async function saveLead(context: LeadContext, sessionId: string, browserContext?
         })
         return { id: existingId, isNew: false, conversion }
       }
-      logger.info('[lead-chat] duplicate lead by phone', { phone })
+      // A lead the team already knows came back: tell them. Clients (ativo, …) are not leads.
+      const returningLead = RETURNING_LEAD_STATUSES.includes(existingStatus ?? '')
+      if (returningLead) {
+        void notifyAdmins('newLead', {
+          name: context.name,
+          phone,
+          source: 'Chat (returning lead)',
+        })
+      }
+      logger.info('[lead-chat] phone already on file', { id: existingId, status: existingStatus, returningLead })
       return { id: existingId, isNew: false }
     }
 
@@ -645,7 +661,11 @@ async function saveIncompleteLead(
   if (!context.name || !context.phone) return null
   try {
     const supabase = createAdminClient()
-    const phone = context.phone.replace(/\D/g, '')
+    const phone = normalizePhone(context.phone)
+    if (!phone) {
+      logger.warn('[lead-chat] phone does not normalise, incomplete lead not saved')
+      return null
+    }
 
     const { data: existing } = await supabase
       .from('clientes')
@@ -1147,6 +1167,17 @@ export async function processLeadMessage(req: LeadChatRequest): Promise<LeadChat
             duration_ms: 0,
           })
 
+          // Not saved: never let the model's goodbye text stand in for a confirmation.
+          if (!result) {
+            return {
+              message: pickRandom(SAVE_ERROR_MESSAGES),
+              context: updatedContext,
+              timestamp,
+              llmCalls,
+              toolCalls,
+            }
+          }
+
           if (result) {
             updatedContext.leadSaved = true
             updatedContext.leadId = result.id
@@ -1220,3 +1251,5 @@ export const incrementAttemptsForTest = incrementAttempts
 export const reconcileToolArgsForTest = reconcileToolArgs
 export const nextFieldKeyForTest = nextFieldKey
 export const isClosingSignalForTest = isClosingSignalText
+export const saveLeadForTest = saveLead
+export const saveIncompleteLeadForTest = saveIncompleteLead
