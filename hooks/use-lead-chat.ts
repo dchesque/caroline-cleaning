@@ -44,6 +44,15 @@ export function readStoredLeadSessionForTest(
   }
 }
 
+// Messages -> API history: drops system, synthetic and failed messages, caps each
+// item at the server limit (2000 chars) and the list at the last 40.
+export function buildLeadHistoryForTest(messages: ChatMessage[]) {
+  return messages
+    .filter((m) => m.role !== 'system' && m.status !== 'error' && !m.id.startsWith(SYNTHETIC_ID_PREFIX))
+    .map((m) => ({ role: m.role as 'user' | 'assistant', content: m.content.slice(0, 2000) }))
+    .slice(-MAX_HISTORY)
+}
+
 function safeSession(): Storage | null {
   try {
     return typeof window === 'undefined' ? null : window.sessionStorage
@@ -82,6 +91,15 @@ export function useLeadChat() {
       setContext(restored.context)
       return
     }
+
+    // Rejected or missing session: drop the old entries so visitor data does not linger.
+    try {
+      const oldId = storage?.getItem(LEAD_SESSION_KEY)
+      if (oldId) {
+        storage?.removeItem(LEAD_HISTORY_KEY(oldId))
+        storage?.removeItem(LEAD_CONTEXT_KEY(oldId))
+      }
+    } catch {}
 
     const newId = nanoid(16)
     setSessionId(newId)
@@ -126,7 +144,7 @@ export function useLeadChat() {
 
       // Prevent duplicate messages (user double-tapping send button or rapid retries)
       const lastMessage = messages[messages.length - 1]
-      if (lastMessage?.role === 'user' && lastMessage?.content === trimmed) {
+      if (lastMessage?.role === 'user' && lastMessage.status !== 'error' && lastMessage.content === trimmed) {
         console.warn('[use-lead-chat] Duplicate message ignored', { content: trimmed })
         return
       }
@@ -146,10 +164,7 @@ export function useLeadChat() {
 
       // Build history for API: exclude system messages and synthetic client-generated
       // messages (e.g. the hardcoded greeting) that were never part of an LLM exchange.
-      const historyForApi = messages
-        .filter((m) => m.role !== 'system' && !m.id.startsWith(SYNTHETIC_ID_PREFIX))
-        .map((m) => ({ role: m.role as 'user' | 'assistant', content: m.content }))
-        .slice(-MAX_HISTORY)
+      const historyForApi = buildLeadHistoryForTest(messages)
 
       try {
         // Debug: Log the context being sent to server
@@ -246,6 +261,7 @@ export function useLeadChat() {
 
         // Auto-close after the farewell is on screen (3 s to read it)
         if (data.context?.shouldCloseChat && mountedRef.current) {
+          clearTimeout(closeTimerRef.current)
           closeTimerRef.current = setTimeout(() => {
             window.dispatchEvent(new CustomEvent('close-chat'))
           }, 3000)
