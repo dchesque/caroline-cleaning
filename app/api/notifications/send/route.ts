@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createClient, requireAdmin } from '@/lib/supabase/server'
+import { createAdminClient, requireAdmin } from '@/lib/supabase/server'
 import { timingSafeEqual } from 'crypto'
 import { logger } from '@/lib/logger'
 
@@ -23,8 +23,6 @@ export async function POST(request: NextRequest) {
     const authHeader = request.headers.get('authorization') || ''
     const hasValidToken = verifyInternalToken(authHeader)
 
-    const supabase = await createClient()
-
     if (!hasValidToken) {
         // Fall back to session-based admin auth
         if (!(await requireAdmin())) {
@@ -33,6 +31,8 @@ export async function POST(request: NextRequest) {
     }
 
     try {
+        // Authenticated above (bearer or admin session): service role from here on
+        const supabase = createAdminClient()
         const payload: NotificationPayload = await request.json()
 
         const { channel, recipient, template, data } = payload

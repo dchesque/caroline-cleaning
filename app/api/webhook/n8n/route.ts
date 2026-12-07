@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createClient } from '@/lib/supabase/server'
+import { createAdminClient } from '@/lib/supabase/server'
 import { timingSafeEqual } from 'crypto'
 import { logger } from '@/lib/logger'
 
@@ -37,14 +37,11 @@ function verifyAuth(request: NextRequest): boolean {
     if (secretBuffer.length !== expectedBuffer.length) return false
     if (!timingSafeEqual(secretBuffer, expectedBuffer)) return false
 
-    // Replay protection: reject requests older than 5 minutes
-    if (timestamp) {
-        const requestTime = new Date(timestamp).getTime()
-        const now = Date.now()
-        if (isNaN(requestTime) || Math.abs(now - requestTime) > 5 * 60 * 1000) {
-            logger.warn('[webhook/n8n] Request rejected: timestamp outside window')
-            return false
-        }
+    // Replay protection: timestamp is mandatory and must be within 5 minutes
+    const requestTime = new Date(timestamp).getTime()
+    if (!timestamp || isNaN(requestTime) || Math.abs(Date.now() - requestTime) > 5 * 60 * 1000) {
+        logger.warn('[webhook/n8n] Request rejected: missing or out-of-window timestamp')
+        return false
     }
 
     return true
@@ -62,7 +59,7 @@ export async function POST(request: NextRequest) {
         }
 
         const payload: IncomingWebhookPayload = await request.json()
-        const supabase = await createClient()
+        const supabase = createAdminClient()
 
         logger.info(`[Webhook N8N] Evento recebido: ${payload.event}`)
 
@@ -180,14 +177,18 @@ async function handleClientUpdate(supabase: any, data: any) {
         )
     }
 
-    const { error } = await supabase
+    const { data: updated, error } = await supabase
         .from('clientes')
         .update(sanitizedUpdates)
         .eq('id', client_id)
+        .select('id')
 
     if (error) {
         logger.error('[Webhook N8N] Erro ao atualizar cliente', { error: error instanceof Error ? error.message : String(error) })
         return NextResponse.json({ error: 'Failed to update client' }, { status: 500 })
+    }
+    if (!updated?.length) {
+        return NextResponse.json({ error: 'Client not found' }, { status: 404 })
     }
 
     return NextResponse.json({ success: true })
@@ -218,14 +219,18 @@ async function handleAppointmentUpdate(supabase: any, data: any) {
         )
     }
 
-    const { error } = await supabase
+    const { data: updated, error } = await supabase
         .from('agendamentos')
         .update(sanitizedUpdates)
         .eq('id', appointment_id)
+        .select('id')
 
     if (error) {
         logger.error('[Webhook N8N] Erro ao atualizar agendamento', { error: error instanceof Error ? error.message : String(error) })
         return NextResponse.json({ error: 'Failed to update appointment' }, { status: 500 })
+    }
+    if (!updated?.length) {
+        return NextResponse.json({ error: 'Appointment not found' }, { status: 404 })
     }
 
     return NextResponse.json({ success: true })
