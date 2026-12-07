@@ -6,16 +6,7 @@ import { logger } from '@/lib/logger';
 import { checkRateLimit, getClientIp, RATE_LIMITS } from '@/lib/rate-limit';
 import { recordTrackingEvent } from '@/lib/tracking/meta-capi';
 import type { UserData, CustomData } from '@/lib/tracking/types';
-
-interface EventPayload {
-    event_name: string;
-    event_id: string;
-    event_time?: number;
-    event_source_url?: string;
-    user_data?: UserData;
-    custom_data?: CustomData;
-    action_source?: string;
-}
+import { TrackingEventSchema, parseJson } from '@/lib/validation/schemas';
 
 export async function POST(request: NextRequest) {
     // Server-to-server bypass of rate limit via internal bearer token
@@ -43,15 +34,12 @@ export async function POST(request: NextRequest) {
     }
 
     try {
-        const body: EventPayload = await request.json();
-        const { event_name, event_id, user_data, custom_data } = body;
-
-        if (!event_name || !event_id) {
-            return NextResponse.json(
-                { error: 'event_name and event_id are required' },
-                { status: 400 }
-            );
+        const parsed = await parseJson(request, TrackingEventSchema, 10_000);
+        if (!parsed.ok) {
+            return NextResponse.json({ error: parsed.error }, { status: parsed.status });
         }
+        const body = parsed.data;
+        const { event_name, event_id } = body;
 
         const clientIp = getClientIp(request);
         const userAgent = request.headers.get('user-agent') || '';
@@ -63,8 +51,8 @@ export async function POST(request: NextRequest) {
             eventTime: body.event_time,
             eventSourceUrl: body.event_source_url,
             actionSource: body.action_source,
-            userData: user_data,
-            customData: custom_data,
+            userData: body.user_data as UserData | undefined,
+            customData: body.custom_data as CustomData | undefined,
             clientIp,
             userAgent,
             referrer,

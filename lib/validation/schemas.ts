@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import type { TrackingEventName } from '@/lib/tracking/types'
 
 export const BrowserContextSchema = z.object({
     fbc: z.string().max(500).optional(),
@@ -52,6 +53,25 @@ export const CarolActionsSchema = z.object({
     action: CarolActionType,
     session_id: z.string().min(1).max(100),
     params: z.record(z.string(), z.unknown()).optional().default({}),
+})
+
+// The ten literals are tied to TrackingEventName by `satisfies`; the exhaustive check below catches a missing one.
+const TRACKING_EVENT_NAMES = [
+    'PageView', 'InitiateChat', 'Lead', 'CompleteRegistration', 'Schedule',
+    'Contact', 'ClickToCall', 'ClickToWhatsApp', 'ViewContent', 'Search',
+] as const satisfies readonly TrackingEventName[]
+type _AllEventNamesListed = TrackingEventName extends (typeof TRACKING_EVENT_NAMES)[number] ? true : never
+const _allEventNamesListed: _AllEventNamesListed = true
+void _allEventNamesListed
+
+export const TrackingEventSchema = z.object({
+    event_name: z.enum(TRACKING_EVENT_NAMES),
+    event_id: z.string().min(1).max(100),
+    event_time: z.number().int().positive().optional(),
+    event_source_url: z.string().max(2000).optional(),
+    action_source: z.string().max(50).optional(),
+    user_data: z.record(z.string(), z.unknown()).optional(),
+    custom_data: z.record(z.string(), z.unknown()).optional(),
 })
 
 export async function parseJson<T>(
