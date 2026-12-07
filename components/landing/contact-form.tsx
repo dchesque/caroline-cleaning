@@ -36,7 +36,9 @@ export function ContactForm() {
 
     const formatPhone = (value: string) => {
         // Remove tudo que não é número
-        const numbers = value.replace(/\D/g, '')
+        let numbers = value.replace(/\D/g, '')
+        // Pasted +1 / 1XXXXXXXXXX: drop the country code instead of cutting the last digit
+        if (numbers.length > 10 && numbers.startsWith('1')) numbers = numbers.slice(1)
 
         // Formatar como (XXX) XXX-XXXX
         if (numbers.length <= 3) return numbers

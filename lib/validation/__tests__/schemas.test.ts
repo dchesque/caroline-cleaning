@@ -75,4 +75,13 @@ describe('ContactRequestSchema', () => {
         expect(r.success).toBe(false)
         expect(r.error?.issues[0].message).toBe('Please enter a valid 10-digit phone number')
     })
+
+    it.each(['+1 (803) 792-1351', '18037921351'])('tira o código do país de %s', (telefone) => {
+        expect(ContactRequestSchema.parse({ nome: 'Ana', telefone }).telefone).toBe('8037921351')
+    })
+
+    it('rejeita telefone vazio e acima do tamanho máximo', () => {
+        expect(ContactRequestSchema.safeParse({ nome: 'Ana', telefone: '' }).success).toBe(false)
+        expect(ContactRequestSchema.safeParse({ nome: 'Ana', telefone: '8'.repeat(31) }).success).toBe(false)
+    })
 })
