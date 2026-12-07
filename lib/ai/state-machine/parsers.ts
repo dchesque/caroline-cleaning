@@ -292,3 +292,9 @@ export function parseChannel(text: string): 'sms' | 'whatsapp' | null {
   if (whatsapp === sms) return null
   return whatsapp ? 'whatsapp' : 'sms'
 }
+
+/** '9:00' / '09:00' / '09:00:00' -> '09:00'; anything else (model output like '2pm') -> null. */
+export function normalizeClock(text: string | null | undefined): string | null {
+  const m = /^(\d{1,2}):(\d{2})(?::\d{2})?$/.exec((text ?? '').trim())
+  return m && +m[1] <= 23 && +m[2] <= 59 ? `${pad(+m[1])}:${m[2]}` : null
+}

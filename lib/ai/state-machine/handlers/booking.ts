@@ -3,7 +3,7 @@
 import type { StateHandler, SessionContext } from '../types'
 import type { CarolLLM } from '../../llm'
 import { isSunday, getDurationForService } from '../validators'
-import { parseChannel, parseClockTime, parseServiceType, parseTime, parseYesNo, validDate } from '../parsers'
+import { normalizeClock, parseChannel, parseClockTime, parseServiceType, parseTime, parseYesNo, validDate } from '../parsers'
 import { askAgain, readDate, readYesNo } from './ask-again'
 import { fireServerConversion } from '@/lib/tracking/server'
 import { todayNY } from '@/lib/utils'
@@ -17,18 +17,18 @@ async function readServiceType(message: string, llm: CarolLLM) {
  * CONFIRM_ADDRESS: Show the customer's current address and ask if it's still correct.
  */
 export const handleConfirmAddress: StateHandler = async (message, context, _services, llm) => {
+  const address = context.cliente_endereco
+  // No address on file: collect one instead of asking to confirm nothing
+  if (!address) {
+    return {
+      nextState: 'NEW_CUSTOMER_ADDRESS',
+      response: await llm.generate('need_address', {}),
+    }
+  }
+
   // First visit (silent entry): show address and ask for confirmation
   if (!message) {
-    // No address on file: collect one instead of asking to confirm nothing
-    if (!context.cliente_endereco) {
-      return {
-        nextState: 'NEW_CUSTOMER_ADDRESS',
-        response: await llm.generate('ask_address_again', {}),
-      }
-    }
-    const response = await llm.generate('confirm_address', {
-      address: context.cliente_endereco,
-    })
+    const response = await llm.generate('confirm_address', { address })
 
     return {
       nextState: 'CONFIRM_ADDRESS',
@@ -40,7 +40,7 @@ export const handleConfirmAddress: StateHandler = async (message, context, _serv
   const answer = await readYesNo(message, llm)
 
   if (answer === null) {
-    return askAgain(context, 'CONFIRM_ADDRESS', await llm.generate('confirm_address', { address: context.cliente_endereco ?? '' }))
+    return askAgain(context, 'CONFIRM_ADDRESS', await llm.generate('confirm_address', { address }))
   }
 
   if (answer === 'yes') {
@@ -117,12 +117,12 @@ export const handleAskAddons: StateHandler = async (message, context, services, 
     }
   }
 
-  const addonsList = addons.map(a => `• ${a.nome}${a.descricao ? ` — ${a.descricao}` : ''}`).join('\n')
+  const addonsToShow = addons.map(a => ({ name: a.nome, description: a.descricao }))
 
   // Silent/empty entry — show add-ons menu
   if (!message || !message.trim()) {
     const response = await llm.generate('ask_addons', {
-      addons_list: addonsList,
+      addons: addonsToShow,
       service_type: context.service_type,
     })
     return { nextState: 'ASK_ADDONS', response }
@@ -140,7 +140,7 @@ export const handleAskAddons: StateHandler = async (message, context, services, 
     return askAgain(
       context,
       'ASK_ADDONS',
-      await llm.generate('ask_addons', { addons_list: addonsList, service_type: context.service_type }),
+      await llm.generate('ask_addons', { addons: addonsToShow, service_type: context.service_type }),
     )
   }
 
@@ -257,14 +257,14 @@ export const handleCollectDate: StateHandler = async (message, context, _service
 /**
  * CHECK_AVAILABILITY: Query available slots for the selected date. Silent handler.
  */
-export const handleCheckAvailability: StateHandler = async (_message, context, services, _llm) => {
+export const handleCheckAvailability: StateHandler = async (_message, context, services, llm) => {
   const date = context.selected_date
   const duration = context.duration_minutes ?? getDurationForService(context.service_type ?? 'regular')
 
   if (!date) {
     return {
       nextState: 'COLLECT_DATE',
-      response: 'I need a date first. What day works for you?',
+      response: await llm.generate('ask_date', {}),
     }
   }
 
@@ -274,7 +274,7 @@ export const handleCheckAvailability: StateHandler = async (_message, context, s
   } catch {
     return {
       nextState: 'COLLECT_DATE',
-      response: "I had trouble checking availability. Let's try a different date — what day works for you?",
+      response: await llm.generate('availability_error', {}),
     }
   }
 
@@ -363,8 +363,7 @@ export const handleCollectTime: StateHandler = async (message, context, _service
   // A time the customer asked for that is not open (so the reply can say so)
   let asked: string | null = null
   if (!time) {
-    const modelTime = parseClockTime(message) ?? (await llm.extract('time', message))?.time ?? null
-    const hhmm = modelTime && modelTime.length === 4 ? `0${modelTime}` : modelTime
+    const hhmm = normalizeClock(parseClockTime(message) ?? (await llm.extract('time', message))?.time ?? null)
     // A time from the model only counts when it is one of the open slots
     if (hhmm && slots.includes(hhmm)) time = hhmm
     else asked = hhmm
@@ -429,10 +428,7 @@ export const handleCreateBooking: StateHandler = async (_message, context, servi
   })
 
   if (result.status === 'conflict') {
-    const response = await llm.generate('booking_conflict', {
-      time: context.selected_time,
-      slots: result.suggested_times ?? [],
-    })
+    const response = await llm.generate('booking_conflict', { time: context.selected_time })
     return {
       nextState: 'COLLECT_TIME',
       response,

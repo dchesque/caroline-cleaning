@@ -1,6 +1,6 @@
 import {
   parseYesNo, parseDate, mentionedWeekday, validDate, parseTime, parseIndex,
-  parseServiceType, parseChannel, parseClockTime,
+  parseServiceType, parseChannel, parseClockTime, normalizeClock,
 } from '../parsers'
 
 const T = '2026-12-07' // Monday
@@ -105,4 +105,9 @@ describe('parseServiceType / parseChannel', () => {
     expect(parseChannel('text me')).toBe('sms')
     expect(parseChannel('sms or whatsapp')).toBeNull()
   })
+})
+
+describe('normalizeClock', () => {
+  it.each([['9:00', '09:00'], ['09:00', '09:00'], ['14:00:00', '14:00']])('%s', (a, b) => expect(normalizeClock(a)).toBe(b))
+  it.each(['2pm', '25:00', '10:75', '', null, undefined])('%s is not a clock time', v => expect(normalizeClock(v)).toBeNull())
 })

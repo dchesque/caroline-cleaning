@@ -2,7 +2,6 @@
 
 import type { StateHandler, CarolState, HandlerResult } from '../types'
 import { MAX_COLLECTION_RETRIES } from '../types'
-import { normalizePhone } from '../validators'
 import type { SessionContext } from '@/lib/services/carol-services'
 
 /**
@@ -165,8 +164,7 @@ export const handleUpdateClientInfo: StateHandler = async (message, context, ser
   if (found.name) updates.nome = found.name
   if (found.address) updates.endereco_completo = found.address
   if (found.email) updates.email = found.email
-  const phone = found.phone ? normalizePhone(String(found.phone)) : null
-  if (phone) updates.telefone = phone
+  // A phone change is an identity change: not done in chat
 
   if (Object.keys(updates).length === 0) {
     const retries = (context.retry_count || 0) + 1
@@ -187,18 +185,31 @@ export const handleUpdateClientInfo: StateHandler = async (message, context, ser
     }
   }
 
-  const result = await services.updateLead(context.cliente_id, updates)
+  let result
+  try {
+    result = await services.updateLead(context.cliente_id, updates)
+  } catch {
+    result = null
+  }
+
+  // Only what was really written is confirmed, named in English (never a column name)
+  const labels: Record<string, string> = { nome: 'name', endereco_completo: 'address', email: 'email' }
+  const written = result?.status === 'updated' ? result.updated_fields.filter(f => f in labels) : []
+  if (written.length === 0) {
+    return {
+      nextState: 'DETECT_INTENT',
+      response: await llm.generate('update_failed', {}),
+      contextUpdates: { update_request: null },
+    }
+  }
 
   // Reflect changes in context
   const contextUpdates: Record<string, any> = { update_request: null }
-  if (updates.nome) contextUpdates.cliente_nome = updates.nome
-  if (updates.endereco_completo) contextUpdates.cliente_endereco = updates.endereco_completo
-  if (updates.email) contextUpdates.cliente_email = updates.email
-  if (updates.telefone) contextUpdates.cliente_telefone = updates.telefone
+  if (written.includes('nome')) contextUpdates.cliente_nome = updates.nome
+  if (written.includes('endereco_completo')) contextUpdates.cliente_endereco = updates.endereco_completo
+  if (written.includes('email')) contextUpdates.cliente_email = updates.email
 
-  const response = await llm.generate('info_updated', {
-    fields: result.updated_fields.join(', '),
-  })
+  const response = await llm.generate('info_updated', { fields: written.map(f => labels[f]) })
 
   return {
     nextState: 'DETECT_INTENT',

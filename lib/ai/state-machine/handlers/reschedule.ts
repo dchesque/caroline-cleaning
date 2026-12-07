@@ -49,7 +49,7 @@ export const handleConfirmReschedule: StateHandler = async (message, context, se
         logger.error('[reschedule] Failed to cancel old appointment', { error: cancelError instanceof Error ? cancelError.message : String(cancelError) })
         return {
           nextState: 'DONE',
-          response: 'There was an issue cancelling the previous appointment. Please contact us directly.',
+          response: await llm.generate('reschedule_cancel_failed', {}),
         }
       }
     }

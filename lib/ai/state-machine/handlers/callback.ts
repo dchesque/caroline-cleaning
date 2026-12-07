@@ -28,7 +28,7 @@ export const handleScheduleCallback: StateHandler = async (message, context, ser
     // not swallowed by ASK_CALLBACK_TIME which only generates a prompt.
     return {
       nextState: 'SCHEDULE_CALLBACK',
-      response: "I couldn't understand the time. Can you provide it in a format like '2:00 PM' or '14:00'?",
+      response: await llm.generate('ask_callback_time_again', {}),
       contextUpdates: { _callback_retries: (context._callback_retries || 0) + 1 },
     }
   }

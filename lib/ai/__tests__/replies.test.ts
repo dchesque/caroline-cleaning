@@ -7,6 +7,43 @@ describe('formatters', () => {
     expect(formatTime12('09:30')).toBe('9:30 AM')
     expect(formatTime12('00:15')).toBe('12:15 AM')
     expect(formatTime12('12:00')).toBe('12:00 PM')
+    expect(formatTime12('09:30:00')).toBe('9:30 AM')
+  })
+
+  it('formatTime12 returns an empty string for anything that is not a time', () => {
+    for (const bad of ['2pm', '25:00', '14:75', '', 'noon', 'NaN:undefined']) expect(formatTime12(bad)).toBe('')
+  })
+})
+
+describe('duration wording', () => {
+  const line = (duration: number) => REPLIES.confirm_summary({
+    name: null, phone: '7045551234', address: 'A', service: 'regular', date: '2026-12-14', time: '14:00', duration,
+  }).split('\n')[1]
+  it.each([
+    [120, 'about 2 hours'], [140, 'about 2 hours 20 minutes'], [135, 'about 2 hours 15 minutes'],
+    [45, 'about 45 minutes'], [60, 'about 1 hour'],
+  ])('%i minutes', (mins, text) => expect(line(mins)).toBe(`• Service: Regular cleaning (${text})`))
+})
+
+describe('details', () => {
+  it('booking_conflict names no other times', () => {
+    expect(REPLIES.booking_conflict({ time: '10:00' })).toBe('Sorry, 10:00 AM was just taken. Which other time or date works for you?')
+  })
+  it('callback_scheduled: a time, or the customer words, never a bad time', () => {
+    expect(REPLIES.callback_scheduled({ name: null, time: '14:00' })).toBe('Done! Someone from our team will call you around 2:00 PM.')
+    expect(REPLIES.callback_scheduled({ name: null, time: '25:00' })).not.toMatch(/around/)
+    expect(REPLIES.callback_scheduled({ name: null, time: 'after lunch' })).toContain('"after lunch"')
+  })
+  it('zip_not_covered caps the list at 8', () => {
+    const cities = Array.from({ length: 9 }, (_, i) => `City${i + 1} NC`)
+    const text = REPLIES.zip_not_covered({ name: null, cities })
+    expect(text).toContain('City8 NC, and nearby areas')
+    expect(text).not.toContain('City9')
+    expect(REPLIES.zip_not_covered({ name: null, cities: cities.slice(0, 2) })).toContain('City1 NC, City2 NC.')
+  })
+  it('a name with spaces around it is trimmed', () => {
+    expect(REPLIES.greet_returning({ name: '  John Smith ' })).toBe('Hi, John, welcome back! How can I help you today?')
+    expect(REPLIES.greet_returning({ name: '   ' })).toBe('Hi, welcome back! How can I help you today?')
   })
 })
 
@@ -83,15 +120,18 @@ const SAMPLE: { [K in ReplyKey]: Parameters<(typeof REPLIES)[K]>[0] } = {
   explain_first_visit: { name: 'John Smith' }, explain_first_visit_returning: { name: 'John Smith' },
   ask_visit_preferences: { name: 'John Smith' }, ask_address_again: {},
   ask_zip: { address: '123 Main St' },
-  zip_not_covered: { name: 'John Smith', cities: ['Charlotte, NC', 'Fort Mill, SC'] },
+  ask_phone_lookup: {}, ask_correct_phone: {}, callback_offer: {}, callback_offer_for: { item: 'ZIP code' },
+  ask_callback_time_again: {}, availability_error: {}, need_zip: {}, zip_check_error: {},
+  reschedule_cancel_failed: {}, anything_else: {}, update_failed: {},
+  zip_not_covered: { name: 'John Smith', cities: ['Charlotte NC', 'Fort Mill SC'] },
   confirm_address: { address: '123 Main St, Fort Mill, SC 29708' },
   ask_service_type: {},
-  ask_addons: { addons_list: '• Inside oven\n• Inside fridge', service_type: 'deep' },
+  ask_addons: { addons: [{ name: 'Inside oven', description: 'Deep oven clean' }, { name: 'Inside fridge', description: null }], service_type: 'deep' },
   ask_date: {}, invalid_date: {}, date_is_sunday: {}, date_in_past: {},
   ask_time: { date: '2026-12-14', slots: ['10:00', '14:00'] },
   invalid_time: { slots: ['10:00', '14:00'] },
   time_not_available: { time: '15:00', slots: ['10:00', '14:00'] },
-  booking_conflict: { time: '14:00', slots: ['10:00', '15:30'] },
+  booking_conflict: { time: '14:00' },
   need_address: {}, booking_error: {},
   no_slots_alternatives: { date: '2026-12-14', alternatives: [{ date: '2026-12-15', slots: ['09:00'] }] },
   no_slots_at_all: {},
@@ -109,7 +149,7 @@ const SAMPLE: { [K in ReplyKey]: Parameters<(typeof REPLIES)[K]>[0] } = {
   ask_callback_time: {}, callback_need_phone: {}, callback_error: {},
   callback_scheduled: { name: 'John Smith', time: '14:00' },
   ask_pet_info: {}, pet_info_saved: {}, ask_allergy_info: {}, allergy_info_saved: {},
-  ask_update_details: {}, info_updated: { fields: 'phone, address' },
+  ask_update_details: {}, info_updated: { fields: ['name', 'address'] },
   deflect_price: {}, guardrail: {}, goodbye: { name: 'John Smith' },
 }
 
@@ -128,5 +168,18 @@ describe('every reply', () => {
 
   it('reads well (snapshot)', () => {
     expect(rendered).toMatchSnapshot()
+  })
+
+  it('reads well with no name, empty lists and odd inputs (snapshot)', () => {
+    expect({
+      greet_no_name: REPLIES.greet_returning({ name: null }),
+      done_booking_no_name: REPLIES.done_booking({ name: null, ...VISIT }),
+      no_upcoming_no_name: REPLIES.no_upcoming_appointments({ name: null }),
+      zip_no_cities: REPLIES.zip_not_covered({ name: null, cities: [] }),
+      zip_many_cities: REPLIES.zip_not_covered({ name: 'John', cities: Array.from({ length: 10 }, (_, i) => `City${i + 1} NC`) }),
+      summary_odd_duration: REPLIES.confirm_summary({ ...(SAMPLE.confirm_summary), duration: 140 }),
+      callback_free_text: REPLIES.callback_scheduled({ name: null, time: 'after lunch' }),
+      info_updated_three: REPLIES.info_updated({ fields: ['name', 'address', 'email'] }),
+    }).toMatchSnapshot()
   })
 })

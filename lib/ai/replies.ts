@@ -18,9 +18,11 @@ export function formatDateLong(iso: string): string {
   return `${WEEKDAYS[weekday]}, ${MONTHS[m - 1]} ${d}`
 }
 
-/** 'HH:MM' (24h, seconds tolerated) -> '2:00 PM'. */
+/** 'HH:MM' or 'HH:MM:SS' (24h) -> '2:00 PM'. Anything else is not a time: ''. */
 export function formatTime12(hhmm: string): string {
-  const [h, m] = hhmm.split(':').map(Number)
+  const parts = /^(\d{1,2}):(\d{2})(?::\d{2})?$/.exec(hhmm)
+  if (!parts || +parts[1] > 23 || +parts[2] > 59) return ''
+  const [h, m] = [+parts[1], +parts[2]]
   return `${h % 12 === 0 ? 12 : h % 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`
 }
 
@@ -36,17 +38,28 @@ const SERVICE_NAMES: Record<string, string> = {
 const serviceName = (code: string | null): string => (code && SERVICE_NAMES[code]) || 'Cleaning'
 
 /** ', John' when the name is known, '' otherwise. */
-const comma = (name: string | null): string => (name ? `, ${name.split(' ')[0]}` : '')
+const firstName = (name: string | null): string => (name ?? '').trim().split(/\s+/)[0]
+const comma = (name: string | null): string => (firstName(name) ? `, ${firstName(name)}` : '')
 
 const times = (slots: string[]): string => slots.map(formatTime12).join(', ')
+
+const joinAnd = (items: string[]): string =>
+  items.length <= 2 ? items.join(' and ') : `${items.slice(0, -1).join(', ')}, and ${items[items.length - 1]}`
 
 const joinOr = (items: string[]): string =>
   items.length <= 2 ? items.join(' or ') : `${items.slice(0, -1).join(', ')}, or ${items[items.length - 1]}`
 
-const hours = (minutes: number): string => {
-  const h = minutes / 60
-  return h === 1 ? '1 hour' : `${h} hours`
+/** 120 -> '2 hours', 140 -> '2 hours 20 minutes', 45 -> '45 minutes' */
+const duration = (total: number): string => {
+  const mins = Math.round(total)
+  const h = Math.floor(mins / 60)
+  const m = mins % 60
+  const hPart = h === 0 ? '' : h === 1 ? '1 hour' : `${h} hours`
+  const mPart = m === 0 ? '' : m === 1 ? '1 minute' : `${m} minutes`
+  return [hPart, mPart].filter(Boolean).join(' ')
 }
+
+const MAX_CITIES = 8
 
 type NoData = Record<string, never>
 type Named = { name: string | null }
@@ -54,6 +67,8 @@ type Visit = { date: string; time: string }
 
 export const REPLIES = {
   // ── Phone and identity ──
+  ask_phone_lookup: (_: NoData) => 'Could you share your phone number so I can pull up your account? 😊',
+  ask_correct_phone: (_: NoData) => 'No problem! What is the correct phone number? 😊',
   ask_phone: (_: NoData) =>
     'Hi, I\'m Carol from Chesque Premium Cleaning! To get started, could you share your phone number with me?',
   ask_phone_retry: (_: NoData) =>
@@ -83,15 +98,17 @@ export const REPLIES = {
   ask_zip: (d: { address: string }) =>
     `Thanks! I still need the ZIP code for ${d.address}. What is it?`,
   zip_not_covered: (d: Named & { cities: string[] }) =>
-    `I'm sorry${comma(d.name)}, we don't cover your area yet.${d.cities.length ? ` We currently serve ${d.cities.join(', ')}.` : ''}`,
+    `I'm sorry${comma(d.name)}, we don't cover your area yet.${d.cities.length ? ` We currently serve ${d.cities.slice(0, MAX_CITIES).join(', ')}${d.cities.length > MAX_CITIES ? ', and nearby areas' : ''}.` : ''}`,
   confirm_address: (d: { address: string }) =>
     `Is ${d.address} still the right address for your visit?`,
 
   // ── Booking ──
   ask_service_type: (_: NoData) =>
     'Which service would you like: Regular cleaning, Deep cleaning, Move-in/move-out cleaning, or a free estimate visit?',
-  ask_addons: (d: { addons_list: string; service_type: string | null }) =>
-    `Would you like to add anything to your ${serviceName(d.service_type).toLowerCase()}?\n${d.addons_list}\nYou can pick one or more, or say skip.`,
+  ask_addons: (d: { addons: { name: string; description: string | null }[]; service_type: string | null }) =>
+    `Would you like to add anything to your ${serviceName(d.service_type).toLowerCase()}?\n` +
+    d.addons.map(a => `• ${a.name}${a.description ? ` — ${a.description}` : ''}`).join('\n') +
+    '\nYou can pick one or more, or say skip.',
   ask_date: (_: NoData) => 'What date works best for you?',
   invalid_date: (_: NoData) =>
     "I couldn't understand that date. Could you try again, like \"next Friday\" or 12/14?",
@@ -103,8 +120,8 @@ export const REPLIES = {
     `I didn't catch the time. These are open: ${times(d.slots)}. Which one works for you?`,
   time_not_available: (d: { time: string; slots: string[] }) =>
     `${formatTime12(d.time)} is not open that day. I can do ${joinOr(d.slots.map(formatTime12))}. Which one works?`,
-  booking_conflict: (d: { time: string; slots: string[] }) =>
-    `Sorry, ${formatTime12(d.time)} was just taken.${d.slots.length ? ` I can still do ${joinOr(d.slots.map(formatTime12))}.` : ''} Which other time or date works for you?`,
+  booking_conflict: (d: { time: string }) =>
+    `Sorry, ${formatTime12(d.time)} was just taken. Which other time or date works for you?`,
   need_address: (_: NoData) =>
     'I need your address before I can schedule. What is the full address, including the ZIP code?',
   booking_error: (_: NoData) =>
@@ -120,7 +137,7 @@ export const REPLIES = {
     date: string; time: string; duration: number
   }) =>
     `Here's what I have${comma(d.name)}:\n` +
-    `• Service: ${serviceName(d.service)} (about ${hours(d.duration)})\n` +
+    `• Service: ${serviceName(d.service)} (about ${duration(d.duration)})\n` +
     `• Date: ${formatDateLong(d.date)}\n` +
     `• Time: ${formatTime12(d.time)}\n` +
     `• Address: ${d.address}\n` +
@@ -138,7 +155,7 @@ export const REPLIES = {
 
   // ── Cancel and reschedule ──
   no_upcoming_appointments: (d: Named) =>
-    `${d.name ? `${d.name.split(' ')[0]}, you` : 'You'} have no upcoming visits. Would you like to schedule one?`,
+    `${firstName(d.name) ? `${firstName(d.name)}, you` : 'You'} have no upcoming visits. Would you like to schedule one?`,
   show_appointments: (d: { appointments: { date: string; time: string; service: string }[] }) =>
     'Here are your upcoming visits:\n' +
     d.appointments.map((a, i) => `${i + 1}. ${formatDateLong(a.date)} at ${formatTime12(a.time)} — ${serviceName(a.service)}`).join('\n') +
@@ -166,8 +183,10 @@ export const REPLIES = {
     'I need a phone number to schedule the call back. What is the best number?',
   callback_error: (_: NoData) =>
     'Sorry, I could not schedule the call back. Could you try again in a moment?',
-  callback_scheduled: (d: Named & { time: string }) =>
-    `Done${comma(d.name)}! Someone from our team will call you around ${/^\d{1,2}:\d{2}$/.test(d.time) ? formatTime12(d.time) : d.time}.`,
+  callback_scheduled: (d: Named & { time: string }) => {
+    const clock = formatTime12(d.time)
+    return `Done${comma(d.name)}! Someone from our team will call you ${clock ? `around ${clock}` : `back (you said: "${d.time}")`}.`
+  },
 
   // ── Extra info ──
   ask_pet_info: (_: NoData) => 'Tell me about your pets: how many, what kind, and anything we should know?',
@@ -177,9 +196,26 @@ export const REPLIES = {
   allergy_info_saved: (_: NoData) =>
     "Got it, I saved that. We'll be careful with the cleaning products.",
   ask_update_details: (_: NoData) =>
-    'What would you like to update: your name, phone, address or email?',
-  info_updated: (d: { fields: string }) =>
-    d.fields ? `Done, I updated your ${d.fields}.` : 'Done, your information is updated.',
+    'What would you like to update: your name, address or email?',
+  info_updated: (d: { fields: string[] }) => `Done, I updated your ${joinAnd(d.fields)}.`,
+  update_failed: (_: NoData) =>
+    "Sorry, I couldn't save that. Would you like to try again, or have someone from our team call you back?",
+
+  // ── Not understood / errors ──
+  callback_offer: (_: NoData) => "I'm having trouble understanding. Would you like someone to call you back?",
+  callback_offer_for: (d: { item: 'name' | 'address' | 'ZIP code' }) =>
+    `I'm having trouble capturing your ${d.item}. Would you like someone to call you back?`,
+  ask_callback_time_again: (_: NoData) =>
+    "I couldn't understand the time. Can you provide it in a format like '2:00 PM' or '14:00'?",
+  availability_error: (_: NoData) =>
+    "I had trouble checking availability. Let's try a different date. What day works for you?",
+  need_zip: (_: NoData) =>
+    'I need your ZIP code to check if we serve your area. Could you share your address with ZIP?',
+  zip_check_error: (_: NoData) =>
+    'I had trouble checking your area. Could you confirm your address with ZIP code?',
+  reschedule_cancel_failed: (_: NoData) =>
+    "Sorry, I had trouble changing your previous visit. Please contact us directly.",
+  anything_else: (_: NoData) => 'Is there anything else I can help you with?',
 
   // ── Deflections ──
   deflect_price: (_: NoData) =>

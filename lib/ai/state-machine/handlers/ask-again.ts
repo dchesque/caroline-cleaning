@@ -4,6 +4,7 @@
 
 import type { CarolState, HandlerResult, SessionContext } from '../types'
 import { MAX_COLLECTION_RETRIES } from '../types'
+import { REPLIES } from '../../replies'
 import type { CarolLLM } from '../../llm'
 import { parseDate, parseYesNo } from '../parsers'
 import { todayNY } from '@/lib/utils'
@@ -13,7 +14,7 @@ export function askAgain(context: SessionContext, state: CarolState, question: s
   if (retries >= MAX_COLLECTION_RETRIES) {
     return {
       nextState: 'ASK_CALLBACK_TIME',
-      response: "I'm having trouble understanding. Would you like someone to call you back?",
+      response: REPLIES.callback_offer({}),
       contextUpdates: { retry_count: 0 },
     }
   }

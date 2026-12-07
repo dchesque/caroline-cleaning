@@ -14,7 +14,7 @@ export const handleCollectPhone: StateHandler = async (message, context, service
   if (!message || !message.trim()) {
     return {
       nextState: 'COLLECT_PHONE',
-      response: 'Could you share your phone number so I can pull up your account? 😊',
+      response: await llm.generate('ask_phone_lookup', {}),
       contextUpdates: { retry_count: 0 },
     }
   }
@@ -37,7 +37,6 @@ export const handleCollectPhone: StateHandler = async (message, context, service
       }
     }
 
-    // LLM with user message context: can acknowledge what user said + ask for phone
     const response = await llm.generate('ask_phone_retry', {})
     return {
       nextState: 'COLLECT_PHONE',
@@ -54,7 +53,7 @@ export const handleCollectPhone: StateHandler = async (message, context, service
     if (retries >= MAX_COLLECTION_RETRIES) {
       return {
         nextState: 'ASK_CALLBACK_TIME',
-        response: "I wasn't able to capture your number. Would you like us to call you instead?",
+        response: await llm.generate('max_retries_phone', {}),
         contextUpdates: { retry_count: retries },
       }
     }
@@ -68,10 +67,9 @@ export const handleCollectPhone: StateHandler = async (message, context, service
   }
 
   const formatted = formatPhone(normalized)
-  // Hardcoded: critical step — must reliably show the number to confirm
   return {
     nextState: 'CONFIRM_PHONE',
-    response: `Just to confirm: your number is ${formatted}, correct?`,
+    response: await llm.generate('confirm_phone', { phone: formatted }),
     contextUpdates: {
       cliente_telefone: normalized,
       retry_count: 0,
@@ -83,11 +81,16 @@ export const handleCollectPhone: StateHandler = async (message, context, service
  * CONFIRM_PHONE: User confirms or corrects the phone number.
  */
 export const handleConfirmPhone: StateHandler = async (message, context, services, llm) => {
+  const phone = context.cliente_telefone
+  if (!phone) {
+    return { nextState: 'COLLECT_PHONE', response: await llm.generate('ask_phone_lookup', {}) }
+  }
+
   const intent = await readYesNo(message, llm)
 
   // Not understood: confirm again, nothing else happens
   if (intent === null) {
-    return askAgain(context, 'CONFIRM_PHONE', await llm.generate('confirm_phone', { phone: context.cliente_telefone ?? '' }))
+    return askAgain(context, 'CONFIRM_PHONE', await llm.generate('confirm_phone', { phone }))
   }
 
   if (intent === 'yes') {
@@ -118,7 +121,7 @@ export const handleConfirmPhone: StateHandler = async (message, context, service
     // Could not extract a correction — ask again
     return {
       nextState: 'COLLECT_PHONE',
-      response: "I couldn't catch the new number. Could you type it again? e.g. (704) 555-1234",
+      response: await llm.generate('invalid_phone', {}),
       contextUpdates: { cliente_telefone: null },
     }
   }
@@ -126,7 +129,7 @@ export const handleConfirmPhone: StateHandler = async (message, context, service
   // intent === 'no' — start over
   return {
     nextState: 'COLLECT_PHONE',
-    response: 'No problem! What is the correct phone number? 😊',
+    response: await llm.generate('ask_correct_phone', {}),
     contextUpdates: { cliente_telefone: null, retry_count: 0 },
   }
 }
@@ -142,7 +145,7 @@ export const handleLookupCustomer: StateHandler = async (_message, context, serv
     // Guard: shouldn't reach here without a phone — restart collection
     return {
       nextState: 'COLLECT_PHONE',
-      response: "I need your phone number to continue. What's your number?",
+      response: await llm.generate('ask_phone_retry', {}),
     }
   }
 

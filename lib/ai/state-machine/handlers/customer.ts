@@ -22,7 +22,7 @@ export const handleNewCustomerName: StateHandler = async (message, context, _ser
     if (retries >= MAX_COLLECTION_RETRIES) {
       return {
         nextState: 'ASK_CALLBACK_TIME',
-        response: "I'm having trouble capturing your name. Would you like someone to call you back?",
+        response: await llm.generate('callback_offer_for', { item: 'name' }),
         contextUpdates: { retry_count: 0 },
       }
     }
@@ -114,7 +114,7 @@ export const handleNewCustomerAddress: StateHandler = async (message, context, _
     if (retries >= MAX_COLLECTION_RETRIES) {
       return {
         nextState: 'ASK_CALLBACK_TIME',
-        response: "I'm having trouble capturing your address. Would you like someone to call you back?",
+        response: await llm.generate('callback_offer_for', { item: 'address' }),
         contextUpdates: { retry_count: 0 },
       }
     }
@@ -135,7 +135,7 @@ export const handleNewCustomerAddress: StateHandler = async (message, context, _
     if (retries >= MAX_COLLECTION_RETRIES) {
       return {
         nextState: 'ASK_CALLBACK_TIME',
-        response: "I'm having trouble capturing your ZIP code. Would you like someone to call you back?",
+        response: await llm.generate('callback_offer_for', { item: 'ZIP code' }),
         contextUpdates: { cliente_endereco: address, retry_count: 0 },
       }
     }
@@ -161,12 +161,12 @@ export const handleNewCustomerAddress: StateHandler = async (message, context, _
 /**
  * CHECK_ZIP: Verify service area coverage. Silent handler.
  */
-export const handleCheckZip: StateHandler = async (_message, context, services, _llm) => {
+export const handleCheckZip: StateHandler = async (_message, context, services, llm) => {
   const zip = context.cliente_zip
   if (!zip) {
     return {
       nextState: 'NEW_CUSTOMER_ADDRESS',
-      response: 'I need your ZIP code to check if we serve your area. Could you share your address with ZIP?',
+      response: await llm.generate('need_zip', {}),
     }
   }
 
@@ -176,7 +176,7 @@ export const handleCheckZip: StateHandler = async (_message, context, services, 
   } catch {
     return {
       nextState: 'NEW_CUSTOMER_ADDRESS',
-      response: "I had trouble checking your area. Could you confirm your address with ZIP code?",
+      response: await llm.generate('zip_check_error', {}),
     }
   }
 
@@ -218,7 +218,7 @@ export const handleZipNotCovered: StateHandler = async (_message, context, servi
   const cities = await getServiceAreaCities()
   const response = await llm.generate('zip_not_covered', {
     name: context.cliente_nome,
-    cities: [...cities.nc.map(c => `${c}, NC`), ...cities.sc.map(c => `${c}, SC`)],
+    cities: [...cities.nc.map(c => `${c} NC`), ...cities.sc.map(c => `${c} SC`)],
   })
 
   return {
@@ -339,7 +339,7 @@ export const handleDetectIntent: StateHandler = async (message, context, _servic
     const response = await llm.generate('ask_intent', { name: context.cliente_nome })
     return {
       nextState: 'ASK_CALLBACK_TIME',
-      response: response + "\n\nI'm having trouble understanding. Would you like someone to call you back?",
+      response: `${response}\n\n${await llm.generate('callback_offer', {})}`,
       contextUpdates: { intent_retry_count: 0 },
     }
   }

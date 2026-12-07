@@ -1,7 +1,25 @@
 // lib/ai/state-machine/handlers/faq.ts
 
 import type { StateHandler } from '../types'
+import type { CarolServices } from '@/lib/services/carol-services'
 import { logger } from '@/lib/logger'
+
+/** True only when there is a client and `updateLead` reports 'updated' with at least one field written. */
+async function saveLeadFields(
+  services: CarolServices,
+  clientId: string | null,
+  updates: Parameters<CarolServices['updateLead']>[1],
+  what: string,
+): Promise<boolean> {
+  if (!clientId) return false
+  try {
+    const result = await services.updateLead(clientId, updates)
+    return result.status === 'updated' && result.updated_fields.length > 0
+  } catch (err) {
+    logger.error(`[faq] Failed to save ${what}`, { error: err instanceof Error ? err.message : String(err) })
+    return false
+  }
+}
 
 /**
  * FAQ_RESPONSE: Answer a FAQ using llm.generateFaq() with business info.
@@ -18,7 +36,7 @@ export const handleFaqResponse: StateHandler = async (_message, context, service
 
   return {
     nextState: 'DETECT_INTENT',
-    response: response + '\n\nIs there anything else I can help you with?',
+    response: `${response}\n\n${await llm.generate('anything_else', {})}`,
     contextUpdates: {
       faq_question: null,
     },
@@ -53,20 +71,13 @@ export const handleSavePetInfo: StateHandler = async (message, context, services
   const extracted = await llm.extract('pet_info', message)
   const petDetails = extracted?.pets ?? extracted?.details ?? message.trim()
 
-  // Update customer record if we have a client_id
-  if (context.cliente_id) {
-    try {
-      await services.updateLead(context.cliente_id, {
-        tem_pets: 'true',
-        pets_detalhes: petDetails,
-      })
-    } catch (err) {
-      logger.error('[faq] Failed to save pet info', { error: err instanceof Error ? err.message : String(err) })
-      return {
-        nextState: 'DETECT_INTENT',
-        response: 'There was an issue saving the information. Please try again later.',
-      }
-    }
+  // "Saved" is only said when the record was really updated
+  const saved = await saveLeadFields(services, context.cliente_id, {
+    tem_pets: 'true',
+    pets_detalhes: petDetails,
+  }, 'pet info')
+  if (!saved) {
+    return { nextState: 'DETECT_INTENT', response: await llm.generate('update_failed', {}) }
   }
 
   const response = await llm.generate('pet_info_saved', {})
@@ -102,19 +113,11 @@ export const handleSaveAllergyInfo: StateHandler = async (message, context, serv
   const extracted = await llm.extract('allergy_info', message)
   const allergyDetails = extracted?.allergies ?? extracted?.details ?? message.trim()
 
-  // Update customer record if we have a client_id
-  if (context.cliente_id) {
-    try {
-      await services.updateLead(context.cliente_id, {
-        notas: `Allergies: ${allergyDetails}`,
-      })
-    } catch (err) {
-      logger.error('[faq] Failed to save allergy info', { error: err instanceof Error ? err.message : String(err) })
-      return {
-        nextState: 'DETECT_INTENT',
-        response: 'There was an issue saving the information. Please try again later.',
-      }
-    }
+  const saved = await saveLeadFields(services, context.cliente_id, {
+    notas: `Allergies: ${allergyDetails}`,
+  }, 'allergy info')
+  if (!saved) {
+    return { nextState: 'DETECT_INTENT', response: await llm.generate('update_failed', {}) }
   }
 
   const response = await llm.generate('allergy_info_saved', {})

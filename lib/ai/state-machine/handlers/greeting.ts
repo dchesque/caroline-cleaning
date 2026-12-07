@@ -30,13 +30,13 @@ export const handleGreeting: StateHandler = async (message, context, services, l
       const formatted = formatPhone(normalized)
       return {
         nextState: 'CONFIRM_PHONE',
-        response: `Just to confirm: your number is ${formatted}, correct?`,
+        response: await llm.generate('confirm_phone', { phone: formatted }),
         contextUpdates: { previousState: 'GREETING', retry_count: 0, cliente_telefone: normalized },
       }
     }
   }
 
-  // No phone found — respond naturally and ask for it
+  // No phone found: ask for it
   const response = await llm.generate('ask_phone', {})
 
   return {
