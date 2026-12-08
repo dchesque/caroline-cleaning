@@ -6,7 +6,7 @@ import Link from 'next/link'
 import { createClient } from '@/lib/supabase/client'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
-import { ArrowLeft, AlertTriangle, Calendar, Zap } from 'lucide-react'
+import { ArrowLeft, AlertTriangle, Calendar, Zap, Loader2 } from 'lucide-react'
 import { KPICard } from '@/components/analytics/kpi-card'
 import { PeriodSelector } from '@/components/analytics/period-selector'
 import { toast } from 'sonner'
@@ -54,6 +54,7 @@ export default function TendenciasPage() {
     const supabase = createClient()
 
     useEffect(() => {
+        let cancelled = false
         async function fetchData() {
             setIsLoading(true)
             setLoadError(null)
@@ -106,6 +107,7 @@ export default function TendenciasPage() {
                 .select('*', { count: 'exact' })
                 .limit(5)
 
+            if (cancelled) return
             const failure = appointmentsError || atRiskError
             if (failure) {
                 toast.error(failure.message)
@@ -131,9 +133,12 @@ export default function TendenciasPage() {
         }
 
         fetchData()
+        return () => { cancelled = true }
     }, [period, supabase, reloadKey])
 
     if (loadError) return <LoadError message={loadError} onRetry={() => setReloadKey(k => k + 1)} />
+
+    if (isLoading) return <div className="flex items-center justify-center min-h-[400px]"><Loader2 className="w-8 h-8 animate-spin text-brandy-rose-600" /></div>
 
     return (
         <div className="space-y-6">

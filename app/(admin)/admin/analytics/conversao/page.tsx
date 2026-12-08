@@ -6,7 +6,7 @@ import Link from 'next/link'
 import { createClient } from '@/lib/supabase/client'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
-import { ArrowLeft, Users, Target, UserMinus } from 'lucide-react'
+import { ArrowLeft, Users, Target, UserMinus, Loader2 } from 'lucide-react'
 import { KPICard } from '@/components/analytics/kpi-card'
 import { PeriodSelector } from '@/components/analytics/period-selector'
 import { ConversionFunnel } from '@/components/analytics/conversion-funnel'
@@ -61,6 +61,7 @@ export default function ConversaoPage() {
     const supabase = createClient()
 
     useEffect(() => {
+        let cancelled = false
         async function fetchData() {
             setIsLoading(true)
             setLoadError(null)
@@ -144,6 +145,7 @@ export default function ConversaoPage() {
                 .gte('created_at', from)
                 .lt('created_at', to)
 
+            if (cancelled) return
             const failure = leadError || [e1, e2, e3, e4, e5].find(e => e)?.message
             if (failure) {
                 toast.error(failure)
@@ -171,9 +173,12 @@ export default function ConversaoPage() {
         }
 
         fetchData()
+        return () => { cancelled = true }
     }, [period, supabase, reloadKey])
 
     if (loadError) return <LoadError message={loadError} onRetry={() => setReloadKey(k => k + 1)} />
+
+    if (isLoading) return <div className="flex items-center justify-center min-h-[400px]"><Loader2 className="w-8 h-8 animate-spin text-brandy-rose-600" /></div>
 
     return (
         <div className="space-y-6">

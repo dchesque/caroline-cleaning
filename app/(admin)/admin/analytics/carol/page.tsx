@@ -65,6 +65,7 @@ export default function CarolPerformancePage() {
     const supabase = createClient()
 
     useEffect(() => {
+        let cancelled = false
         const fetchData = async () => {
             setIsLoading(true)
             setLoadError(null)
@@ -158,6 +159,7 @@ export default function CarolPerformancePage() {
             }))
 
             errors.push(...[e1, e2, e4].flatMap(e => e ? [e.message] : []))
+            if (cancelled) return
             if (errors.length > 0) {
                 toast.error(errors[0])
                 setLoadError(errors[0])
@@ -188,6 +190,7 @@ export default function CarolPerformancePage() {
         }
 
         fetchData()
+        return () => { cancelled = true }
     }, [period, reloadKey])
 
     if (loadError) return <LoadError message={loadError} onRetry={() => setReloadKey(k => k + 1)} />
