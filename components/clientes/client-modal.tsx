@@ -21,6 +21,9 @@ import {
     US_STATES
 } from '@/lib/formatters'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
+import { formatCurrencyInput } from '@/lib/formatters'
+import { HORARIOS } from '@/components/agenda/appointment-form/constants'
+import { recurrenceFieldsToSend, recurrenceInputError } from '@/lib/recurrence-form'
 
 interface ClientModalProps {
     open: boolean
@@ -118,6 +121,8 @@ export function ClientModal({ open, onOpenChange, onSuccess }: ClientModalProps)
         square_feet: '',
         // Step 4
         frequencia: 'biweekly',
+        horario: '',
+        valor: '',
         diasServicos: [] as DiaServico[],
         addonsSelecionados: [] as string[],
         // Step 5
@@ -268,6 +273,13 @@ export function ClientModal({ open, onOpenChange, onSuccess }: ClientModalProps)
             toast.error(clientsT.modal.validation.phoneInvalid)
             return
         }
+        if (formData.frequencia !== 'one_time') {
+            const inputError = recurrenceInputError(formData)
+            if (inputError) {
+                toast.error(inputError === 'time' ? clientsT.modal.validation.recurrenceTimeInvalid : clientsT.modal.validation.recurrenceValueInvalid)
+                return
+            }
+        }
         setIsLoading(true)
         try {
             // Preparar dados
@@ -324,8 +336,7 @@ export function ClientModal({ open, onOpenChange, onSuccess }: ClientModalProps)
                     servicos_por_dia: formData.diasServicos,
                     addons_selecionados: formData.addonsSelecionados,
                     ativo: true,
-                    horario: '08:00:00', // Default value to satisfy not-null constraint
-                    valor: 0 // Default value to satisfy not-null constraint
+                    ...recurrenceFieldsToSend(true, null, formData), // new row: both time and price, as typed
                 }
 
                 const { error: recurrenceError } = await supabase
@@ -362,6 +373,8 @@ export function ClientModal({ open, onOpenChange, onSuccess }: ClientModalProps)
             bathrooms: '2',
             square_feet: '',
             frequencia: 'biweekly',
+            horario: '',
+            valor: '',
             diasServicos: [],
             addonsSelecionados: [],
             acesso_tipo: 'client_home',
@@ -558,6 +571,34 @@ export function ClientModal({ open, onOpenChange, onSuccess }: ClientModalProps)
                                     </SelectContent>
                                 </Select>
                             </div>
+
+                            {formData.frequencia !== 'one_time' && (
+                                <div className="grid grid-cols-2 gap-4">
+                                    <div className="space-y-2">
+                                        <Label>{t('agenda').form?.startTime} *</Label>
+                                        <Select value={formData.horario} onValueChange={v => handleChange('horario', v)}>
+                                            <SelectTrigger className="bg-white border-gray-200 shadow-sm"><SelectValue /></SelectTrigger>
+                                            <SelectContent>
+                                                {HORARIOS.map(h => (
+                                                    <SelectItem key={h} value={h}>{h}</SelectItem>
+                                                ))}
+                                            </SelectContent>
+                                        </Select>
+                                    </div>
+                                    <div className="space-y-2">
+                                        <Label>{t('agenda').form?.baseValue} *</Label>
+                                        <div className="relative">
+                                            <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground">$</span>
+                                            <Input
+                                                value={formData.valor}
+                                                onChange={e => handleChange('valor', formatCurrencyInput(e.target.value))}
+                                                placeholder="0.00"
+                                                className="pl-7 bg-white border-gray-200 shadow-sm"
+                                            />
+                                        </div>
+                                    </div>
+                                </div>
+                            )}
 
                             <div className="space-y-2">
                                 <div className="flex items-center justify-between">

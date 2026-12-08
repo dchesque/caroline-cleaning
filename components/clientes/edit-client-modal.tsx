@@ -27,6 +27,10 @@ import {
     US_STATES
 } from '@/lib/formatters'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
+import { formatCurrencyInput } from '@/lib/formatters'
+import { HORARIOS } from '@/components/agenda/appointment-form/constants'
+import { recurrenceFieldsToSend, recurrenceInputError } from '@/lib/recurrence-form'
+import { runRecurrencesNow } from '@/lib/actions/recurrences'
 
 interface EditClientModalProps {
     open: boolean
@@ -97,6 +101,8 @@ export function EditClientModal({ open, onOpenChange, clientId, onSuccess }: Edi
     const [servicosDisponiveis, setServicosDisponiveis] = useState<ServicoTipo[]>([])
     const [addonsDisponiveis, setAddonsDisponiveis] = useState<Addon[]>([])
     const [activeTab, setActiveTab] = useState('info')
+    // Time and price as stored when the modal opened; null when the customer has no active recurrence.
+    const [loadedRecurrence, setLoadedRecurrence] = useState<{ horario: string; valor: string } | null>(null)
 
     const [formData, setFormData] = useState({
         // Info
@@ -115,6 +121,8 @@ export function EditClientModal({ open, onOpenChange, clientId, onSuccess }: Edi
         square_feet: '',
         // Serviços
         frequencia: 'biweekly',
+        horario: '',
+        valor: '',
         diasServicos: [] as DiaServico[],
         addonsSelecionados: [] as string[],
         // Acesso
@@ -159,6 +167,9 @@ export function EditClientModal({ open, onOpenChange, clientId, onSuccess }: Edi
                     .eq('ativo', true)
                     .single()
 
+                const loaded = recurrence ? { horario: String(recurrence.horario ?? '').slice(0, 5), valor: String(Number(recurrence.valor ?? 0)) } : null
+                setLoadedRecurrence(loaded)
+
                 if (client) {
                     setFormData({
                         nome: client.nome || '',
@@ -173,6 +184,8 @@ export function EditClientModal({ open, onOpenChange, clientId, onSuccess }: Edi
                         bathrooms: client.bathrooms?.toString() || '2',
                         square_feet: client.square_feet?.toString() || '',
                         frequencia: client.frequencia || 'biweekly',
+                        horario: loaded?.horario ?? '',
+                        valor: loaded?.valor ?? '',
                         diasServicos: recurrence?.servicos_por_dia || (client.tipo_servico_padrao ? [{ dia: client.dia_preferido || 'monday', servico: client.tipo_servico_padrao }] : []),
                         addonsSelecionados: recurrence?.addons_selecionados || [],
                         acesso_tipo: client.acesso_tipo || 'client_home',
@@ -264,6 +277,14 @@ export function EditClientModal({ open, onOpenChange, clientId, onSuccess }: Edi
             toast.error(clientsT.modal.validation.phoneInvalid)
             return
         }
+        if (formData.frequencia !== 'one_time') {
+            const inputError = recurrenceInputError(formData)
+            if (inputError) {
+                setActiveTab('service')
+                toast.error(inputError === 'time' ? clientsT.modal.validation.recurrenceTimeInvalid : clientsT.modal.validation.recurrenceValueInvalid)
+                return
+            }
+        }
         setIsSaving(true)
         try {
             const diasSelecionados = formData.diasServicos.map(ds => ds.dia)
@@ -319,8 +340,8 @@ export function EditClientModal({ open, onOpenChange, clientId, onSuccess }: Edi
                     servicos_por_dia: formData.diasServicos,
                     addons_selecionados: formData.addonsSelecionados,
                     ativo: true,
-                    horario: '08:00:00', // Default value to satisfy not-null constraint
-                    valor: 0 // Default value to satisfy not-null constraint
+                    // Only what the admin changed (both for a new row), so editing a name keeps the stored time and price.
+                    ...recurrenceFieldsToSend(true, existingRecurrence ? loadedRecurrence : null, formData),
                 }
 
                 if (existingRecurrence) {
@@ -335,9 +356,10 @@ export function EditClientModal({ open, onOpenChange, clientId, onSuccess }: Edi
                         .insert([recurrenceData])
                     if (recurrenceError) throw recurrenceError
                 }
-                
-                // Gatilho para gerar agendamentos futuros imediatamente
-                fetch('/api/cron/recurrences').catch(console.error)
+
+                // The customer and recurrence are saved: a failure here only delays the visits to the nightly job.
+                const generated = await runRecurrencesNow()
+                if ('error' in generated) toast.warning('Cliente salvo. Os agendamentos serão gerados pela rotina noturna.')
             }
 
             toast.success('Cliente atualizado com sucesso!')
@@ -528,6 +550,34 @@ export function EditClientModal({ open, onOpenChange, clientId, onSuccess }: Edi
                                         </SelectContent>
                                     </Select>
                                 </div>
+
+                                {formData.frequencia !== 'one_time' && (
+                                    <div className="grid grid-cols-2 gap-4">
+                                        <div className="space-y-2">
+                                            <Label>{t('agenda').form?.startTime} *</Label>
+                                            <Select value={formData.horario} onValueChange={v => handleChange('horario', v)}>
+                                                <SelectTrigger className="bg-white border-gray-200 shadow-sm"><SelectValue /></SelectTrigger>
+                                                <SelectContent>
+                                                    {(HORARIOS.includes(formData.horario) || !formData.horario ? HORARIOS : [formData.horario, ...HORARIOS]).map(h => (
+                                                        <SelectItem key={h} value={h}>{h}</SelectItem>
+                                                    ))}
+                                                </SelectContent>
+                                            </Select>
+                                        </div>
+                                        <div className="space-y-2">
+                                            <Label>{t('agenda').form?.baseValue} *</Label>
+                                            <div className="relative">
+                                                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground">$</span>
+                                                <Input
+                                                    value={formData.valor}
+                                                    onChange={e => handleChange('valor', formatCurrencyInput(e.target.value))}
+                                                    placeholder="0.00"
+                                                    className="pl-7 bg-white border-gray-200 shadow-sm"
+                                                />
+                                            </div>
+                                        </div>
+                                    </div>
+                                )}
 
                                 <div className="space-y-2">
                                     <div className="flex items-center justify-between">
