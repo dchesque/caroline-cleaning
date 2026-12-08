@@ -256,6 +256,12 @@ export const handleCreateLead: StateHandler = async (_message, context, services
 
   const clientId = result.client_id
 
+  // The number became an account after this chat looked it up (the lookup found none, so no code was asked).
+  // This session neither created that account nor opened it with the code: the lookup runs again and texts one.
+  if (result.status === 'existing' && clientId !== context.cliente_id && !context.phone_verified) {
+    return { nextState: 'LOOKUP_CUSTOMER', response: '', silent: true }
+  }
+
   // The client already existed: createLead wrote nothing, so the address just given (its ZIP passed CHECK_ZIP)
   // is still only in this conversation. Save it, or the visit would be booked on what is on file (or refused
   // for having none). Never without both values: an empty one must not replace a stored address.

@@ -1,5 +1,6 @@
 // lib/ai/state-machine/validators.ts
 // Helper functions for validation and normalization
+import { createHash } from 'crypto'
 import { formatPhoneUS } from '@/lib/formatters'
 import { todayNY } from '@/lib/utils'
 
@@ -24,6 +25,11 @@ export function extractPhoneFromText(text: string): string | null {
 }
 
 export { normalizePhone } from '@/lib/formatters'
+
+/** What the session keeps of a texted code: its hash, salted with the session id. Never the code. */
+export function hashVerificationCode(code: string, sessionId: string): string {
+  return createHash('sha256').update(code + sessionId).digest('hex')
+}
 
 /**
  * Format a 10-digit phone number as (XXX) XXX-XXXX; anything else is returned unchanged.

@@ -127,6 +127,8 @@ const SAMPLE: { [K in ReplyKey]: Parameters<(typeof REPLIES)[K]>[0] } = {
   ask_phone: {}, ask_phone_retry: {}, invalid_phone: {}, max_retries_phone: {},
   confirm_phone: { phone: '7045551234' },
   ask_name: {}, greet_returning: { name: 'John Smith' }, ask_intent: { name: 'John Smith' }, no_client_id: {},
+  verify_code_sent: {}, verify_code_resent: {}, verify_ask_code: {}, verify_wrong_code: {}, verify_expired: {},
+  verify_failed: {}, verify_unavailable: {},
   explain_first_visit: { name: 'John Smith' }, explain_first_visit_returning: { name: 'John Smith' },
   ask_visit_preferences: { name: 'John Smith' }, ask_address_again: {},
   ask_zip: { address: '123 Main St' },

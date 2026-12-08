@@ -4,9 +4,12 @@
 import { CarolServices } from '../carol-services'
 import { createAdminClient } from '@/lib/supabase/server'
 import { logger } from '@/lib/logger'
+import { sendSMS } from '@/lib/twilio'
+import { hashVerificationCode } from '@/lib/ai/state-machine/validators'
 
 jest.mock('@/lib/supabase/server', () => ({ createAdminClient: jest.fn() }))
 jest.mock('@/lib/logger', () => ({ logger: { debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn() } }))
+jest.mock('@/lib/twilio', () => ({ sendSMS: jest.fn() })) // no SMS is ever sent from a test
 
 type Row = Record<string, unknown>
 type Query = {
@@ -445,5 +448,74 @@ describe('getAvailableSlots', () => {
     const result = await new CarolServices().getAvailableSlotsMultiDay('2099-06-15', 3, 120)
     expect(result.days.map(day => day.date)).toEqual(['2099-06-16', '2099-06-17'])
     expect(result.total_available).toBe(2)
+  })
+})
+
+describe('sendVerificationCode', () => {
+  const sms = sendSMS as jest.Mock
+  const logged = () => JSON.stringify((['debug', 'info', 'warn', 'error'] as const).map(l => (logger[l] as jest.Mock).mock.calls))
+  // The limit is counted per phone in memory: each test uses its own number
+  let n = 0
+  const nextPhone = () => `70455500${String(++n).padStart(2, '0')}`
+
+  beforeEach(() => {
+    jest.clearAllMocks()
+    sms.mockResolvedValue({ success: true, messageSid: 'SM1' })
+  })
+
+  it('texts a 6-digit code and returns only its hash and a 10-minute expiry', async () => {
+    const phone = nextPhone()
+    const before = Date.now()
+    const result = await new CarolServices().sendVerificationCode(phone, 'session-1')
+
+    expect(sms).toHaveBeenCalledTimes(1)
+    const [to, body] = sms.mock.calls[0] as [string, string]
+    expect(to).toBe(phone)
+    const code = /^Chesque Premium Cleaning: your verification code is (\d{6})\. It expires in 10 minutes\.$/.exec(body)?.[1]
+    expect(code).toBeDefined()
+    expect(Number(code)).toBeGreaterThanOrEqual(100000)
+    expect(result).toEqual({ sent: true, codeHash: hashVerificationCode(code as string, 'session-1'), expiresAt: expect.any(String) })
+    expect(result.codeHash).toMatch(/^[0-9a-f]{64}$/)
+    expect(result.codeHash).not.toBe(hashVerificationCode(code as string, 'session-2')) // salted with the session
+    const ttl = Date.parse(result.expiresAt as string) - before
+    expect(ttl).toBeGreaterThanOrEqual(10 * 60_000)
+    expect(ttl).toBeLessThan(10 * 60_000 + 5_000)
+    expect(JSON.stringify(result)).not.toContain(code as string)
+    expect(logged()).not.toContain(code as string)
+    expect(logged()).not.toContain(phone)
+  })
+
+  it('the same phone written another way shares the limit: the 4th code in an hour is not sent', async () => {
+    const phone = nextPhone()
+    const services = new CarolServices()
+    const written = [phone, `(${phone.slice(0, 3)}) ${phone.slice(3, 6)}-${phone.slice(6)}`, `+1${phone}`]
+    for (const p of written) expect((await services.sendVerificationCode(p, 's')).sent).toBe(true)
+
+    expect(await services.sendVerificationCode(phone, 'another-session')).toEqual({ sent: false })
+    expect(sms).toHaveBeenCalledTimes(3)
+    expect(logger.warn).toHaveBeenCalledWith('sendVerificationCode: refused', { sessionId: 'another-session', reason: 'rate_limit' })
+    expect(logged()).not.toContain(phone)
+    // Another phone is not affected
+    expect((await services.sendVerificationCode(nextPhone(), 's')).sent).toBe(true)
+  })
+
+  it.each([
+    ['Twilio is not configured', () => Promise.resolve({ success: false, error: 'Twilio not configured' })],
+    ['the SMS fails', () => Promise.resolve({ success: false, error: 'The number +17045550000 is unverified' })],
+    ['sendSMS throws', () => Promise.reject(new Error('network'))],
+  ])('%s: sent false, no hash, and the log has neither the phone nor the code', async (_why, outcome) => {
+    const phone = nextPhone()
+    sms.mockImplementation(outcome)
+    expect(await new CarolServices().sendVerificationCode(phone, 'session-1')).toEqual({ sent: false })
+    expect(logger.warn).toHaveBeenCalledWith('sendVerificationCode: refused', { sessionId: 'session-1', reason: 'sms_failed' })
+    const code = /is (\d{6})\./.exec(sms.mock.calls[0][1])?.[1] as string
+    expect(logged()).not.toContain(code)
+    expect(logged()).not.toContain(phone)
+    expect(logged()).not.toContain('7045550000')
+  })
+
+  it('a number that is not a US phone gets no SMS', async () => {
+    expect(await new CarolServices().sendVerificationCode('12345', 'session-1')).toEqual({ sent: false })
+    expect(sms).not.toHaveBeenCalled()
   })
 })

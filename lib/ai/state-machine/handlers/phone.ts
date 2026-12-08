@@ -4,6 +4,7 @@ import type { StateHandler } from '../types'
 import { MAX_COLLECTION_RETRIES } from '../types'
 import { normalizePhone, formatPhone, extractPhoneFromText } from '../validators'
 import { askAgain, readYesNo } from './ask-again'
+import { sendCode } from './verify'
 
 /**
  * COLLECT_PHONE: Extract and validate a US phone number from the message.
@@ -136,8 +137,8 @@ export const handleConfirmPhone: StateHandler = async (message, context, service
 
 /**
  * LOOKUP_CUSTOMER: Look up a customer by phone. Silent handler.
- * If found → RETURNING_CUSTOMER with customer data.
- * If not found → NEW_CUSTOMER_NAME to start onboarding.
+ * If found → only the account's id is kept, as `pending_cliente_id`, and a code is texted → VERIFY_PHONE.
+ * If not found → NEW_CUSTOMER_NAME to start onboarding (no code: there is no account to protect).
  */
 export const handleLookupCustomer: StateHandler = async (_message, context, services, llm) => {
   const phone = context.cliente_telefone
@@ -151,42 +152,23 @@ export const handleLookupCustomer: StateHandler = async (_message, context, serv
 
   const result = await services.findCustomerByPhone(phone)
 
-  if (result.found && result.customer) {
-    // Returning customer who has never completed a service → first visit flow
-    if (!result.customer.has_completed_services) {
-      return {
-        nextState: 'EXPLAIN_FIRST_VISIT',
-        response: '',
-        silent: true,
-        contextUpdates: {
-          cliente_id: result.client_id ?? null,
-          cliente_nome: result.customer.name,
-          cliente_endereco: result.customer.address,
-          cliente_zip: result.customer.zip_code,
-          cliente_email: result.customer.email,
-          is_returning: true,
-          service_type: 'visit',
-          duration_minutes: 60,
-          canal_preferencia: (result.customer.preferred_channel as 'sms' | 'whatsapp') ?? null,
-          pets_info: result.customer.pets_details ?? null,
-        },
-      }
-    }
-
+  if (result.found && result.client_id) {
+    // Knowing the number is not enough: nothing of the account enters the session before the texted code
+    // is typed back (handleVerifyPhone reads it then). Whatever an earlier identity left is dropped too.
+    const code = await sendCode(context, services, llm, 'verify_code_sent')
     return {
-      nextState: 'RETURNING_CUSTOMER',
-      response: '',
-      silent: true,
+      ...code,
       contextUpdates: {
-        cliente_id: result.client_id ?? null,
-        cliente_nome: result.customer.name,
-        cliente_endereco: result.customer.address,
-        cliente_zip: result.customer.zip_code,
-        cliente_email: result.customer.email,
-        is_returning: true,
-        appointments: result.upcoming_appointments ?? null,
-        canal_preferencia: (result.customer.preferred_channel as 'sms' | 'whatsapp') ?? null,
-        pets_info: result.customer.pets_details ?? null,
+        ...code.contextUpdates,
+        pending_cliente_id: result.client_id,
+        phone_verified: false,
+        cliente_id: null,
+        cliente_nome: null,
+        cliente_endereco: null,
+        cliente_zip: null,
+        cliente_email: null,
+        appointments: null,
+        is_returning: false,
       },
     }
   }

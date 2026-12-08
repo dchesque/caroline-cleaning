@@ -2,11 +2,14 @@
 // Service Layer unificado - toda lógica de negócio da Carol em funções diretas
 // Sem overhead de HTTP. Reutilizável pela State Machine e pelas API routes.
 
+import { randomInt } from 'crypto'
 import { createAdminClient } from '@/lib/supabase/server'
 import { logger } from '@/lib/logger'
 import { env } from '@/lib/env'
 import { checkRateLimit, RATE_LIMITS } from '@/lib/rate-limit'
 import { normalizeClock } from '@/lib/ai/state-machine/parsers'
+import { hashVerificationCode } from '@/lib/ai/state-machine/validators'
+import { sendSMS } from '@/lib/twilio'
 import { getServiceAreaCities } from '@/lib/ai/coverage'
 import { formatTime12 } from '@/lib/ai/replies'
 import { formatPhoneUS, normalizePhone } from '@/lib/formatters'
@@ -14,6 +17,9 @@ import type { CarolState } from '@/lib/ai/state-machine/types'
 
 /** A customer with this many visits ahead (not cancelled) books the next one with a person, not in chat. */
 const MAX_FUTURE_VISITS = 3
+
+/** How long a texted verification code can be typed back. */
+const VERIFY_CODE_TTL_MS = 10 * 60_000
 
 // ═══════════════════════════════════════════
 // TYPES
@@ -199,6 +205,8 @@ export interface SessionContext {
     state: CarolState
     previousState: CarolState | null
     language?: never
+    /** Set by the engine on every turn: handlers do not receive the session id any other way. */
+    session_id?: string
     cliente_id: string | null
     cliente_nome: string | null
     cliente_telefone: string | null
@@ -206,6 +214,19 @@ export interface SessionContext {
     cliente_zip: string | null
     cliente_email: string | null
     is_returning: boolean
+    /**
+     * The phone belongs to this existing account, not opened yet: until `phone_verified`, nothing of it
+     * (`cliente_id`, name, address, visits) is in the context and the engine keeps every account state closed.
+     */
+    pending_cliente_id: string | null
+    /** sha256(code + session id) of the texted code, and when it stops being accepted. Never logged, never sent to the browser. */
+    verify_code_hash: string | null
+    verify_expires_at: string | null
+    /** Wrong codes since the last code was texted. */
+    verify_attempts: number
+    /** Codes texted in this session. */
+    verify_sends: number
+    phone_verified: boolean
     service_type: string | null
     selected_addons: AddonInfo[] | null
     selected_date: string | null
@@ -1024,6 +1045,37 @@ export class CarolServices {
         }
     }
 
+    /**
+     * Texts a 6-digit code to the phone and returns only its hash and expiry. `sent: false` when the phone already
+     * got 3 codes this hour, or the SMS could not be sent (Twilio not configured, or failed). The code and the phone
+     * are never logged.
+     */
+    async sendVerificationCode(phone: string, sessionId: string): Promise<{ sent: boolean; codeHash?: string; expiresAt?: string }> {
+        const digits = normalizePhone(phone)
+        if (!digits || !checkRateLimit(digits, RATE_LIMITS.smsCode)) {
+            logger.warn('sendVerificationCode: refused', { sessionId, reason: digits ? 'rate_limit' : 'invalid_number' })
+            return { sent: false }
+        }
+
+        const code = String(randomInt(100000, 1000000))
+        let delivered = false
+        try {
+            delivered = (await sendSMS(digits, `Chesque Premium Cleaning: your verification code is ${code}. It expires in 10 minutes.`)).success
+        } catch {
+            // answered below
+        }
+        if (!delivered) {
+            logger.warn('sendVerificationCode: refused', { sessionId, reason: 'sms_failed' })
+            return { sent: false }
+        }
+
+        return {
+            sent: true,
+            codeHash: hashVerificationCode(code, sessionId),
+            expiresAt: new Date(Date.now() + VERIFY_CODE_TTL_MS).toISOString(),
+        }
+    }
+
     // ═══════════════════════════════════════
     // SESSION (memória persistente)
     // ═══════════════════════════════════════
@@ -1054,6 +1106,12 @@ export class CarolServices {
             cliente_zip: null,
             cliente_email: null,
             is_returning: false,
+            pending_cliente_id: null,
+            verify_code_hash: null,
+            verify_expires_at: null,
+            verify_attempts: 0,
+            verify_sends: 0,
+            phone_verified: false,
             service_type: null,
             selected_date: null,
             selected_time: null,

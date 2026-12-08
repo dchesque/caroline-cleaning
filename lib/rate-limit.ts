@@ -67,6 +67,8 @@ export const RATE_LIMITS = {
   tracking: { prefix: 'tracking', limit: 120, windowMs: 60_000 } as RateLimitConfig,
   // Visits created from the chat: 3 per hour per IP (counted in CarolServices.createAppointment, right before the insert)
   booking: { prefix: 'booking', limit: 3, windowMs: 60 * 60_000 } as RateLimitConfig,
+  // Verification codes texted from the chat: 3 per hour per phone number (the key is the phone, not an IP)
+  smsCode: { prefix: 'sms-code', limit: 3, windowMs: 60 * 60_000 } as RateLimitConfig,
 } as const
 
 /**

@@ -8,6 +8,7 @@ import { handleGreeting } from './greeting'
 
 // Phone
 import { handleCollectPhone, handleConfirmPhone, handleLookupCustomer } from './phone'
+import { handleVerifyPhone } from './verify'
 
 // Customer
 import {
@@ -75,6 +76,7 @@ export function registerAllHandlers(engine: CarolStateMachine): void {
   engine.registerHandler('COLLECT_PHONE', handleCollectPhone)
   engine.registerHandler('CONFIRM_PHONE', handleConfirmPhone)
   engine.registerHandler('LOOKUP_CUSTOMER', handleLookupCustomer)
+  engine.registerHandler('VERIFY_PHONE', handleVerifyPhone)
 
   // New customer
   engine.registerHandler('NEW_CUSTOMER_NAME', handleNewCustomerName)

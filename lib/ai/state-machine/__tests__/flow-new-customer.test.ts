@@ -12,7 +12,7 @@ import { REPLIES } from '@/lib/ai/replies'
 import { fireServerConversion } from '@/lib/tracking/server'
 import { handleCreateBooking, handleConfirmSummary, handleUpdatePreference } from '../handlers/booking'
 import { handleCreateLead } from '../handlers/customer'
-import { buildMockLlm, buildMockServices, makeContext, startConversation } from './helpers'
+import { buildMockLlm, buildMockServices, confirmPhoneWithCode, makeContext, startConversation } from './helpers'
 
 jest.mock('@/lib/utils', () => ({ ...jest.requireActual('@/lib/utils'), todayNY: () => '2026-12-07' })) // a Monday
 jest.mock('@/lib/ai/coverage', () => ({ getServiceAreaCities: async () => ({ nc: ['Charlotte'], sc: ['Fort Mill'] }) }))
@@ -453,7 +453,7 @@ describe('returning customer whose address is not on file (or is wrong)', () => 
     const { services, say, context } = returning(null, null)
     await say('hi')
     await say('704-555-1234')
-    expect(await say('yes')).toBe(REPLIES.greet_returning({ name: 'Ann Lee' }))
+    expect(await confirmPhoneWithCode(say)).toBe(REPLIES.greet_returning({ name: 'Ann Lee' })) // an existing account: the texted code first
     expect(await say('I would like to book a cleaning')).toBe(REPLIES.ask_service_type({}))
     await say('regular cleaning')
     await say('december 14')
@@ -480,7 +480,7 @@ describe('returning customer whose address is not on file (or is wrong)', () => 
     const { services, say } = returning('1 Old Rd, Fort Mill, SC 29708', '29708')
     await say('hi')
     await say('704-555-1234')
-    await say('yes')
+    await confirmPhoneWithCode(say)
     expect(await say('I would like to book a cleaning')).toBe(REPLIES.confirm_address({ address: '1 Old Rd, Fort Mill, SC 29708' }))
     expect(await say('no')).toBe(REPLIES.ask_address_again({}))
     await say(NEW_ADDRESS)

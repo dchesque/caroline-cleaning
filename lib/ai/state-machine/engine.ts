@@ -39,7 +39,7 @@ function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise
 
 /** All valid CarolState values for runtime validation. */
 const VALID_STATES: ReadonlySet<string> = new Set<CarolState>([
-  'GREETING', 'COLLECT_PHONE', 'CONFIRM_PHONE', 'LOOKUP_CUSTOMER',
+  'GREETING', 'COLLECT_PHONE', 'CONFIRM_PHONE', 'LOOKUP_CUSTOMER', 'VERIFY_PHONE',
   'NEW_CUSTOMER_NAME', 'EXPLAIN_FIRST_VISIT', 'COLLECT_VISIT_PREFERENCES', 'NEW_CUSTOMER_ADDRESS',
   'CHECK_ZIP', 'ZIP_NOT_COVERED', 'CREATE_LEAD',
   'RETURNING_CUSTOMER', 'DETECT_INTENT',
@@ -63,6 +63,22 @@ function validateState(state: string | undefined | null, sessionId: string): Car
     invalidState: state,
   })
   return 'GREETING'
+}
+
+/** The only states a session may run while an existing account waits for its texted code. */
+const OPEN_WITHOUT_CODE: ReadonlySet<CarolState> = new Set<CarolState>([
+  'GREETING', 'COLLECT_PHONE', 'CONFIRM_PHONE', 'LOOKUP_CUSTOMER', 'VERIFY_PHONE',
+  'FAQ_RESPONSE', 'DEFLECT_PRICE', 'GUARDRAIL', 'ASK_CALLBACK_TIME', 'SCHEDULE_CALLBACK', 'DONE',
+])
+
+/**
+ * Checked before EVERY handler runs: the state restored from the stored session and each silent hand-off.
+ * An existing account found by phone (`pending_cliente_id`) and not opened with the code sends any other state to VERIFY_PHONE.
+ */
+function guardAccount(state: CarolState, context: SessionContext): CarolState {
+  return context.pending_cliente_id && context.phone_verified !== true && !OPEN_WITHOUT_CODE.has(state)
+    ? 'VERIFY_PHONE'
+    : state
 }
 
 type ProcessResult = Awaited<ReturnType<CarolStateMachine['processTurn']>>
@@ -166,7 +182,10 @@ export class CarolStateMachine {
       }
     }
 
-    let currentState = validateState(context.state, sessionId)
+    // Handlers get no session id argument: the code step needs it (the hash is salted with it)
+    context.session_id = sessionId
+
+    let currentState = guardAccount(validateState(context.state, sessionId), context)
     context.state = currentState
     const stateBefore: CarolState = currentState
 
@@ -267,7 +286,8 @@ export class CarolStateMachine {
     let autoTransitions = 0
     while (result?.silent && autoTransitions < MAX_AUTO_TRANSITIONS) {
       autoTransitions++
-      const nextState = result.nextState
+      const nextState = guardAccount(result.nextState, context)
+      context.state = nextState
 
       const nextHandler = this.handlers.get(nextState)
       if (!nextHandler) {
@@ -360,6 +380,13 @@ export class CarolStateMachine {
       selected_time: context.selected_time,
       state: context.state,
     }
+
+    // The turn's metrics are written to the chat log and returned to the browser by /api/chat. The code's hash
+    // and expiry (the code is 6 digits: the hash alone gives it away) and the unopened account's id stay in the
+    // stored session only. This is the one place every copy that leaves the server comes from.
+    delete metrics.extractedData.verify_code_hash
+    delete metrics.extractedData.verify_expires_at
+    delete metrics.extractedData.pending_cliente_id
 
     // Extract pending_conversion so we can forward it to the client, then
     // clear it from the persisted context to prevent duplicate fires on the

@@ -8,6 +8,10 @@ import { REPLIES } from '@/lib/ai/replies'
 import type { CarolServices } from '@/lib/services/carol-services'
 import type { CarolLLM } from '@/lib/ai/llm'
 import type { SessionContext } from '../types'
+import { hashVerificationCode } from '../validators'
+
+/** The code the mocked SMS "texts": an existing customer types it at VERIFY_PHONE. */
+export const SMS_CODE = '123456'
 
 export function makeContext(overrides: Partial<SessionContext> = {}): SessionContext {
   return {
@@ -42,6 +46,12 @@ export function makeContext(overrides: Partial<SessionContext> = {}): SessionCon
     update_request: null,
     _callback_retries: 0,
     _guardrail_retries: 0,
+    pending_cliente_id: null,
+    verify_code_hash: null,
+    verify_expires_at: null,
+    verify_attempts: 0,
+    verify_sends: 0,
+    phone_verified: false,
     ...overrides,
   }
 }
@@ -55,6 +65,10 @@ export function buildMockServices(initial: SessionContext = makeContext()): jest
     updateSession: jest.fn(async (_id: string, ctx: SessionContext) => { stored = { ...ctx } }),
     saveMessage: jest.fn(async () => undefined),
     findCustomerByPhone: jest.fn(),
+    // No SMS: the "texted" code is always SMS_CODE, good for 10 minutes
+    sendVerificationCode: jest.fn(async (_phone: string, sessionId: string) => ({
+      sent: true, codeHash: hashVerificationCode(SMS_CODE, sessionId), expiresAt: new Date(Date.now() + 600_000).toISOString(),
+    })),
     getClientHistory: jest.fn(),
     getAddons: jest.fn(async () => []),
     getAvailableSlots: jest.fn(),
@@ -84,6 +98,12 @@ export function buildMockLlm(extracts: Record<string, unknown> = {}): jest.Mocke
     classifyIntent: jest.fn(async () => 'unknown'),
     generateFaq: jest.fn(),
   } as unknown as jest.Mocked<CarolLLM>
+}
+
+/** "Yes, that is my number" from an EXISTING customer, then the texted code. Returns Carol's reply to the code. */
+export async function confirmPhoneWithCode(say: (message: string) => Promise<string>): Promise<string> {
+  await say('yes')
+  return say(SMS_CODE)
 }
 
 /** The real engine with every handler registered. `say` sends one customer message and returns Carol's reply. */

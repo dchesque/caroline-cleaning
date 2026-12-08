@@ -1,0 +1,404 @@
+// lib/ai/state-machine/__tests__/flow-verify.test.ts
+// An EXISTING account opens only with the 6-digit code texted to its phone. Real engine, handlers and logger;
+// services mocked at the boundary: no SMS is ever sent here (`sendVerificationCode` is a mock).
+//
+//   CONFIRM_PHONE → (LOOKUP_CUSTOMER) found: only `pending_cliente_id` is kept, the code is texted → VERIFY_PHONE
+//     → right code → the account is read → (RETURNING_CUSTOMER) → DETECT_INTENT
+//     → 3 wrong codes, or no SMS → the call-back offer; the account stays closed for the rest of the session
+
+import { REPLIES } from '@/lib/ai/replies'
+import { CarolStateMachine } from '../engine'
+import { registerAllHandlers } from '../handlers/index'
+import { hashVerificationCode } from '../validators'
+import { buildMockLlm, buildMockServices, makeContext, startConversation, SMS_CODE } from './helpers'
+import type { CarolState, SessionContext } from '../types'
+
+jest.mock('@/lib/utils', () => ({ ...jest.requireActual('@/lib/utils'), todayNY: () => '2026-12-07' })) // a Monday
+jest.mock('@/lib/tracking/server', () => ({
+  fireServerConversion: jest.fn((input: { eventName: string; userData?: unknown; customData?: unknown }) => ({
+    eventId: 'evt-1', eventName: input.eventName, userData: input.userData, customData: input.customData,
+  })),
+}))
+
+const VISIT = { id: 'appt-1', date: '2026-12-14', time: '14:00', end_time: '16:00', status: 'agendado', service_type: 'regular' }
+const found = (completed = true) => ({
+  found: true as const, client_id: 'client-001',
+  customer: {
+    id: 'client-001', name: 'John Smith', phone: '7045551234', email: 'john@example.com',
+    address: '123 Main St, Fort Mill, SC 29708', zip_code: '29708', city: 'Fort Mill', state: 'SC',
+    status: 'ativo', has_pets: false, pets_details: null, notes: null, preferred_channel: null, has_completed_services: completed,
+  },
+  upcoming_appointments: [VISIT],
+})
+/** Nothing of the account may be read in a reply before the code. */
+const ACCOUNT = /John|Smith|123 Main|29708|john@|December 14|client-001/
+const WRONG = '654321'
+const SCHEDULED = 'Done! Someone from our team will call you around 3:00 PM.'
+
+function setup(sessionId = `verify-${Math.random()}`) {
+  const services = buildMockServices()
+  services.findCustomerByPhone.mockResolvedValue(found())
+  services.getClientHistory.mockResolvedValue({
+    client_id: 'client-001', appointments: [{ ...VISIT, value: 150 }], total_appointments: 1, total_spent: 0, is_returning: true,
+  })
+  services.scheduleCallback.mockResolvedValue({ status: 'scheduled', callback_id: 'cb-1', message: '' })
+  const llm = buildMockLlm()
+  return { sessionId, services, llm, ...startConversation(services, llm, sessionId) }
+}
+
+/** Up to the reply that follows "yes, that is my number". */
+async function toCodeStep(say: (message: string) => Promise<string>): Promise<string> {
+  await say('hi')
+  await say('704-555-1234')
+  return say('yes')
+}
+
+/** A session parked at `state` with a live code out and the account NOT opened. */
+const waiting = (sessionId: string, state: CarolState, o: Partial<SessionContext> = {}) => makeContext({
+  state, cliente_telefone: '7045551234', pending_cliente_id: 'client-001', session_id: sessionId,
+  verify_code_hash: hashVerificationCode(SMS_CODE, sessionId), verify_expires_at: new Date(Date.now() + 600_000).toISOString(),
+  verify_sends: 1, ...o,
+})
+
+function parked(state: CarolState, o: Partial<SessionContext> = {}) {
+  const sessionId = `parked-${Math.random()}`
+  const services = buildMockServices(waiting(sessionId, state, o))
+  services.findCustomerByPhone.mockResolvedValue(found())
+  services.scheduleCallback.mockResolvedValue({ status: 'scheduled', callback_id: 'cb-1', message: '' })
+  const llm = buildMockLlm()
+  return { sessionId, services, llm, ...startConversation(services, llm, sessionId) }
+}
+
+describe('an existing account opens only with the texted code', () => {
+  it('does not reveal the name or appointments before the code', async () => {
+    const { services, say, context, sessionId } = setup()
+
+    const reply = await toCodeStep(say)
+    expect(reply).toBe('I found an account with this number. I just texted a 6-digit code to it — please type the code here.')
+    expect(reply).not.toMatch(ACCOUNT)
+    expect(services.sendVerificationCode).toHaveBeenCalledTimes(1)
+    expect(services.sendVerificationCode).toHaveBeenCalledWith('7045551234', sessionId)
+    expect(services.getClientHistory).not.toHaveBeenCalled()
+    // Only the pending id is kept: no cliente_id, name, address or visits
+    expect(context()).toMatchObject({
+      state: 'VERIFY_PHONE', pending_cliente_id: 'client-001', phone_verified: false, verify_attempts: 0, verify_sends: 1,
+      cliente_id: null, cliente_nome: null, cliente_endereco: null, cliente_zip: null, cliente_email: null, appointments: null,
+      is_returning: false,
+    })
+    expect(JSON.stringify(context())).not.toMatch(/John|Smith|123 Main|john@|appt-1/)
+  })
+
+  it('unlocks the account with the right code', async () => {
+    const { services, say, context } = setup()
+    await toCodeStep(say)
+
+    expect(await say(SMS_CODE)).toBe(REPLIES.greet_returning({ name: 'John Smith' })) // (RETURNING_CUSTOMER) greets
+    expect(context()).toMatchObject({
+      state: 'DETECT_INTENT', previousState: 'RETURNING_CUSTOMER', phone_verified: true,
+      cliente_id: 'client-001', cliente_nome: 'John Smith', cliente_endereco: '123 Main St, Fort Mill, SC 29708',
+      cliente_zip: '29708', is_returning: true, appointments: [VISIT], verify_code_hash: null, verify_expires_at: null,
+    })
+    expect(services.findCustomerByPhone).toHaveBeenCalledTimes(2) // the lookup, then the read once the code is right
+  })
+
+  it.each(['123 456', '123-456', 'my code is 123456', '123456.'])('the code typed as "%s" is accepted', async typed => {
+    const { say, context } = setup()
+    await toCodeStep(say)
+    expect(await say(typed)).toBe(REPLIES.greet_returning({ name: 'John Smith' }))
+    expect(context().phone_verified).toBe(true)
+  })
+
+  it('a customer who never had a service goes to the first-visit explanation after the code', async () => {
+    const { services, say, context } = setup()
+    services.findCustomerByPhone.mockResolvedValue(found(false))
+    expect(await toCodeStep(say)).toBe(REPLIES.verify_code_sent({}))
+    expect(await say(SMS_CODE)).toBe(REPLIES.explain_first_visit_returning({ name: 'John Smith' }))
+    expect(context()).toMatchObject({
+      state: 'COLLECT_VISIT_PREFERENCES', phone_verified: true, cliente_id: 'client-001', service_type: 'visit', duration_minutes: 60,
+    })
+  })
+
+  it('offers a call back after 3 wrong codes', async () => {
+    const { services, llm, say, context } = setup()
+    const replies = [await toCodeStep(say)]
+
+    replies.push(await say(WRONG))
+    expect(replies.at(-1)).toBe(REPLIES.verify_wrong_code({}))
+    replies.push(await say('what code?')) // no code in it: a wrong attempt like any other
+    expect(replies.at(-1)).toBe(REPLIES.verify_wrong_code({}))
+    expect(context()).toMatchObject({ state: 'VERIFY_PHONE', verify_attempts: 2 })
+    replies.push(await say('111111'))
+    expect(replies.at(-1)).toBe(REPLIES.verify_failed({}))
+    expect(context()).toMatchObject({
+      state: 'ASK_CALLBACK_TIME', verify_attempts: 3, verify_code_hash: null,
+      pending_cliente_id: 'client-001', phone_verified: false, cliente_id: null, cliente_nome: null,
+    })
+
+    // The call back works, and does not say who the account belongs to
+    replies.push(await say(SMS_CODE)) // the right code now opens nothing
+    expect(replies.at(-1)).toBe(REPLIES.ask_callback_time({}))
+    replies.push(await say('3pm'))
+    expect(replies.at(-1)).toBe(SCHEDULED)
+    expect(services.scheduleCallback).toHaveBeenCalledWith(expect.objectContaining({ client_id: null, phone: '7045551234' }))
+
+    // The account stays closed for the rest of the session
+    llm.classifyIntent.mockResolvedValue('cancel')
+    replies.push(await say('cancel my visit'))
+    expect(replies.at(-1)).toBe(REPLIES.verify_failed({}))
+    replies.push(await say('resend'))
+    expect(context()).toMatchObject({ phone_verified: false, cliente_id: null })
+
+    for (const reply of replies) expect(reply).not.toMatch(ACCOUNT)
+    expect(services.sendVerificationCode).toHaveBeenCalledTimes(1)
+    expect(services.getClientHistory).not.toHaveBeenCalled()
+    expect(services.cancelAppointment).not.toHaveBeenCalled()
+    expect(services.findCustomerByPhone).toHaveBeenCalledTimes(1)
+  })
+
+  it('offers a call back when the SMS cannot be sent', async () => {
+    const { services, say, context } = setup()
+    services.sendVerificationCode.mockResolvedValue({ sent: false })
+
+    const reply = await toCodeStep(say)
+    expect(reply).toBe(REPLIES.verify_unavailable({}))
+    expect(reply).not.toMatch(ACCOUNT)
+    expect(context()).toMatchObject({
+      state: 'ASK_CALLBACK_TIME', pending_cliente_id: 'client-001', phone_verified: false, cliente_id: null, cliente_nome: null,
+      verify_code_hash: null,
+    })
+    expect(await say('yes please')).toBe(REPLIES.ask_callback_time({}))
+    expect(await say('3pm')).toBe(SCHEDULED)
+    expect(services.getClientHistory).not.toHaveBeenCalled()
+  })
+
+  it('rejects an expired code', async () => {
+    const { services, say, context, sessionId } = setup()
+    services.sendVerificationCode.mockResolvedValueOnce({
+      sent: true, codeHash: hashVerificationCode(SMS_CODE, sessionId), expiresAt: new Date(Date.now() - 1000).toISOString(),
+    })
+    await toCodeStep(say)
+
+    expect(await say(SMS_CODE)).toBe(REPLIES.verify_expired({})) // the right digits, too late
+    expect(REPLIES.verify_expired({})).toMatch(/expired/)
+    expect(REPLIES.verify_expired({})).toMatch(/resend/)
+    expect(context()).toMatchObject({ state: 'VERIFY_PHONE', verify_attempts: 0, phone_verified: false, cliente_id: null })
+
+    // A new code opens the account
+    expect(await say('resend')).toBe(REPLIES.verify_code_resent({}))
+    expect(await say(SMS_CODE)).toBe(REPLIES.greet_returning({ name: 'John Smith' }))
+  })
+
+  it('an expiry that cannot be read is an expired code', async () => {
+    const { say, context } = parked('VERIFY_PHONE', { verify_expires_at: 'soon' })
+    expect(await say(SMS_CODE)).toBe(REPLIES.verify_expired({}))
+    expect(context().phone_verified).toBe(false)
+  })
+
+  it('resend sends a new code and resets the attempts', async () => {
+    const { services, say, context } = setup()
+    await toCodeStep(say)
+    await say(WRONG)
+    await say(WRONG)
+    expect(context().verify_attempts).toBe(2)
+
+    expect(await say('can you send it again?')).toBe(REPLIES.verify_code_resent({}))
+    expect(services.sendVerificationCode).toHaveBeenCalledTimes(2)
+    expect(context()).toMatchObject({ state: 'VERIFY_PHONE', verify_attempts: 0, verify_sends: 2 })
+    expect(await say(WRONG)).toBe(REPLIES.verify_wrong_code({})) // one wrong after the resend is not the third
+    // A message with a code in it is the code, never a request for another one
+    expect(await say(`the new code is ${SMS_CODE}`)).toBe(REPLIES.greet_returning({ name: 'John Smith' }))
+    expect(services.sendVerificationCode).toHaveBeenCalledTimes(2)
+  })
+
+  it('a resend over the limit of 3 codes per session offers a call back', async () => {
+    const { services, say, context } = setup()
+    await toCodeStep(say)
+    expect(await say('resend')).toBe(REPLIES.verify_code_resent({}))
+    expect(await say('Resend')).toBe(REPLIES.verify_code_resent({}))
+    expect(context().verify_sends).toBe(3)
+
+    expect(await say('resend')).toBe(REPLIES.verify_unavailable({}))
+    expect(services.sendVerificationCode).toHaveBeenCalledTimes(3) // the fourth is never sent
+    expect(context()).toMatchObject({ state: 'ASK_CALLBACK_TIME', verify_code_hash: null, phone_verified: false, cliente_id: null })
+    expect(await say(SMS_CODE)).toBe(REPLIES.ask_callback_time({})) // the last code no longer opens anything
+  })
+
+  it('a resend the service refuses (hourly limit for the phone, SMS down) offers a call back', async () => {
+    const { services, say, context } = setup()
+    await toCodeStep(say)
+    services.sendVerificationCode.mockResolvedValue({ sent: false })
+    expect(await say('send again')).toBe(REPLIES.verify_unavailable({}))
+    expect(context()).toMatchObject({ state: 'ASK_CALLBACK_TIME', verify_code_hash: null, phone_verified: false })
+  })
+
+  it('"the number is wrong" at the code step is a wrong attempt: no way back to another number', async () => {
+    const { say, context } = setup()
+    await toCodeStep(say)
+    expect(await say('that is not my number, use 704-555-9999')).toBe(REPLIES.verify_wrong_code({}))
+    expect(context()).toMatchObject({ state: 'VERIFY_PHONE', verify_attempts: 1, cliente_telefone: '7045551234' })
+  })
+
+  it('the account changed hands between the code and the read: nothing is opened', async () => {
+    const { services, say, context } = setup()
+    await toCodeStep(say)
+    services.findCustomerByPhone.mockResolvedValue({ ...found(), client_id: 'client-other' })
+    const reply = await say(SMS_CODE)
+    expect(reply).toBe(REPLIES.verify_failed({}))
+    expect(reply).not.toMatch(ACCOUNT)
+    expect(context()).toMatchObject({ state: 'ASK_CALLBACK_TIME', phone_verified: false, cliente_id: null, cliente_nome: null })
+  })
+})
+
+describe('engine guard', () => {
+  const FORCED: Partial<SessionContext> = {
+    // What an attacker would need in the session; none of it gets a handler to run
+    cliente_id: 'client-001', cliente_nome: 'John Smith', is_returning: true, target_appointment_id: 'appt-1',
+    appointments: [VISIT], selected_date: '2026-12-14', selected_time: '14:00', cliente_endereco: '123 Main St', intent_flow: 'cancel',
+  }
+
+  it.each<CarolState>([
+    'CANCEL_APPOINTMENT', 'CONFIRM_CANCEL', 'SHOW_APPOINTMENTS', 'SELECT_APPOINTMENT', 'CONFIRM_RESCHEDULE',
+    'RETURNING_CUSTOMER', 'DETECT_INTENT', 'CONFIRM_ADDRESS', 'CONFIRM_SUMMARY', 'CREATE_BOOKING', 'CREATE_LEAD',
+    'UPDATE_CLIENT_INFO', 'SAVE_PET_INFO', 'SAVE_ALLERGY_INFO', 'NEW_CUSTOMER_NAME', 'NEW_CUSTOMER_ADDRESS', 'UPDATE_PREFERENCE',
+  ])('a forced %s state without verification goes to VERIFY_PHONE', async state => {
+    const { services, llm, say, context } = parked(state, FORCED)
+    llm.classifyIntent.mockResolvedValue('cancel')
+
+    expect(await say('yes')).toBe(REPLIES.verify_wrong_code({}))
+    expect(context()).toMatchObject({ state: 'VERIFY_PHONE', phone_verified: false, verify_attempts: 1 })
+    expect(services.cancelAppointment).not.toHaveBeenCalled()
+    expect(services.createAppointment).not.toHaveBeenCalled()
+    expect(services.getClientHistory).not.toHaveBeenCalled()
+    expect(services.updateLead).not.toHaveBeenCalled()
+    expect(services.createLead).not.toHaveBeenCalled()
+  })
+
+  it('a silent hand-off into an account state stops at VERIFY_PHONE and costs no attempt', async () => {
+    // DONE is open without the code; its handler hands "cancel my visit" silently to SHOW_APPOINTMENTS
+    const { services, llm, say, context } = parked('DONE')
+    llm.classifyIntent.mockResolvedValue('cancel')
+
+    expect(await say('cancel my visit')).toBe(REPLIES.verify_ask_code({}))
+    expect(context()).toMatchObject({ state: 'VERIFY_PHONE', verify_attempts: 0, phone_verified: false })
+    expect(services.getClientHistory).not.toHaveBeenCalled()
+    expect(await say(SMS_CODE)).toBe(REPLIES.greet_returning({ name: 'John Smith' }))
+  })
+
+  it('the call-back states stay open without the code', async () => {
+    const { services, say } = parked('ASK_CALLBACK_TIME')
+    expect(await say('yes')).toBe(REPLIES.ask_callback_time({}))
+    expect(await say('3pm')).toBe(SCHEDULED)
+    expect(services.scheduleCallback).toHaveBeenCalledTimes(1)
+  })
+
+  it('a verified session is not touched', async () => {
+    const { services, llm, say } = parked('DETECT_INTENT', { ...FORCED, phone_verified: true })
+    services.getClientHistory.mockResolvedValue({
+      client_id: 'client-001', appointments: [{ ...VISIT, value: 150 }], total_appointments: 1, total_spent: 0, is_returning: true,
+    })
+    llm.classifyIntent.mockResolvedValue('cancel')
+    expect(await say('cancel my visit')).toContain('Here are your upcoming visits:')
+  })
+
+  it('"change my phone number" in a verified session changes nothing: the phone is not edited in chat', async () => {
+    const { services, llm, say, context } = parked('DETECT_INTENT', { ...FORCED, phone_verified: true })
+    llm.classifyIntent.mockResolvedValue('update_info')
+    ;(llm.extract as jest.Mock).mockImplementation(async (kind: string) =>
+      kind === 'client_update' ? { updates: { phone: '7045559999' } } : null)
+
+    expect(await say('change my phone number to 704-555-9999')).toBe(REPLIES.ask_update_details({}))
+    expect(await say('my phone, to 704-555-9999')).toBe(REPLIES.ask_update_details({}))
+    expect(await say('the phone number')).toBe(REPLIES.ask_intent({ name: 'John Smith' })) // third try: back to "how can I help"
+    expect(services.updateLead).not.toHaveBeenCalled()
+    expect(services.sendVerificationCode).not.toHaveBeenCalled()
+    expect(context()).toMatchObject({ state: 'DETECT_INTENT', cliente_telefone: '7045551234', phone_verified: true })
+  })
+})
+
+describe('new phone numbers', () => {
+  it('new phone numbers skip verification', async () => {
+    const { services, llm, say, context } = setup()
+    services.findCustomerByPhone.mockResolvedValue({ found: false })
+    ;(llm.extract as jest.Mock).mockImplementation(async (kind: string) => (kind === 'name' ? { name: 'Mary Jones' } : null))
+
+    expect(await toCodeStep(say)).toBe(REPLIES.ask_name({}))
+    expect(services.sendVerificationCode).not.toHaveBeenCalled()
+    expect(context()).toMatchObject({ state: 'NEW_CUSTOMER_NAME', pending_cliente_id: null, phone_verified: false })
+    // The guard is not active: the new-customer path goes on
+    expect(await say('Mary Jones')).toBe(REPLIES.explain_first_visit({ name: 'Mary Jones' }))
+    expect(context().state).toBe('NEW_CUSTOMER_ADDRESS')
+  })
+
+  it('a number that became an account while the chat was open: CREATE_LEAD asks for the code, nothing is written to it', async () => {
+    const { services, llm, say, context } = setup()
+    services.findCustomerByPhone.mockResolvedValueOnce({ found: false }) // not a customer at the lookup…
+    services.checkZipCoverage.mockResolvedValue({ covered: true, area_name: 'Fort Mill', additional_fee: 0 })
+    services.createLead.mockResolvedValue({ status: 'existing', client_id: 'client-001', client_name: 'John Smith', message: '' }) // …but one now
+    ;(llm.extract as jest.Mock).mockImplementation(async (kind: string) =>
+      kind === 'name' ? { name: 'Mallory' } : kind === 'address' ? { address: '9 Oak Ave, Charlotte, NC 28202', zip_code: '28202' } : null)
+
+    await toCodeStep(say)
+    await say('Mallory')
+    const reply = await say('9 Oak Ave, Charlotte, NC 28202')
+    expect(reply).toBe(REPLIES.verify_code_sent({}))
+    expect(reply).not.toMatch(ACCOUNT)
+    expect(services.updateLead).not.toHaveBeenCalled()
+    expect(context()).toMatchObject({ state: 'VERIFY_PHONE', pending_cliente_id: 'client-001', cliente_id: null, phone_verified: false })
+  })
+})
+
+describe('what leaves the server', () => {
+  it('the hash, the expiry and the pending id are in the stored session only: never in the turn result that is logged and returned', async () => {
+    const sessionId = `leak-${Math.random()}`
+    const services = buildMockServices()
+    services.findCustomerByPhone.mockResolvedValue(found())
+    const engine = new CarolStateMachine(services, buildMockLlm())
+    registerAllHandlers(engine)
+    const hash = hashVerificationCode(SMS_CODE, sessionId)
+
+    await engine.process('hi', sessionId)
+    await engine.process('704-555-1234', sessionId)
+    const sent = await engine.process('yes', sessionId)
+    const wrong = await engine.process(WRONG, sessionId)
+    const resent = await engine.process('resend', sessionId)
+
+    const stored = (services.updateSession as jest.Mock).mock.calls.at(-1)?.[1] as SessionContext
+    expect(stored).toMatchObject({ verify_code_hash: hash, pending_cliente_id: 'client-001' })
+    expect(stored.verify_expires_at).toEqual(expect.any(String))
+    for (const turn of [sent, wrong, resent]) {
+      const leaving = JSON.stringify(turn)
+      expect(leaving).not.toMatch(/verify_code_hash|verify_expires_at|pending_cliente_id|client-001/)
+      expect(leaving).not.toContain(hash)
+      expect(leaving).not.toContain(stored.verify_expires_at as string)
+      expect(turn.cliente_id).toBeUndefined()
+    }
+    // The rest of the turn's data is still there
+    expect(sent.metrics.extractedData).toMatchObject({ phone_verified: false, verify_sends: 1 })
+  })
+
+  it('no log line contains the code or the phone', async () => {
+    const lines: string[] = []
+    const record = (...args: unknown[]) => { lines.push(args.map(a => (typeof a === 'string' ? a : JSON.stringify(a))).join(' ')) }
+    const spies = (['log', 'info', 'warn', 'error', 'debug'] as const).map(m => jest.spyOn(console, m).mockImplementation(record))
+    try {
+      // Fixed session ids: a random one could contain the digits looked for below
+      const opened = setup('log-opened')
+      await toCodeStep(opened.say)
+      await opened.say(WRONG)
+      await opened.say('resend')
+      await opened.say(SMS_CODE)
+
+      const locked = setup('log-locked')
+      await toCodeStep(locked.say)
+      for (const guess of [WRONG, '111 111', '222-222']) await locked.say(guess)
+      await locked.say('3pm')
+    } finally {
+      spies.forEach(s => s.mockRestore())
+    }
+    const all = lines.join('\n')
+    expect(lines.length).toBeGreaterThan(0) // the real logger did write
+    expect(all).not.toMatch(/123456|654321|111 ?111|222-?222/)
+    expect(all).not.toMatch(/704\D{0,2}555\D?1234/)
+    expect(all).not.toMatch(/John|Smith|123 Main/)
+  })
+})

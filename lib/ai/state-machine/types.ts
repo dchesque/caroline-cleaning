@@ -21,6 +21,8 @@ export type CarolState =
   | 'COLLECT_PHONE'
   | 'CONFIRM_PHONE'
   | 'LOOKUP_CUSTOMER'
+  // An existing account: the code texted to its phone must be typed before anything of it is read
+  | 'VERIFY_PHONE'
   // New customer
   | 'NEW_CUSTOMER_NAME'
   | 'EXPLAIN_FIRST_VISIT'

@@ -90,6 +90,20 @@ export const REPLIES = {
   no_client_id: (_: NoData) =>
     'Sorry, something went wrong on my side. Could you share your phone number again so we can start over?',
 
+  // ── The texted code that opens an existing account: none of these may name the customer ──
+  verify_code_sent: (_: NoData) =>
+    'I found an account with this number. I just texted a 6-digit code to it — please type the code here.',
+  verify_code_resent: (_: NoData) => 'I just texted you a new 6-digit code — please type it here.',
+  verify_ask_code: (_: NoData) =>
+    'Before I can open your account, please type the 6-digit code I texted you. Type resend if you need a new one.',
+  verify_wrong_code: (_: NoData) =>
+    "That code doesn't match. Please type the 6-digit code I texted you, or type resend to get a new one.",
+  verify_expired: (_: NoData) => "That code has expired. Type resend and I'll text you a new one.",
+  verify_failed: (_: NoData) =>
+    "I couldn't verify this number, so I can't open the account in this chat. Would you like someone from our team to call you back?",
+  verify_unavailable: (_: NoData) =>
+    "I can't text a verification code to this number right now, so I can't open the account in this chat. Would you like someone from our team to call you back?",
+
   // ── New customer ──
   explain_first_visit: (d: Named) =>
     `Thanks${comma(d.name)}! Your first visit is free: we come see the property in person so we can plan the cleaning. What is the full address, including the ZIP code?`,
