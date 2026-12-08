@@ -366,16 +366,16 @@ describe('booking handlers: guards', () => {
       ['change the date', 'ASK_DATE', REPLIES.booking_correction({})],
     ])('"%s" cancels that visit and forgets it', async (text, nextState, response) => {
       const services = buildMockServices()
-      services.cancelAppointment.mockResolvedValue({ status: 'cancelled', appointment_id: 'old-1', message: '' })
+      services.cancelAppointment.mockResolvedValue({ status: 'cancelled' })
       const r = await handleConfirmSummary(text, booked({ booking_id: 'old-1', booking_confirmed: true }), services, buildMockLlm())
       expect(services.cancelAppointment).toHaveBeenCalledTimes(1)
-      expect(services.cancelAppointment.mock.calls[0][0]).toBe('old-1')
+      expect(services.cancelAppointment).toHaveBeenCalledWith('old-1', 'c1', 'Declined at the summary') // only as this session's client
       expect(r).toMatchObject({ nextState, response })
       expect(r.contextUpdates).toMatchObject({ booking_id: null, booking_confirmed: false, selected_date: null, selected_time: null })
     })
 
     it.each([
-      ['the service says error', () => Promise.resolve({ status: 'error', appointment_id: 'old-1', message: 'db' })],
+      ['the service finds no such visit of this client', () => Promise.resolve({ status: 'not_found' })],
       ['the service throws', () => Promise.reject(new Error('network'))],
     ])('the cancel fails (%s): Carol says so and keeps the visit in the context', async (_how, outcome) => {
       const services = buildMockServices()

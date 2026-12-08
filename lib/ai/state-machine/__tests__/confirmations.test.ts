@@ -48,6 +48,8 @@ describe('CONFIRM_RESCHEDULE polarity', () => {
     const s = services()
     const r = await handleConfirmReschedule(m, ctx(), s as any, llm() as any)
     expect(r.nextState).toBe('ASK_DATE')
+    expect(r.contextUpdates?.reschedule_from_id).toBe('a1')
+    expect(s.cancelAppointment).not.toHaveBeenCalled() // the old visit goes only when the new one is booked
   })
   it.each(['keep it', 'leave it'])('%s keeps the visit', async m => {
     const s = services()

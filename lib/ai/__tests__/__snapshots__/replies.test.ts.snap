@@ -81,7 +81,8 @@ Which day works for you?",
   "no_upcoming_appointments": "John, you have no upcoming visits. Would you like to schedule one?",
   "pet_info_saved": "Got it, I saved that about your pets. Our team loves animals!",
   "reschedule_aborted": "Okay, I've kept your visit as it is. Is there anything else I can help with?",
-  "reschedule_cancel_failed": "Sorry, I had trouble changing your previous visit. Please contact us directly.",
+  "reschedule_done": "Done — I moved your visit from Monday, December 14 at 2:00 PM to Wednesday, December 16 at 10:00 AM.",
+  "reschedule_old_kept": "Your new visit is booked for Wednesday, December 16 at 10:00 AM. I couldn't remove your earlier visit, so our team will take care of that.",
   "reschedule_pick_date": "Sure, what new date would you like?",
   "show_appointments": "Here are your upcoming visits:
 1. Monday, December 14 at 2:00 PM — Regular cleaning

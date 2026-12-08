@@ -27,6 +27,7 @@ export function makeContext(overrides: Partial<SessionContext> = {}): SessionCon
     duration_minutes: null,
     available_slots: null,
     target_appointment_id: null,
+    reschedule_from_id: null,
     appointments: null,
     booking_confirmed: false,
     booking_id: null,

@@ -68,9 +68,15 @@ export async function POST(request: NextRequest) {
                 result = await actionConfirmAppointment(services, params)
                 break
 
-            case 'cancel_appointment':
-                result = await actionCancelAppointment(services, params)
+            case 'cancel_appointment': {
+                // The visit is cancelled only as a visit of this client: the id alone is never enough
+                const { appointment_id, cliente_id, reason } = params
+                if (typeof appointment_id !== 'string' || !appointment_id || typeof cliente_id !== 'string' || !cliente_id) {
+                    return NextResponse.json({ error: 'appointment_id and cliente_id are required' }, { status: 400 })
+                }
+                result = await actionCancelAppointment(services, appointment_id, cliente_id, typeof reason === 'string' ? reason : '')
                 break
+            }
 
             case 'send_quote':
                 result = await actionSendQuote(supabase, session_id, params)
@@ -92,6 +98,11 @@ export async function POST(request: NextRequest) {
             result,
             created_at: new Date().toISOString()
         })
+
+        // No upcoming visit with that id belongs to that client: never answered as a success
+        if (action === 'cancel_appointment' && result?.status === 'not_found') {
+            return NextResponse.json({ success: false, action, result }, { status: 404 })
+        }
 
         return NextResponse.json({
             success: true,
@@ -247,10 +258,9 @@ async function actionConfirmAppointment(services: CarolServices, params: any) {
 }
 
 // Cancelar agendamento
-async function actionCancelAppointment(services: CarolServices, params: any) {
+async function actionCancelAppointment(services: CarolServices, appointmentId: string, clienteId: string, reason: string) {
     try {
-        const { appointment_id, reason } = params
-        return await services.cancelAppointment(appointment_id, reason)
+        return await services.cancelAppointment(appointmentId, clienteId, reason)
     } catch (e) {
         logger.error('[Cancel Appointment] Error', { error: e instanceof Error ? e.message : String(e) })
         return { status: 'error', message: 'Internal error processing request' }

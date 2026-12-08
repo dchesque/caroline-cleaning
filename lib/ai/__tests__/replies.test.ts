@@ -106,6 +106,17 @@ Which one? (reply with the number)`)
     expect(REPLIES.reschedule_pick_date({}).toLowerCase()).not.toContain('cancel')
   })
 
+  it('reschedule_done names both visits', () => {
+    expect(REPLIES.reschedule_done({ old_date: '2026-12-14', old_time: '14:00', date: '2026-12-16', time: '10:00' })).toBe(
+      'Done — I moved your visit from Monday, December 14 at 2:00 PM to Wednesday, December 16 at 10:00 AM.')
+  })
+
+  it('reschedule_old_kept says the new visit is booked and never that the old one is gone', () => {
+    const text = REPLIES.reschedule_old_kept({ date: '2026-12-16', time: '10:00' })
+    expect(text).toContain('booked for Wednesday, December 16 at 10:00 AM')
+    expect(text).not.toMatch(/moved|cancelled/)
+  })
+
   it('zip_not_covered never invents areas', () => {
     expect(REPLIES.zip_not_covered({ name: null, cities: [] })).not.toMatch(/Charlotte|Fort Mill/)
   })
@@ -121,7 +132,7 @@ const SAMPLE: { [K in ReplyKey]: Parameters<(typeof REPLIES)[K]>[0] } = {
   ask_zip: { address: '123 Main St' },
   ask_phone_lookup: {}, ask_correct_phone: {}, callback_offer: {}, callback_offer_for: { item: 'ZIP code' },
   ask_callback_time_again: {}, availability_error: {}, need_zip: {}, need_zip_update: {}, zip_check_error: {},
-  reschedule_cancel_failed: {}, anything_else: {}, faq_fallback: {}, update_failed: {},
+  anything_else: {}, faq_fallback: {}, update_failed: {},
   zip_not_covered: { name: 'John Smith', cities: ['Charlotte NC', 'Fort Mill SC'] },
   confirm_address: { address: '123 Main St, Fort Mill, SC 29708' },
   ask_service_type: {},
@@ -145,6 +156,8 @@ const SAMPLE: { [K in ReplyKey]: Parameters<(typeof REPLIES)[K]>[0] } = {
   invalid_selection: {},
   confirm_cancel: VISIT, confirm_reschedule: VISIT, cancel_success: VISIT,
   cancel_error: {}, cancel_aborted: {}, reschedule_aborted: {}, reschedule_pick_date: {},
+  reschedule_done: { old_date: '2026-12-14', old_time: '14:00', date: '2026-12-16', time: '10:00' },
+  reschedule_old_kept: { date: '2026-12-16', time: '10:00' },
   ask_callback_time: {}, callback_need_phone: {}, callback_error: {},
   callback_scheduled: { name: 'John Smith', time: '14:00' },
   ask_pet_info: {}, pet_info_saved: {}, ask_allergy_info: {}, allergy_info_saved: {},

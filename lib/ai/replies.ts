@@ -187,6 +187,11 @@ export const REPLIES = {
     "Okay, I've kept your visit as it is. Is there anything else I can help with?",
   // The old visit is cancelled only when the new one is booked, so it must not be called cancelled here.
   reschedule_pick_date: (_: NoData) => 'Sure, what new date would you like?',
+  reschedule_done: (d: Visit & { old_date: string; old_time: string }) =>
+    `Done — I moved your visit from ${formatDateLong(d.old_date)} at ${formatTime12(d.old_time)} to ${formatDateLong(d.date)} at ${formatTime12(d.time)}.`,
+  // The new visit is booked but the old one could not be cancelled: say so, a person removes it
+  reschedule_old_kept: (d: Visit) =>
+    `Your new visit is booked for ${formatDateLong(d.date)} at ${formatTime12(d.time)}. I couldn't remove your earlier visit, so our team will take care of that.`,
 
   // ── Callback ──
   ask_callback_time: (_: NoData) => 'What time works best for a call back?',
@@ -226,8 +231,6 @@ export const REPLIES = {
     'I need the ZIP code with your new address. Could you send the full address, including the ZIP code?',
   zip_check_error: (_: NoData) =>
     'I had trouble checking your area. Could you confirm your address with ZIP code?',
-  reschedule_cancel_failed: (_: NoData) =>
-    "Sorry, I had trouble changing your previous visit. Please contact us directly.",
   anything_else: (_: NoData) => 'Is there anything else I can help you with?',
   faq_fallback: (_: NoData) => FAQ_FALLBACK,
 

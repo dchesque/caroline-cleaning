@@ -1,0 +1,244 @@
+// lib/ai/state-machine/__tests__/flow-reschedule.test.ts
+// A returning customer moves a visit, through the real engine and handlers. Services are mocked at the boundary.
+//
+//   DETECT_INTENT → (SHOW_APPOINTMENTS) the list → SELECT_APPOINTMENT → (CONFIRM_RESCHEDULE) the question
+//     → "yes" → remembers the old visit, CANCELS NOTHING → ASK_DATE → … → CONFIRM_SUMMARY
+//     → "yes" → (CREATE_BOOKING) writes the new visit, and only then cancels the old one → COLLECT_PREFERENCE → DONE
+
+import { REPLIES } from '@/lib/ai/replies'
+import { logger } from '@/lib/logger'
+import { handleCreateBooking } from '../handlers/booking'
+import { buildMockLlm, buildMockServices, makeContext, startConversation } from './helpers'
+import type { SessionContext } from '../types'
+
+jest.mock('@/lib/utils', () => ({ ...jest.requireActual('@/lib/utils'), todayNY: () => '2026-12-07' })) // a Monday
+jest.mock('@/lib/logger', () => ({ logger: { debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn() } }))
+jest.mock('@/lib/tracking/server', () => ({
+  fireServerConversion: jest.fn((input: { eventName: string; userData?: unknown; customData?: unknown }) => ({
+    eventId: 'evt-1', eventName: input.eventName, userData: input.userData, customData: input.customData,
+  })),
+}))
+
+const ADDRESS = '456 Oak Ave, Fort Mill, SC 29708'
+const VISITS = [
+  { id: 'appt-1', service_type: 'regular', date: '2026-12-14', time: '14:00', status: 'agendado', value: 150 },
+  { id: 'appt-2', service_type: 'deep', date: '2026-12-21', time: '09:00', status: 'confirmado', value: 250 },
+]
+const LIST =
+`Here are your upcoming visits:
+1. Monday, December 14 at 2:00 PM — Regular cleaning
+2. Monday, December 21 at 9:00 AM — Deep cleaning
+Which one? (reply with the number)`
+const MOVED = 'Done — I moved your visit from Monday, December 14 at 2:00 PM to Wednesday, December 16 at 10:00 AM.'
+const NEW_VISIT = { date: '2026-12-16', time: '10:00' }
+
+const customer = (o: Partial<SessionContext> = {}) => makeContext({
+  state: 'DETECT_INTENT', is_returning: true, cliente_id: 'client-001', cliente_nome: 'Jane Doe', cliente_telefone: '7045559876',
+  cliente_endereco: ADDRESS, cliente_zip: '29708', ...o,
+})
+
+function setup(o: Partial<SessionContext> = {}) {
+  const services = buildMockServices(customer(o))
+  services.getClientHistory.mockResolvedValue({
+    client_id: 'client-001', appointments: VISITS, total_appointments: 2, total_spent: 0, is_returning: true,
+  })
+  services.getAvailableSlots.mockResolvedValue({
+    date: '2026-12-16', slots: [{ time: '10:00', end_time: '12:00' }, { time: '14:00', end_time: '16:00' }], total: 2,
+  })
+  services.createAppointment.mockResolvedValue({ status: 'created', appointment_id: 'appt-new' })
+  services.cancelAppointment.mockResolvedValue({ status: 'cancelled' })
+  const llm = buildMockLlm()
+  llm.classifyIntent.mockResolvedValue('reschedule')
+  return { services, llm, ...startConversation(services, llm, `reschedule-${Math.random()}`) }
+}
+
+/** Up to the summary of the new visit (December 16, 10 AM) that replaces the first one of the list. */
+async function toSummary(say: (message: string) => Promise<string>): Promise<string> {
+  await say('I need to reschedule')
+  await say('1')
+  await say('yes')
+  await say('december 16')
+  return say('10am')
+}
+
+beforeEach(() => (logger.error as jest.Mock).mockClear())
+
+describe('returning customer reschedules a visit', () => {
+  it('keeps the old visit until the new one exists', async () => {
+    const { services, say, context } = setup()
+
+    expect(await say('I need to reschedule')).toBe(LIST)
+    expect(await say('1')).toBe("Just to confirm: you'd like to reschedule your visit on Monday, December 14 at 2:00 PM? (yes / no)")
+    expect(await say('yes')).toBe(REPLIES.reschedule_pick_date({}))
+    expect(context()).toMatchObject({ state: 'ASK_DATE', reschedule_from_id: 'appt-1', service_type: 'regular' })
+    expect(services.cancelAppointment).not.toHaveBeenCalled() // the yes cancels nothing
+
+    expect(await say('december 16')).toBe('On Wednesday, December 16 I have these times open: 10:00 AM, 2:00 PM. Which one works for you?')
+    expect(await say('10am')).toContain('• Date: Wednesday, December 16\n• Time: 10:00 AM')
+    expect(context()).toMatchObject({ state: 'CONFIRM_SUMMARY', reschedule_from_id: 'appt-1' })
+    expect(services.createAppointment).not.toHaveBeenCalled()
+    expect(services.cancelAppointment).not.toHaveBeenCalled()
+
+    expect(await say('yes')).toBe(`${MOVED}\n\n${REPLIES.ask_preference({})}`)
+    expect(services.createAppointment).toHaveBeenCalledTimes(1)
+    // The old visit is named so it does not count against the limit of 3 future visits
+    expect(services.createAppointment).toHaveBeenCalledWith(expect.objectContaining({
+      client_id: 'client-001', ...NEW_VISIT, service_type: 'regular', reschedule_from_id: 'appt-1',
+    }))
+    expect(services.cancelAppointment).toHaveBeenCalledTimes(1)
+    expect(services.cancelAppointment).toHaveBeenCalledWith('appt-1', 'client-001', 'Rescheduled via chat')
+    expect(services.createAppointment.mock.invocationCallOrder[0]).toBeLessThan(services.cancelAppointment.mock.invocationCallOrder[0])
+    expect(context()).toMatchObject({ state: 'COLLECT_PREFERENCE', booking_id: 'appt-new', reschedule_from_id: null })
+    expect(logger.error).not.toHaveBeenCalled()
+
+    expect(await say('sms')).toBe(REPLIES.done_booking({ name: 'Jane Doe', ...NEW_VISIT }))
+    expect(services.cancelAppointment).toHaveBeenCalledTimes(1)
+    expect(services.createAppointment).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the old visit when the customer gives up', async () => {
+    const { services, say, context } = setup()
+    await toSummary(say)
+
+    expect(await say('no')).toBe(REPLIES.booking_cancelled_by_user({}))
+    expect(context().state).toBe('DETECT_INTENT')
+    expect(services.createAppointment).not.toHaveBeenCalled()
+    expect(services.cancelAppointment).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['is taken meanwhile', { status: 'conflict' as const, available_times: ['14:00'] }],
+    ['cannot be booked', { status: 'error' as const }],
+    ['is over the limit', { status: 'limit' as const }],
+  ])('keeps the old visit when the new one %s', async (_why, outcome) => {
+    const { services, say } = setup()
+    await toSummary(say)
+    services.createAppointment.mockResolvedValueOnce(outcome)
+
+    await say('yes')
+    expect(services.cancelAppointment).not.toHaveBeenCalled()
+  })
+
+  it('"no" at "reschedule this visit?" keeps it and remembers nothing', async () => {
+    const { services, say, context } = setup()
+    await say('I need to reschedule')
+    await say('1')
+
+    expect(await say('no')).toBe(REPLIES.reschedule_aborted({}))
+    expect(context()).toMatchObject({ state: 'DETECT_INTENT', reschedule_from_id: null })
+    expect(services.cancelAppointment).not.toHaveBeenCalled()
+  })
+
+  it('a reschedule started and abandoned: an ordinary booking afterwards cancels nothing', async () => {
+    const { services, llm, say, context } = setup()
+    await toSummary(say)
+    await say('no')
+
+    llm.classifyIntent.mockResolvedValue('schedule')
+    expect(await say('I want to book another cleaning')).toBe(REPLIES.confirm_address({ address: ADDRESS }))
+    expect(context().reschedule_from_id).toBeNull()
+    await say('yes')
+    await say('regular cleaning')
+    await say('december 16')
+    await say('10am')
+    expect(await say('yes')).toBe(REPLIES.ask_preference({})) // a plain booking: nothing "moved"
+    expect(services.createAppointment).toHaveBeenCalledTimes(1)
+    expect(services.createAppointment.mock.calls[0][0].reschedule_from_id ?? null).toBeNull()
+    await say('sms')
+    expect(context().state).toBe('DONE')
+    expect(services.cancelAppointment).not.toHaveBeenCalled()
+  })
+
+  it.each(['cancel', 'reschedule', 'faq', 'callback'])('a new "%s" request forgets the abandoned reschedule', async intent => {
+    const { services, llm, say, context } = setup()
+    services.getBusinessInfo.mockResolvedValue({ name: '', phone: '', email: '', hours: '', cities: [], faq: [] })
+    await toSummary(say)
+    await say('no')
+
+    llm.classifyIntent.mockResolvedValue(intent)
+    await say('something else please')
+    expect(context().reschedule_from_id).toBeNull()
+    expect(services.cancelAppointment).not.toHaveBeenCalled()
+  })
+
+  it('a fresh reschedule of another visit replaces the abandoned one: only that visit is cancelled', async () => {
+    const { services, say } = setup()
+    await toSummary(say)
+    await say('no')
+
+    await say('I need to reschedule')
+    await say('2')
+    await say('yes')
+    await say('december 16')
+    await say('10am')
+    await say('yes')
+    expect(services.cancelAppointment).toHaveBeenCalledTimes(1)
+    expect(services.cancelAppointment).toHaveBeenCalledWith('appt-2', 'client-001', 'Rescheduled via chat')
+  })
+
+  it.each([
+    ['answers not_found', () => Promise.resolve({ status: 'not_found' as const }), 'not_found'],
+    ['fails', () => Promise.reject(new Error('cancelAppointment failed')), 'error'],
+  ])('the new visit is booked but cancelling the old one %s: the new one stays and Carol says the truth', async (_how, outcome, status) => {
+    const { services, say, context } = setup()
+    services.cancelAppointment.mockImplementation(outcome)
+    await toSummary(say)
+
+    const reply = await say('yes')
+    expect(reply).toBe(
+      "Your new visit is booked for Wednesday, December 16 at 10:00 AM. I couldn't remove your earlier visit, so our team will take care of that.\n\n" +
+      REPLIES.ask_preference({}))
+    expect(reply).not.toContain('moved')
+    expect(services.createAppointment).toHaveBeenCalledTimes(1)
+    expect(services.cancelAppointment).toHaveBeenCalledTimes(1) // tried once: the id is not kept for a second try
+    expect(context()).toMatchObject({ state: 'COLLECT_PREFERENCE', booking_id: 'appt-new', reschedule_from_id: null })
+    // One line, with the two ids and the status only
+    expect(logger.error).toHaveBeenCalledTimes(1)
+    expect((logger.error as jest.Mock).mock.calls[0][1]).toEqual({ appointmentId: 'appt-new', rescheduleFromId: 'appt-1', status })
+  })
+
+  it('ignores an appointment id that is not in the session list', async () => {
+    const { services, say, context } = setup({ state: 'CONFIRM_RESCHEDULE', target_appointment_id: 'not-mine', appointments: VISITS })
+
+    // Not an odd extra turn: the list comes back in the same reply
+    expect(await say('yes')).toBe(LIST)
+    expect(context()).toMatchObject({ state: 'SELECT_APPOINTMENT', target_appointment_id: null, reschedule_from_id: null })
+    expect(services.cancelAppointment).not.toHaveBeenCalled()
+  })
+})
+
+describe('CREATE_BOOKING on a reschedule: guards', () => {
+  const atYes = (o: Partial<SessionContext> = {}) => customer({
+    service_type: 'regular', duration_minutes: 120, selected_date: NEW_VISIT.date, selected_time: NEW_VISIT.time,
+    appointments: VISITS, reschedule_from_id: 'appt-1', ...o,
+  })
+
+  it('an old visit id that is not in the session list is never cancelled, and Carol does not say it moved', async () => {
+    const services = buildMockServices()
+    services.createAppointment.mockResolvedValue({ status: 'created', appointment_id: 'appt-new' })
+    const r = await handleCreateBooking('', atYes({ reschedule_from_id: 'not-mine' }), services, buildMockLlm())
+
+    expect(services.cancelAppointment).not.toHaveBeenCalled()
+    expect(r.response).toBe(`${REPLIES.reschedule_old_kept(NEW_VISIT)}\n\n${REPLIES.ask_preference({})}`)
+    expect(r.contextUpdates).toMatchObject({ booking_id: 'appt-new', reschedule_from_id: null })
+  })
+
+  it('the "new" visit is the old one itself (same day and time asked again): it is not cancelled', async () => {
+    const services = buildMockServices()
+    services.createAppointment.mockResolvedValue({ status: 'created', appointment_id: 'appt-1' })
+    const r = await handleCreateBooking('', atYes(), services, buildMockLlm())
+
+    expect(services.cancelAppointment).not.toHaveBeenCalled()
+    expect(r).toMatchObject({ nextState: 'COLLECT_PREFERENCE', response: REPLIES.ask_preference({}) })
+    expect(r.contextUpdates).toMatchObject({ booking_id: 'appt-1', reschedule_from_id: null })
+  })
+
+  it('a booking that is not a reschedule cancels nothing', async () => {
+    const services = buildMockServices()
+    services.createAppointment.mockResolvedValue({ status: 'created', appointment_id: 'appt-new' })
+    const r = await handleCreateBooking('', atYes({ reschedule_from_id: null }), services, buildMockLlm())
+
+    expect(services.cancelAppointment).not.toHaveBeenCalled()
+    expect(r.response).toBe(REPLIES.ask_preference({}))
+  })
+})

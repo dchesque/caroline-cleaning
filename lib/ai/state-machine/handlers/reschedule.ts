@@ -3,25 +3,18 @@
 import type { StateHandler } from '../types'
 import { parseConfirmation } from '../parsers'
 import { askAgain } from './ask-again'
-import { logger } from '@/lib/logger'
+import { backToList } from './cancel'
 
 /**
  * CONFIRM_RESCHEDULE: Confirm that the user wants to reschedule the selected appointment.
- * If yes → cancel the old appointment and go to ASK_DATE for a new one.
+ * If yes → remember the old visit and go to ASK_DATE for the new one. NOTHING is cancelled here:
+ *          the old visit is cancelled by CREATE_BOOKING, once the new one exists.
  * If no → return to DETECT_INTENT.
  */
-export const handleConfirmReschedule: StateHandler = async (message, context, services, llm) => {
-  const selected = (context.appointments ?? []).find(
-    (a: any) => a.id === context.target_appointment_id
-  )
-
-  if (!selected) {
-    return {
-      nextState: 'SHOW_APPOINTMENTS',
-      response: await llm.generate('invalid_selection', {}),
-      contextUpdates: { target_appointment_id: null },
-    }
-  }
+export const handleConfirmReschedule: StateHandler = async (message, context, _services, llm) => {
+  // Only a visit from the session's own list can be rescheduled
+  const selected = (context.appointments ?? []).find(a => a.id === context.target_appointment_id)
+  if (!selected) return backToList
 
   const confirmation = () => llm.generate('confirm_reschedule', { date: selected.date, time: selected.time })
 
@@ -42,38 +35,19 @@ export const handleConfirmReschedule: StateHandler = async (message, context, se
   }
 
   if (answer === 'yes') {
-    // Cancel the old appointment first
-    const appointmentId = context.target_appointment_id
-    if (appointmentId) {
-      try {
-        await services.cancelAppointment(appointmentId, 'Rescheduled via chat')
-      } catch (cancelError) {
-        logger.error('[reschedule] Failed to cancel old appointment', { error: cancelError instanceof Error ? cancelError.message : String(cancelError) })
-        return {
-          nextState: 'DONE',
-          response: await llm.generate('reschedule_cancel_failed', {}),
-        }
-      }
-    }
-
-    // Preserve service type from the old appointment if possible
-    const appointment = (context.appointments ?? []).find(
-      (a: any) => a.id === context.target_appointment_id
-    )
-    const serviceType = appointment?.service_type ?? context.service_type
-
-    const response = await llm.generate('reschedule_pick_date', {})
-
     return {
       nextState: 'ASK_DATE',
-      response,
+      response: await llm.generate('reschedule_pick_date', {}),
       contextUpdates: {
+        // If the customer gives up on the way, the old visit simply stays
+        reschedule_from_id: selected.id,
         target_appointment_id: null,
         selected_date: null,
         selected_time: null,
         booking_id: null,
         booking_confirmed: false,
-        service_type: serviceType,
+        // Same service as the visit being moved
+        service_type: selected.service_type ?? context.service_type,
         retry_count: 0,
       },
     }

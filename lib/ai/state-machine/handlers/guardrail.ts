@@ -16,6 +16,12 @@ export function routeByIntent(
   context: SessionContext,
   message: string,
 ): HandlerResult | null {
+  const routed = routeTo(intent, context, message)
+  // A new request starts here: a reschedule left unfinished must not cancel anything in what comes next
+  return routed && { ...routed, contextUpdates: { ...routed.contextUpdates, reschedule_from_id: null } }
+}
+
+function routeTo(intent: string, context: SessionContext, message: string): HandlerResult | null {
   switch (intent) {
     case 'schedule': {
       if (context.is_returning && context.cliente_endereco) {

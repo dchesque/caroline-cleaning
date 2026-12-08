@@ -10,6 +10,7 @@ import {
 import { askAgain, readDate, readYesNo } from './ask-again'
 import { fireServerConversion } from '@/lib/tracking/server'
 import { todayNY } from '@/lib/utils'
+import { logger } from '@/lib/logger'
 
 /** Service type from the customer's words: the parser first, then the model (checked against the closed list). */
 async function readServiceType(message: string, llm: CarolLLM) {
@@ -481,7 +482,7 @@ export const handleConfirmSummary: StateHandler = async (message, context, servi
   if (context.booking_id) {
     let cancelled = false
     try {
-      cancelled = (await services.cancelAppointment(context.booking_id, 'Declined at the summary')).status === 'cancelled'
+      cancelled = (await services.cancelAppointment(context.booking_id, visit.client_id, 'Declined at the summary')).status === 'cancelled'
     } catch {
       // answered below
     }
@@ -526,6 +527,7 @@ export const handleCreateBooking: StateHandler = async (message, context, servic
     duration: visit.duration,
     addons: context.selected_addons ?? [],
     client_ip: context.browser_context?.clientIp,
+    reschedule_from_id: context.reschedule_from_id ?? null,
   })
 
   if (result.status === 'conflict') {
@@ -613,13 +615,41 @@ export const handleCreateBooking: StateHandler = async (message, context, servic
     // The visit is booked either way
   }
 
+  // A reschedule: the new visit exists, so the old one goes now, and only now. If that fails the new visit stays
+  // (never undone) and the reply says so. The service booking the old visit itself again is not a move: nothing to cancel.
+  let moved = ''
+  const oldId = context.reschedule_from_id
+  if (oldId && oldId !== result.appointment_id) {
+    // Only a visit from the session's own list, and the service cancels it only as a visit of this client
+    const old = (context.appointments ?? []).find(a => a.id === oldId)
+    let status = 'not_in_list'
+    if (old) {
+      try {
+        status = (await services.cancelAppointment(oldId, visit.client_id, 'Rescheduled via chat')).status
+      } catch {
+        status = 'error'
+      }
+    }
+    if (old && status === 'cancelled') {
+      moved = await llm.generate('reschedule_done', { old_date: old.date, old_time: old.time, date: visit.date, time: visit.time })
+    } else {
+      logger.error('[reschedule] new visit booked, old visit not cancelled', {
+        appointmentId: result.appointment_id, rescheduleFromId: oldId, status,
+      })
+      moved = await llm.generate('reschedule_old_kept', { date: visit.date, time: visit.time })
+    }
+  }
+
+  const askPreference = await llm.generate('ask_preference', {})
   return {
     nextState: 'COLLECT_PREFERENCE',
-    response: await llm.generate('ask_preference', {}),
+    response: [moved, askPreference].filter(Boolean).join('\n\n'),
     contextUpdates: {
       booking_id: result.appointment_id,
       booking_confirmed: true,
       pending_conversion: pendingConversion,
+      // Used once, whatever the result: it must never reach a later booking
+      reschedule_from_id: null,
       retry_count: 0,
     },
   }

@@ -1,289 +1,163 @@
 // lib/ai/state-machine/__tests__/flow-cancel.test.ts
-// Integration test: returning customer → cancel appointment flow
+// A returning customer cancels a visit, through the real engine and handlers. Services are mocked at the boundary.
 //
-// Flow (starting from a recognised returning customer):
-//   RETURNING_CUSTOMER → DETECT_INTENT
-//     → (silent) SHOW_APPOINTMENTS → SELECT_APPOINTMENT
-//     → (silent) CONFIRM_CANCEL → CONFIRM_CANCEL (user answers yes)
-//     → (silent) CANCEL_APPOINTMENT → DONE
+//   DETECT_INTENT → (SHOW_APPOINTMENTS) the list → SELECT_APPOINTMENT → (CONFIRM_CANCEL) the question
+//     → "yes" → (CANCEL_APPOINTMENT) the only step that cancels → DONE
 
-import { CarolStateMachine } from '../engine'
-import { registerAllHandlers } from '../handlers/index'
-import type { CarolServices } from '@/lib/services/carol-services'
-import type { CarolLLM } from '@/lib/ai/llm'
+import { REPLIES } from '@/lib/ai/replies'
+import { handleCancelAppointment } from '../handlers/cancel'
+import { buildMockLlm, buildMockServices, makeContext, startConversation } from './helpers'
 import type { SessionContext } from '../types'
 
-// ─────────────────────────────────────────────────────────────
-// Fixtures
-// ─────────────────────────────────────────────────────────────
+jest.mock('@/lib/utils', () => ({ ...jest.requireActual('@/lib/utils'), todayNY: () => '2026-12-07' })) // a Monday
 
-const RETURNING_CUSTOMER_CONTEXT: SessionContext = {
-  state: 'RETURNING_CUSTOMER',
-  previousState: 'LOOKUP_CUSTOMER',
-  language: 'en',
-  cliente_id: 'client-returning-01',
-  cliente_nome: 'Jane Doe',
-  cliente_telefone: '7045559876',
-  cliente_endereco: '456 Oak Ave, Fort Mill, SC 29708',
-  cliente_zip: '29708',
-  cliente_email: 'jane@example.com',
-  is_returning: true,
-  service_type: null,
-  selected_date: null,
-  selected_time: null,
-  duration_minutes: null,
-  available_slots: null,
-  target_appointment_id: null,
-  appointments: [
-    {
-      id: 'appt-upcoming-01',
-      service_type: 'regular',
-      date: '2099-06-15',
-      time: '09:00',
-      status: 'agendado',
-      value: 150,
-    },
-    {
-      id: 'appt-upcoming-02',
-      service_type: 'deep',
-      date: '2099-07-01',
-      time: '13:00',
-      status: 'agendado',
-      value: 250,
-    },
-  ],
-  booking_confirmed: false,
-  booking_id: null,
-  canal_preferencia: 'sms',
-  retry_count: 0,
-  last_error: null,
-  pets_info: null,
-  allergy_info: null,
+const VISITS = [
+  { id: 'appt-1', service_type: 'regular', date: '2026-12-14', time: '14:00', status: 'agendado', value: 150 },
+  { id: 'appt-2', service_type: 'deep', date: '2026-12-21', time: '09:00', status: 'confirmado', value: 250 },
+]
+// Never listed: already happened, or already cancelled
+const NOT_LISTED = [
+  { id: 'appt-old', service_type: 'regular', date: '2026-11-30', time: '14:00', status: 'concluido', value: 150 },
+  { id: 'appt-gone', service_type: 'regular', date: '2026-12-15', time: '10:00', status: 'cancelado', value: 150 },
+]
+const LIST =
+`Here are your upcoming visits:
+1. Monday, December 14 at 2:00 PM — Regular cleaning
+2. Monday, December 21 at 9:00 AM — Deep cleaning
+Which one? (reply with the number)`
+const QUESTION = "Just to confirm: you'd like to cancel your visit on Monday, December 14 at 2:00 PM? (yes / no)"
+
+const customer = (o: Partial<SessionContext> = {}) => makeContext({
+  state: 'DETECT_INTENT', is_returning: true, cliente_id: 'client-001', cliente_nome: 'Jane Doe', cliente_telefone: '7045559876',
+  cliente_endereco: '456 Oak Ave, Fort Mill, SC 29708', cliente_zip: '29708', ...o,
+})
+
+function setup(o: Partial<SessionContext> = {}) {
+  const services = buildMockServices(customer(o))
+  services.getClientHistory.mockResolvedValue({
+    client_id: 'client-001', appointments: [...VISITS, ...NOT_LISTED], total_appointments: 4, total_spent: 0, is_returning: true,
+  })
+  services.cancelAppointment.mockResolvedValue({ status: 'cancelled' })
+  const llm = buildMockLlm()
+  llm.classifyIntent.mockResolvedValue('cancel')
+  return { services, llm, ...startConversation(services, llm, `cancel-${Math.random()}`) }
 }
 
-// ─────────────────────────────────────────────────────────────
-// Mock factories
-// ─────────────────────────────────────────────────────────────
-
-function buildMockServices(initialContext: SessionContext): jest.Mocked<CarolServices> {
-  let storedContext = { ...initialContext }
-
-  return {
-    getSession: jest.fn().mockImplementation(async () => ({ ...storedContext })),
-    getDefaultContext: jest.fn().mockReturnValue({ ...RETURNING_CUSTOMER_CONTEXT, state: 'GREETING' }),
-    updateSession: jest.fn().mockImplementation(async (_id: string, ctx: SessionContext) => {
-      storedContext = { ...ctx }
-    }),
-    saveMessage: jest.fn().mockResolvedValue(undefined),
-    findCustomerByPhone: jest.fn(),
-    getClientHistory: jest.fn().mockResolvedValue({
-      client_id: 'client-returning-01',
-      appointments: initialContext.appointments ?? [],
-      total_appointments: 2,
-      total_spent: 400,
-      is_returning: true,
-    }),
-    getAvailableSlots: jest.fn(),
-    getAvailableSlotsMultiDay: jest.fn(),
-    checkZipCoverage: jest.fn(),
-    getServicePricing: jest.fn(),
-    getBusinessInfo: jest.fn(),
-    createLead: jest.fn(),
-    updateLead: jest.fn(),
-    createAppointment: jest.fn(),
-    cancelAppointment: jest.fn().mockResolvedValue({
-      status: 'cancelled',
-      appointment_id: 'appt-upcoming-01',
-      message: 'Appointment cancelled successfully',
-    }),
-    confirmAppointment: jest.fn(),
-    scheduleCallback: jest.fn(),
-    getHistory: jest.fn(),
-  } as unknown as jest.Mocked<CarolServices>
+/** Up to "cancel this visit? (yes / no)" for the first visit of the list. Returns that question. */
+async function toQuestion(say: (message: string) => Promise<string>): Promise<string> {
+  await say('I want to cancel my appointment')
+  return say('1')
 }
 
-function buildMockLlm(): jest.Mocked<CarolLLM> {
-  return {
-    
-    extract: jest.fn(),
-    classifyIntent: jest.fn(),
-    generate: jest.fn().mockImplementation(async (template: string) => `[${template}]`),
-    generateFaq: jest.fn(),
-  } as unknown as jest.Mocked<CarolLLM>
-}
+describe('returning customer cancels a visit', () => {
+  it('the model conversation: nothing is cancelled before the yes', async () => {
+    const { services, say, context } = setup()
 
-// ─────────────────────────────────────────────────────────────
-// Test suite
-// ─────────────────────────────────────────────────────────────
+    expect(await say('I want to cancel my appointment')).toBe(LIST) // only what is still ahead
+    expect(services.getClientHistory).toHaveBeenCalledWith('client-001')
+    expect(context().state).toBe('SELECT_APPOINTMENT')
 
-describe('Returning customer → cancel appointment flow (integration)', () => {
-  let services: jest.Mocked<CarolServices>
-  let llm: jest.Mocked<CarolLLM>
-  let engine: CarolStateMachine
-  const SESSION = 'test-session-cancel'
-
-  beforeEach(() => {
-    services = buildMockServices(RETURNING_CUSTOMER_CONTEXT)
-    llm = buildMockLlm()
-    engine = new CarolStateMachine(services, llm)
-    registerAllHandlers(engine)
-  })
-
-  // ── Step 1: greet returning customer ──────────────────────
-  it('Step 1 — greets returning customer by name and enters DETECT_INTENT', async () => {
-    const result = await engine.process('hello', SESSION)
-
-    expect(result.state).toBe('DETECT_INTENT')
-    expect(llm.generate).toHaveBeenCalledWith('greet_returning', expect.objectContaining({
-      name: 'Jane Doe',
-    }), 'en')
-  })
-
-  // ── Step 2: user expresses cancel intent ──────────────────
-  it('Step 2 — "I want to cancel" routes to SHOW_APPOINTMENTS and shows appointment list', async () => {
-    // Advance to DETECT_INTENT
-    await engine.process('hello', SESSION)
-
-    // User says they want to cancel
-    ;(llm.classifyIntent as jest.Mock).mockResolvedValueOnce('cancel')
-
-    const result = await engine.process('I want to cancel my appointment', SESSION)
-
-    // DETECT_INTENT → silent SHOW_APPOINTMENTS → SELECT_APPOINTMENT
-    expect(result.state).toBe('SELECT_APPOINTMENT')
-    expect(services.getClientHistory).toHaveBeenCalledWith('client-returning-01')
-    expect(llm.generate).toHaveBeenCalledWith('show_appointments', expect.objectContaining({
-      name: 'Jane Doe',
-      action: 'cancel',
-    }), 'en')
-
-    // Appointments should be stored in context
-    const savedCtx = (services.updateSession as jest.Mock).mock.calls.at(-1)?.[1]
-    expect(Array.isArray(savedCtx?.appointments)).toBe(true)
-    expect(savedCtx?.appointments.length).toBeGreaterThan(0)
-  })
-
-  // ── Step 3: user selects the first appointment ────────────
-  it('Step 3 — user selects appointment 1, Carol asks for confirmation', async () => {
-    await engine.process('hello', SESSION)
-    ;(llm.classifyIntent as jest.Mock).mockResolvedValueOnce('cancel')
-    await engine.process('I want to cancel my appointment', SESSION)
-
-    // User picks appointment #1 by number
-    ;(llm.extract as jest.Mock).mockResolvedValueOnce({ number: 1, appointment_id: null })
-
-    const result = await engine.process('1', SESSION)
-
-    // SELECT_APPOINTMENT → silent CONFIRM_CANCEL (shows prompt) → stays CONFIRM_CANCEL
-    expect(result.state).toBe('CONFIRM_CANCEL')
-    expect(llm.generate).toHaveBeenCalledWith('confirm_cancel', expect.objectContaining({
-      date: '2099-06-15',
-      time: '09:00',
-    }), 'en')
-
-    const savedCtx = (services.updateSession as jest.Mock).mock.calls.at(-1)?.[1]
-    expect(savedCtx?.target_appointment_id).toBe('appt-upcoming-01')
-  })
-
-  // ── Step 4: user confirms cancellation ────────────────────
-  it('Step 4 — user confirms cancel, Carol executes cancellation and says goodbye', async () => {
-    await engine.process('hello', SESSION)
-    ;(llm.classifyIntent as jest.Mock).mockResolvedValueOnce('cancel')
-    await engine.process('I want to cancel my appointment', SESSION)
-    ;(llm.extract as jest.Mock).mockResolvedValueOnce({ number: 1, appointment_id: null })
-    await engine.process('1', SESSION)
-
-    // User confirms
-    ;(llm.classifyIntent as jest.Mock).mockResolvedValueOnce('yes')
-
-    const result = await engine.process('yes, cancel it', SESSION)
-
-    // CONFIRM_CANCEL (yes) → silent CANCEL_APPOINTMENT → DONE
-    expect(result.state).toBe('DONE')
-    expect(services.cancelAppointment).toHaveBeenCalledWith('appt-upcoming-01')
-    expect(llm.generate).toHaveBeenCalledWith('cancel_success', expect.objectContaining({
-      name: 'Jane Doe',
-    }), 'en')
-  })
-
-  // ── Unhappy path: user aborts cancellation ────────────────
-  it('aborts cancellation when user says no and returns to DETECT_INTENT', async () => {
-    await engine.process('hello', SESSION)
-    ;(llm.classifyIntent as jest.Mock).mockResolvedValueOnce('cancel')
-    await engine.process('I want to cancel my appointment', SESSION)
-    ;(llm.extract as jest.Mock).mockResolvedValueOnce({ number: 1, appointment_id: null })
-    await engine.process('1', SESSION)
-
-    // User changes their mind
-    ;(llm.classifyIntent as jest.Mock).mockResolvedValueOnce('no')
-
-    const result = await engine.process('actually never mind', SESSION)
-
-    expect(result.state).toBe('DETECT_INTENT')
+    expect(await say('1')).toBe(QUESTION)
+    expect(context()).toMatchObject({ state: 'CONFIRM_CANCEL', target_appointment_id: 'appt-1' })
     expect(services.cancelAppointment).not.toHaveBeenCalled()
-    expect(llm.generate).toHaveBeenCalledWith('cancel_aborted', expect.objectContaining({
-      name: 'Jane Doe',
-    }), 'en')
 
-    const savedCtx = (services.updateSession as jest.Mock).mock.calls.at(-1)?.[1]
-    expect(savedCtx?.target_appointment_id).toBeNull()
+    expect(await say('yes')).toBe('Done — your visit on Monday, December 14 at 2:00 PM is cancelled. Anything else I can help with?')
+    expect(services.cancelAppointment).toHaveBeenCalledTimes(1)
+    expect(services.cancelAppointment).toHaveBeenCalledWith('appt-1', 'client-001', 'Cancelled via chat')
+    expect(context()).toMatchObject({ state: 'DONE', target_appointment_id: null })
   })
 
-  // ── Unhappy path: no upcoming appointments ────────────────
-  it('shows "no appointments" message and goes to DETECT_INTENT when customer has none', async () => {
-    // Override getClientHistory to return empty
-    ;(services.getClientHistory as jest.Mock).mockResolvedValue({
-      client_id: 'client-returning-01',
-      appointments: [],
-      total_appointments: 0,
-      total_spent: 0,
-      is_returning: true,
+  it('does not cancel when the answer is unclear', async () => {
+    const { services, llm, say, context } = setup()
+    await toQuestion(say)
+    llm.classifyIntent.mockClear()
+
+    expect(await say('hmm what time was it?')).toBe(QUESTION)
+    expect(context()).toMatchObject({ state: 'CONFIRM_CANCEL', target_appointment_id: 'appt-1' })
+    expect(await say('is it the deep cleaning one')).toBe(QUESTION)
+    expect(await say('maybe')).toBe(REPLIES.callback_offer({})) // the third time: a person takes over
+    expect(context().state).toBe('ASK_CALLBACK_TIME')
+    expect(services.cancelAppointment).not.toHaveBeenCalled()
+    expect(llm.classifyIntent).not.toHaveBeenCalled() // a writing step: the model is never asked
+  })
+
+  it('cancels only the customer own appointment', async () => {
+    const { services, say, context } = setup()
+    // The service finds no such visit OF THIS CLIENT (someone else's, already cancelled, already done)
+    services.cancelAppointment.mockResolvedValue({ status: 'not_found' })
+    await toQuestion(say)
+
+    const reply = await say('yes')
+    expect(services.cancelAppointment).toHaveBeenCalledTimes(1)
+    expect(services.cancelAppointment).toHaveBeenCalledWith('appt-1', 'client-001', expect.any(String))
+    expect(reply).toBe(REPLIES.cancel_error({}))
+    expect(reply).not.toMatch(/is cancelled/)
+    expect(context()).toMatchObject({ state: 'DETECT_INTENT', target_appointment_id: null })
+  })
+
+  it('ignores an appointment id that is not in the session list', async () => {
+    const { services, say, context } = setup({ state: 'CONFIRM_CANCEL', target_appointment_id: 'not-mine', appointments: VISITS })
+
+    // Not an odd extra turn: the list comes back in the same reply
+    expect(await say('yes')).toBe(LIST)
+    expect(context()).toMatchObject({ state: 'SELECT_APPOINTMENT', target_appointment_id: null })
+    expect(services.cancelAppointment).not.toHaveBeenCalled()
+  })
+
+  it('CANCEL_APPOINTMENT itself refuses an id that is not in the list, or a session without a client', async () => {
+    const services = buildMockServices()
+    const notListed = await handleCancelAppointment('', customer({ target_appointment_id: 'not-mine', appointments: VISITS }), services, buildMockLlm())
+    expect(notListed).toMatchObject({ nextState: 'SHOW_APPOINTMENTS', response: '', silent: true, contextUpdates: { target_appointment_id: null } })
+
+    const noClient = await handleCancelAppointment('', customer({ cliente_id: null, target_appointment_id: 'appt-1', appointments: VISITS }), services, buildMockLlm())
+    expect(noClient).toMatchObject({ nextState: 'COLLECT_PHONE', response: REPLIES.no_client_id({}) })
+
+    expect(services.cancelAppointment).not.toHaveBeenCalled()
+  })
+
+  it('CANCEL_APPOINTMENT reached by a new message (the last turn failed) asks again instead of cancelling', async () => {
+    const { services, say, context } = setup({ state: 'CANCEL_APPOINTMENT', target_appointment_id: 'appt-1', appointments: VISITS })
+
+    expect(await say('wait, which one was it?')).toBe(QUESTION)
+    expect(context().state).toBe('CONFIRM_CANCEL')
+    expect(services.cancelAppointment).not.toHaveBeenCalled()
+  })
+
+  it.each(['no', 'keep it', 'never mind'])('"%s" keeps the visit', async text => {
+    const { services, say, context } = setup()
+    await toQuestion(say)
+
+    expect(await say(text)).toBe(REPLIES.cancel_aborted({}))
+    expect(services.cancelAppointment).not.toHaveBeenCalled()
+    expect(context()).toMatchObject({ state: 'DETECT_INTENT', target_appointment_id: null })
+  })
+
+  it('a number that is not on the list is asked again', async () => {
+    const { services, say, context } = setup()
+    await say('I want to cancel my appointment')
+
+    expect(await say('7')).toBe(REPLIES.invalid_selection({}))
+    expect(context()).toMatchObject({ state: 'SELECT_APPOINTMENT', target_appointment_id: null })
+    expect(services.cancelAppointment).not.toHaveBeenCalled()
+  })
+
+  it('no upcoming visits: says so, cancels nothing', async () => {
+    const { services, say, context } = setup()
+    services.getClientHistory.mockResolvedValue({
+      client_id: 'client-001', appointments: NOT_LISTED, total_appointments: 2, total_spent: 0, is_returning: true,
     })
 
-    await engine.process('hello', SESSION)
-    ;(llm.classifyIntent as jest.Mock).mockResolvedValueOnce('cancel')
-
-    const result = await engine.process('cancel my appointment', SESSION)
-
-    expect(result.state).toBe('DETECT_INTENT')
+    expect(await say('cancel my appointment')).toBe('Jane, you have no upcoming visits. Would you like to schedule one?')
+    expect(context().state).toBe('DETECT_INTENT')
     expect(services.cancelAppointment).not.toHaveBeenCalled()
-    expect(llm.generate).toHaveBeenCalledWith('no_upcoming_appointments', expect.objectContaining({
-      name: 'Jane Doe',
-    }), 'en')
   })
 
-  // ── Unhappy path: service error during cancellation ───────
-  it('shows error message and returns to DETECT_INTENT when cancelAppointment service fails', async () => {
-    ;(services.cancelAppointment as jest.Mock).mockResolvedValue({
-      status: 'error',
-      appointment_id: 'appt-upcoming-01',
-      message: 'Database error',
-    })
+  it('the cancel fails: Carol says so and never says it is cancelled', async () => {
+    const { services, say, context } = setup()
+    services.cancelAppointment.mockRejectedValue(new Error('cancelAppointment failed'))
+    await toQuestion(say)
 
-    await engine.process('hello', SESSION)
-    ;(llm.classifyIntent as jest.Mock).mockResolvedValueOnce('cancel')
-    await engine.process('cancel', SESSION)
-    ;(llm.extract as jest.Mock).mockResolvedValueOnce({ number: 1, appointment_id: null })
-    await engine.process('1', SESSION)
-    ;(llm.classifyIntent as jest.Mock).mockResolvedValueOnce('yes')
-
-    const result = await engine.process('yes', SESSION)
-
-    expect(result.state).toBe('DETECT_INTENT')
-    expect(llm.generate).toHaveBeenCalledWith('cancel_error', expect.anything(), expect.anything())
-  })
-
-  // ── Validate context is cleaned up after success ──────────
-  it('clears target_appointment_id from context after successful cancellation', async () => {
-    await engine.process('hello', SESSION)
-    ;(llm.classifyIntent as jest.Mock).mockResolvedValueOnce('cancel')
-    await engine.process('I want to cancel my appointment', SESSION)
-    ;(llm.extract as jest.Mock).mockResolvedValueOnce({ number: 1, appointment_id: null })
-    await engine.process('1', SESSION)
-    ;(llm.classifyIntent as jest.Mock).mockResolvedValueOnce('yes')
-    await engine.process('yes', SESSION)
-
-    const savedCtx = (services.updateSession as jest.Mock).mock.calls.at(-1)?.[1]
-    expect(savedCtx?.target_appointment_id).toBeNull()
+    expect(await say('yes')).toBe(REPLIES.cancel_error({}))
+    expect(context()).toMatchObject({ state: 'DETECT_INTENT', target_appointment_id: null })
   })
 })

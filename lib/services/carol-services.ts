@@ -148,6 +148,8 @@ export interface CreateAppointmentParams {
     equipe_id?: string | null
     /** The customer's IP, for the per-IP booking limit. Missing (or 'unknown'): that limit is skipped. */
     client_ip?: string | null
+    /** A reschedule: the visit this one replaces. It is cancelled after the booking, so it is left out of the limit of 3. */
+    reschedule_from_id?: string | null
 }
 
 export interface AppointmentResult {
@@ -166,10 +168,18 @@ export interface AppointmentResult {
     }
 }
 
+/** `not_found`: no upcoming visit with that id belongs to that client. Nothing was changed. */
 export interface CancelResult {
-    status: 'cancelled' | 'error'
-    appointment_id: string
-    message: string
+    status: 'cancelled' | 'not_found'
+}
+
+/** A visit as the session lists it: what findCustomerByPhone and getClientHistory both return. */
+export interface SessionAppointment {
+    id: string
+    date: string
+    time: string
+    status: string
+    service_type: string
 }
 
 export interface CallbackParams {
@@ -203,7 +213,9 @@ export interface SessionContext {
     duration_minutes: number | null
     available_slots: SlotInfo[] | null
     target_appointment_id: string | null
-    appointments: any[] | null
+    /** A reschedule in progress: the visit to cancel once the new one is booked. Never cancelled before that. */
+    reschedule_from_id: string | null
+    appointments: SessionAppointment[] | null
     booking_confirmed: boolean
     booking_id: string | null
     canal_preferencia: 'sms' | 'whatsapp' | null
@@ -804,7 +816,7 @@ export class CarolServices {
 
         // 2. Limite por cliente: visitas avulsas futuras não canceladas. As do plano (recorrencia_id) não contam:
         //    um cliente semanal tem sempre 3 ou mais.
-        const { count: futureVisits, error: countError } = await this.supabase
+        let futureVisitsQuery = this.supabase
             .from('agendamentos')
             .select('id', { count: 'exact', head: true })
             .eq('cliente_id', params.client_id)
@@ -812,6 +824,11 @@ export class CarolServices {
             .neq('tipo', 'deslocamento') // linhas de deslocamento do código antigo não são visitas
             .not('status', 'in', '("cancelado","reagendado")')
             .gte('data', today)
+        // Remarcação: a visita que esta substitui sai logo depois, não conta
+        if (params.reschedule_from_id) {
+            futureVisitsQuery = futureVisitsQuery.neq('id', params.reschedule_from_id)
+        }
+        const { count: futureVisits, error: countError } = await futureVisitsQuery
 
         if (countError) {
             logger.error('createAppointment: future visits count failed', { client_id: params.client_id, code: countError.code })
@@ -933,27 +950,31 @@ export class CarolServices {
         }
     }
 
-    async cancelAppointment(appointmentId: string, reason?: string): Promise<CancelResult> {
-        logger.info('cancelAppointment', { appointmentId, reason })
+    /**
+     * Cancels a visit of THIS client: the id alone is never enough. Only a visit still ahead (agendado/confirmado,
+     * today or later) is cancelled; anything else is `not_found` and nothing changes. A database error throws.
+     */
+    async cancelAppointment(appointmentId: string, clienteId: string, reason: string): Promise<CancelResult> {
+        logger.info('cancelAppointment', { appointmentId, clienteId })
 
-        const { error } = await this.supabase
+        const { data, error } = await this.supabase
             .from('agendamentos')
             .update({
                 status: 'cancelado',
                 motivo_cancelamento: cleanValue(reason) || 'Cancelled via chat'
             })
             .eq('id', appointmentId)
+            .eq('cliente_id', clienteId)
+            .in('status', ['agendado', 'confirmado'])
+            .gte('data', getTodayStr())
+            .select('id')
 
         if (error) {
-            logger.error('cancelAppointment error', { error })
-            return { status: 'error', appointment_id: appointmentId, message: error.message }
+            logger.error('cancelAppointment failed', { appointmentId, clienteId, code: error.code })
+            throw new Error('cancelAppointment failed')
         }
 
-        return {
-            status: 'cancelled',
-            appointment_id: appointmentId,
-            message: 'Appointment cancelled successfully'
-        }
+        return { status: data && data.length > 0 ? 'cancelled' : 'not_found' }
     }
 
     async confirmAppointment(appointmentId: string): Promise<{ status: string; appointment_id: string }> {
@@ -1039,6 +1060,7 @@ export class CarolServices {
             duration_minutes: null,
             available_slots: null,
             target_appointment_id: null,
+            reschedule_from_id: null,
             appointments: null,
             booking_confirmed: false,
             booking_id: null,

@@ -41,6 +41,8 @@ function db(o: Options = {}) {
     if (q.table !== 'agendamentos') return { data: null, error: null }
     if (q.op === 'insert') return o.insertError ? { data: null, error: o.insertError } : { data: { id: 'appt-1' }, error: null }
     if (q.op === 'delete') return { error: o.undoError ?? null }
+    // an update of a visit answers with the rows its filters kept (see `found` below)
+    if (q.op === 'update' && o.updateError) return { data: null, error: o.updateError }
     // count: the future-visits limit; recheck: the race check after the insert (it excludes our id); own: the lost-turn lookup
     const kind: Kind = q.count ? 'count' : q.cols.includes('id') ? 'recheck' : 'own'
     if (o.errors?.[kind]) return { data: null, count: null, error: o.errors[kind] }
@@ -79,7 +81,7 @@ function db(o: Options = {}) {
   ;(createAdminClient as jest.Mock).mockReturnValue({ from, rpc })
   const on = (op: Query['op']) => queries.filter(q => q.table === 'agendamentos' && q.op === op)
   const updates = () => queries.filter(q => q.table === 'clientes' && q.op === 'update')
-  return { queries, rpc, inserts: () => on('insert'), deletes: () => on('delete'), updates }
+  return { queries, rpc, inserts: () => on('insert'), deletes: () => on('delete'), cancels: () => on('update'), updates }
 }
 
 const CLIENT = {
@@ -93,7 +95,7 @@ const visit = (o: Row = {}): Row => ({
   id: `v${++rowId}`, cliente_id: 'c1', data: '2099-07-01', horario_inicio: '09:00:00', duracao_minutos: 120,
   status: 'agendado', recorrencia_id: null, ...o,
 })
-const book = (params: Partial<typeof PARAMS> & { client_ip?: string | null } = {}) =>
+const book = (params: Partial<typeof PARAMS> & { client_ip?: string | null; reschedule_from_id?: string | null } = {}) =>
   new CarolServices().createAppointment({ ...PARAMS, ...params })
 
 const fetchSpy = jest.fn()
@@ -164,6 +166,20 @@ describe('createAppointment', () => {
       expect(await book()).toEqual({ status: 'limit' })
       expect(rpc).not.toHaveBeenCalled()
       expect(inserts()).toHaveLength(0)
+    })
+
+    it('a reschedule does not count the visit it replaces: the customer at the limit can still move a visit', async () => {
+      const { inserts } = db({ rows: [...notCounted, visit({ id: 'old' }), visit(), visit()] })
+      expect((await book({ reschedule_from_id: 'old' })).status).toBe('created')
+      expect(inserts()).toHaveLength(1)
+    })
+
+    it.each([
+      ['a visit of another customer', 'other'],
+      ['an id that does not exist', 'ghost'],
+    ])('only that one visit is left out: naming %s changes nothing', async (_what, id) => {
+      db({ rows: [visit(), visit(), visit(), visit({ id: 'other', cliente_id: 'c2' })] })
+      expect(await book({ reschedule_from_id: id })).toEqual({ status: 'limit' })
     })
 
     it('the count failing is an error, not a free pass', async () => {
@@ -316,6 +332,42 @@ describe('createAppointment', () => {
         { appointmentId: 'appt-1', date: '2099-06-15', time: '14:00', code: '42501', recheckCode: '57014' },
       )
     })
+  })
+})
+
+describe('cancelAppointment', () => {
+  const cancel = (id: string, clientId = 'c1') => new CarolServices().cancelAppointment(id, clientId, 'Cancelled via chat')
+
+  it("cancels the customer's own upcoming visit, and only that row", async () => {
+    const { cancels } = db({ rows: [visit({ id: 'mine' }), visit({ id: 'mine-too' })] })
+    expect(await cancel('mine')).toEqual({ status: 'cancelled' })
+    expect(cancels()).toHaveLength(1)
+    expect(cancels()[0].payload).toEqual({ status: 'cancelado', motivo_cancelamento: 'Cancelled via chat' })
+    expect(cancels()[0].eq).toMatchObject({ id: 'mine', cliente_id: 'c1' })
+  })
+
+  it('a visit the team already confirmed can be cancelled too', async () => {
+    db({ rows: [visit({ id: 'mine', status: 'confirmado' })] })
+    expect(await cancel('mine')).toEqual({ status: 'cancelled' })
+  })
+
+  it.each([
+    ['of another customer', visit({ id: 'x', cliente_id: 'c2' })],
+    ['that does not exist', visit({ id: 'something-else' })],
+    ['already cancelled', visit({ id: 'x', status: 'cancelado' })],
+    ['already done', visit({ id: 'x', status: 'concluido' })],
+    ['in the past', visit({ id: 'x', data: '2000-01-03' })],
+  ])('a visit %s: not_found, never cancelled', async (_what, row) => {
+    db({ rows: [row] })
+    expect(await cancel('x')).toEqual({ status: 'not_found' })
+  })
+
+  it('the update fails: it throws (never "cancelled", never "not_found"), and the log carries ids and the code only', async () => {
+    db({ rows: [visit({ id: 'mine' })], updateError: { code: '57014', message: 'timeout', details: 'Failing row contains (John Smith, 7045551234)' } })
+    await expect(cancel('mine')).rejects.toThrow()
+    const logged = JSON.stringify((logger.error as jest.Mock).mock.calls)
+    expect(logged).toContain('57014')
+    expect(logged).not.toMatch(/John|7045551234|timeout/)
   })
 })
 
