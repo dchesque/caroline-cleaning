@@ -2,7 +2,11 @@
 
 import { useState, useEffect } from 'react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { Bell, AlertTriangle, CheckCircle, Loader2, XCircle } from 'lucide-react'
+import { Bell, AlertTriangle, CheckCircle, Loader2, XCircle, Phone, Check } from 'lucide-react'
+import { toast } from 'sonner'
+import { Button } from '@/components/ui/button'
+import { formatPhoneUS } from '@/lib/formatters'
+import { phoneHref } from '@/components/leads'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
 import { createClient } from '@/lib/supabase/client'
 
@@ -12,10 +16,21 @@ interface Alert {
     type: 'warning' | 'success' | 'error'
 }
 
+/** A row of `callbacks` still waiting: Carol promised this person a call. */
+interface PendingCallback {
+    id: string
+    telefone: string | null
+    horario_preferido: string | null
+    created_at: string
+    clientes?: { nome?: string | null } | null
+}
+
 export function AlertsPanel() {
     const { t, locale } = useAdminI18n()
     const dashboardT = t('dashboard')
     const [alerts, setAlerts] = useState<Alert[]>([])
+    const [callbacks, setCallbacks] = useState<PendingCallback[]>([])
+    const [callbackCount, setCallbackCount] = useState(0)
     const [isLoading, setIsLoading] = useState(true)
     const supabase = createClient()
 
@@ -31,11 +46,14 @@ export function AlertsPanel() {
                         .select('valor')
                         .eq('status', 'pendente')
                         .eq('tipo', 'receita'),
-                    // Pending callbacks
+                    // Pending callbacks, oldest first
+                    // shortcut: lists 20 (the count is of all); the rest show on reload as these are marked done
                     supabase
                         .from('callbacks')
-                        .select('id', { count: 'exact', head: true })
-                        .eq('status', 'pending'),
+                        .select('id, telefone, horario_preferido, created_at, clientes(nome)', { count: 'exact' })
+                        .eq('status', 'pending')
+                        .order('created_at', { ascending: true })
+                        .limit(20),
                     // Failed notifications (last 7 days)
                     supabase
                         .from('notificacoes')
@@ -66,14 +84,10 @@ export function AlertsPanel() {
                     })
                 }
 
-                // Pending callbacks
-                if (callbacksRes.count && callbacksRes.count > 0) {
-                    collected.push({
-                        title: dashboardT.alerts.pendingCallbacks,
-                        message: dashboardT.alerts.pendingCallbacksDesc(callbacksRes.count),
-                        type: 'warning',
-                    })
-                }
+                // Pending callbacks: listed one by one below, with who to call
+                const pending = (callbacksRes.data ?? []) as unknown as PendingCallback[]
+                setCallbacks(pending)
+                setCallbackCount(callbacksRes.count ?? pending.length)
 
                 // Failed notifications
                 if (failedNotifRes.count && failedNotifRes.count > 0) {
@@ -105,6 +119,23 @@ export function AlertsPanel() {
         fetchAlerts()
     }, [])
 
+    const markCallbackDone = async (id: string) => {
+        const { data: { user } } = await supabase.auth.getUser()
+        const { data, error } = await supabase
+            .from('callbacks')
+            .update({ status: 'done', atendido_em: new Date().toISOString(), atendido_por: user?.id ?? null })
+            .eq('id', id)
+            .eq('status', 'pending')
+            .select('id')
+        // no row back = not saved (no permission, or already handled)
+        if (error || !data?.length) {
+            toast.error(dashboardT.alerts.callbackError)
+            return
+        }
+        setCallbacks(list => list.filter(c => c.id !== id))
+        setCallbackCount(n => Math.max(0, n - 1))
+    }
+
     const iconMap = {
         warning: <AlertTriangle className="w-4 h-4" />,
         success: <CheckCircle className="w-4 h-4" />,
@@ -132,6 +163,44 @@ export function AlertsPanel() {
                     </div>
                 ) : (
                     <div className="space-y-4">
+                        {callbacks.length > 0 && (
+                            <div className="flex gap-3 items-start">
+                                <div className={`mt-0.5 ${colorMap.warning}`}>{iconMap.warning}</div>
+                                <div className="flex-1 min-w-0">
+                                    <p className="text-sm font-medium">{dashboardT.alerts.pendingCallbacks}</p>
+                                    <p className="text-xs text-muted-foreground">{dashboardT.alerts.pendingCallbacksDesc(callbackCount)}</p>
+                                    <ul className="mt-2 space-y-2">
+                                        {callbacks.map(cb => (
+                                            <li key={cb.id} className="flex items-center justify-between gap-2 rounded-md border p-2">
+                                                <div className="min-w-0">
+                                                    <p className="text-sm font-medium truncate">{cb.clientes?.nome || dashboardT.todaySchedule.unknownClient}</p>
+                                                    {cb.telefone && (
+                                                        <a href={phoneHref('tel', cb.telefone)} className="flex items-center gap-1 text-xs text-green-700 hover:underline">
+                                                            <Phone className="w-3 h-3" />
+                                                            {formatPhoneUS(cb.telefone)}
+                                                        </a>
+                                                    )}
+                                                    <p className="text-xs text-muted-foreground">
+                                                        {cb.horario_preferido ? `${cb.horario_preferido} · ` : ''}
+                                                        {dashboardT.alerts.callbackAskedOn(new Date(cb.created_at).toLocaleDateString(locale, { timeZone: 'America/New_York' }))}
+                                                    </p>
+                                                </div>
+                                                <Button
+                                                    variant="outline"
+                                                    size="icon"
+                                                    className="h-8 w-8 shrink-0"
+                                                    title={dashboardT.alerts.callbackDone}
+                                                    aria-label={dashboardT.alerts.callbackDone}
+                                                    onClick={() => markCallbackDone(cb.id)}
+                                                >
+                                                    <Check className="w-4 h-4" />
+                                                </Button>
+                                            </li>
+                                        ))}
+                                    </ul>
+                                </div>
+                            </div>
+                        )}
                         {alerts.map((alert, i) => (
                             <div key={i} className="flex gap-3 items-start">
                                 <div className={`mt-0.5 ${colorMap[alert.type]}`}>
@@ -143,7 +212,7 @@ export function AlertsPanel() {
                                 </div>
                             </div>
                         ))}
-                        {alerts.length === 0 && (
+                        {alerts.length === 0 && callbacks.length === 0 && (
                             <div className="flex items-center gap-2 text-green-600 py-2">
                                 <CheckCircle className="w-4 h-4" />
                                 <p className="text-sm">{dashboardT.alerts.empty}</p>
