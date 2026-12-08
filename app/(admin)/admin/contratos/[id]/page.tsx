@@ -15,7 +15,7 @@ import {
     FileText,
     Send
 } from 'lucide-react'
-import { formatCurrency, formatDate } from '@/lib/utils'
+import { formatCurrency, formatDate, todayNY } from '@/lib/utils'
 import { SERVICE_TYPES, FREQUENCIES, WEEKDAYS } from '@/lib/constants'
 import { SendContractButton } from './SendContractButton'
 import { formatPhoneUS } from '@/lib/formatters'
@@ -27,6 +27,11 @@ const STATUS_CONTRACT = {
     assinado: { label: 'Assinado', variant: 'success' },
     cancelado: { label: 'Cancelado', variant: 'destructive' },
 } as const
+
+// This page is rendered on the server (UTC in the container): instants are shown on the company's clock.
+const dayNY = (iso: string) => formatDate(todayNY(new Date(iso)))
+const dayTimeNY = (iso: string) =>
+    `${dayNY(iso)} às ${new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' }).format(new Date(iso))}`
 
 interface PageProps {
     params: Promise<{ id: string }>
@@ -89,7 +94,7 @@ export default async function ContratoDetalhePage({ params }: PageProps) {
                             </Badge>
                         </div>
                         <p className="text-body text-muted-foreground">
-                            Criado em {formatDate(contract.created_at)}
+                            Criado em {dayNY(contract.created_at)}
                         </p>
                     </div>
                 </div>
@@ -204,7 +209,7 @@ export default async function ContratoDetalhePage({ params }: PageProps) {
                                         <div className="mt-4 space-y-1">
                                             {contract.data_assinatura && (
                                                 <p className="text-xs text-muted-foreground">
-                                                    Assinado em: {formatDate(contract.data_assinatura)} às {new Date(contract.data_assinatura).toLocaleTimeString()}
+                                                    Assinado em: {dayTimeNY(contract.data_assinatura)}
                                                 </p>
                                             )}
                                             {contract.ip_assinatura && (
@@ -233,7 +238,7 @@ export default async function ContratoDetalhePage({ params }: PageProps) {
                                     <div>
                                         <p className="text-body-sm font-medium">Contrato criado</p>
                                         <p className="text-caption text-muted-foreground">
-                                            {formatDate(contract.created_at)} às {new Date(contract.created_at).toLocaleTimeString()}
+                                            {dayTimeNY(contract.created_at)}
                                         </p>
                                     </div>
                                 </div>
@@ -245,7 +250,7 @@ export default async function ContratoDetalhePage({ params }: PageProps) {
                                         <div>
                                             <p className="text-body-sm font-medium">Enviado para o cliente</p>
                                             <p className="text-caption text-muted-foreground">
-                                                {formatDate(contract.enviado_em)}
+                                                {dayTimeNY(contract.enviado_em)}
                                             </p>
                                         </div>
                                     </div>
@@ -258,7 +263,7 @@ export default async function ContratoDetalhePage({ params }: PageProps) {
                                         <div>
                                             <p className="text-body-sm font-medium">Assinado pelo cliente</p>
                                             <p className="text-caption text-muted-foreground">
-                                                {formatDate(contract.data_assinatura)}
+                                                {dayTimeNY(contract.data_assinatura)}
                                             </p>
                                         </div>
                                     </div>
