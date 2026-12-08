@@ -1,0 +1,90 @@
+import { deriveOpenState } from '../duration'
+import { endTime, formValues, recurrenceRow, visitPayload } from '../save-payload'
+import type { AppointmentFormData } from '../../types'
+
+const form = (over: Partial<AppointmentFormData> = {}): AppointmentFormData => ({
+    data: '2026-12-09', // a Wednesday
+    horario_inicio: '14:00',
+    duracao_minutos: '180',
+    tipo: 'regular',
+    status: 'agendado',
+    valor: '200',
+    desconto_percentual: '0',
+    notas: '',
+    frequencia: 'one_time',
+    ...over,
+})
+const oven = { codigo: 'oven', nome: 'Inside oven', preco: 30, quantidade: 1, minutos_adicionais: 30 }
+
+describe('visitPayload', () => {
+    it('one-time visit: base price, end time from the duration, empty fields as null', () => {
+        expect(visitPayload('cli-1', form({ notas: '  ' }), [])).toEqual({
+            cliente_id: 'cli-1',
+            data: '2026-12-09',
+            horario_inicio: '14:00',
+            horario_fim_estimado: '17:00',
+            duracao_minutos: 180,
+            tipo: 'regular',
+            status: 'agendado',
+            valor: 200,
+            valor_addons: null,
+            desconto_percentual: null,
+            addons: null,
+            notas: null,
+        })
+    })
+
+    it('with an add-on: its price and minutes are added, and its minutes are not stored in the list', () => {
+        const payload = visitPayload('cli-1', form(), [{ ...oven, quantidade: 2 }])
+        expect(payload).toMatchObject({ valor: 200, valor_addons: 60, duracao_minutos: 240, horario_fim_estimado: '18:00' })
+        expect(payload.addons).toEqual([{ codigo: 'oven', nome: 'Inside oven', preco: 30, quantidade: 2 }])
+    })
+
+    it('with a discount: the percentage is stored, the base stays the base', () => {
+        const f = form({ desconto_percentual: '10' })
+        expect(visitPayload('cli-1', f, [oven])).toMatchObject({ valor: 200, valor_addons: 30, desconto_percentual: 10 })
+        expect(formValues(f, [oven]).valorFinal).toBeCloseTo(207)
+    })
+
+    it('editing without touching anything writes back what was stored', () => {
+        // stored: 210 min in total (180 + one add-on of 30), base 200, add-ons 30, 10% off
+        const saved = [{ codigo: 'oven', nome: 'Inside oven', preco: 30, quantidade: 1 }]
+        const { base, addons } = deriveOpenState(210, saved, { oven: 30 })
+        const opened = form({ duracao_minutos: String(base), desconto_percentual: '10', status: 'confirmado', notas: 'gate code' })
+        expect(visitPayload('cli-1', opened, addons)).toEqual({
+            cliente_id: 'cli-1',
+            data: '2026-12-09',
+            horario_inicio: '14:00',
+            horario_fim_estimado: '17:30',
+            duracao_minutos: 210,
+            tipo: 'regular',
+            status: 'confirmado',
+            valor: 200,
+            valor_addons: 30,
+            desconto_percentual: 10,
+            addons: saved,
+            notas: 'gate code',
+        })
+    })
+})
+
+describe('recurrenceRow', () => {
+    it('recurring: the weekday of the first visit, its time and total duration; the series starts after that visit', () => {
+        expect(recurrenceRow(form({ frequencia: 'weekly' }), [oven])).toMatchObject({
+            frequencia: 'weekly',
+            dia_preferido: 'wednesday',
+            horario: '14:00',
+            tipo_servico: 'regular',
+            duracao_minutos: 210,
+            data_inicio: '2026-12-09',
+            ultimo_agendamento: '2026-12-09',
+            ativo: true,
+        })
+    })
+})
+
+describe('endTime', () => {
+    it('wraps past midnight', () => {
+        expect(endTime('22:30', 120)).toBe('00:30')
+    })
+})

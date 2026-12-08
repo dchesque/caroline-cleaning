@@ -1,0 +1,75 @@
+import { parseCurrency } from '@/lib/formatters'
+import { totalDuration } from './duration'
+import type { AddonSelecionado, AppointmentFormData } from '../types'
+
+// What the appointment form shows in its summary and writes to the database, as pure functions:
+// the hook only reads the form state and calls these.
+
+const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday']
+
+export function endTime(startTime: string, durationMinutes: number): string {
+    const [hours, minutes] = startTime.split(':').map(Number)
+    const totalMinutes = hours * 60 + minutes + durationMinutes
+    const endHours = Math.floor(totalMinutes / 60) % 24
+    const endMinutes = totalMinutes % 60
+    return `${endHours.toString().padStart(2, '0')}:${endMinutes.toString().padStart(2, '0')}`
+}
+
+/** The money of the summary card: base, add-ons, discount and the final price of the visit. */
+export function formValues(formData: Pick<AppointmentFormData, 'valor' | 'desconto_percentual'>, addons: AddonSelecionado[]) {
+    const valorBase = parseCurrency(formData.valor) || 0
+    const valorAddons = addons.reduce((acc, a) => acc + (a.preco * a.quantidade), 0)
+    const subtotal = valorBase + valorAddons
+    const desconto = parseCurrency(formData.desconto_percentual) || 0
+    const valorDesconto = subtotal * (desconto / 100)
+    const valorFinal = subtotal - valorDesconto
+
+    return { valorBase, valorAddons, subtotal, desconto, valorDesconto, valorFinal }
+}
+
+/** Base minutes plus the minutes of each selected add-on (frozen at open, or from the catalogue when added now). */
+export function formDuration(formData: Pick<AppointmentFormData, 'duracao_minutos'>, addons: AddonSelecionado[]): number {
+    return totalDuration(parseInt(formData.duracao_minutos) || 180, addons)
+}
+
+/** The `agendamentos` columns the form writes, on insert and on update. */
+export function visitPayload(clienteId: string, formData: AppointmentFormData, addons: AddonSelecionado[]) {
+    const values = formValues(formData, addons)
+    const duration = formDuration(formData, addons)
+    return {
+        cliente_id: clienteId,
+        data: formData.data,
+        horario_inicio: formData.horario_inicio,
+        horario_fim_estimado: endTime(formData.horario_inicio, duration),
+        duracao_minutos: duration,
+        tipo: formData.tipo,
+        status: formData.status,
+        valor: values.valorBase || null,
+        valor_addons: values.valorAddons || null,
+        desconto_percentual: values.desconto || null,
+        // minutes are session state, not part of the stored add-on shape
+        addons: addons.length > 0
+            ? addons.map(({ codigo, nome, preco, quantidade }) => ({ codigo, nome, preco, quantidade }))
+            : null,
+        notas: formData.notas.trim() || null
+    }
+}
+
+/**
+ * The `recorrencias` columns of a series started from the form (the `newRow` of `recurrenceActivation`).
+ * The visit of `formData.data` is created by the form itself, so the series starts after it.
+ */
+export function recurrenceRow(formData: AppointmentFormData, addons: AddonSelecionado[]) {
+    const weekday = new Date(`${formData.data}T12:00:00.000Z`).getUTCDay()
+    return {
+        frequencia: formData.frequencia,
+        dia_preferido: WEEKDAYS[weekday],
+        horario: formData.horario_inicio,
+        tipo_servico: formData.tipo,
+        duracao_minutos: formDuration(formData, addons),
+        valor: formValues(formData, addons).valorBase || null,
+        data_inicio: formData.data,
+        ultimo_agendamento: formData.data,
+        ativo: true
+    }
+}

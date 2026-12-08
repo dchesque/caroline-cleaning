@@ -2,8 +2,9 @@ import { useState, useEffect, useMemo, useCallback } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { toast } from 'sonner'
 import { format } from 'date-fns'
-import { totalDuration, deriveOpenState } from './duration'
-import { parseCurrency, phoneSearchTerm } from '@/lib/formatters'
+import { deriveOpenState } from './duration'
+import { endTime, formDuration, formValues, recurrenceRow, visitPayload } from './save-payload'
+import { phoneSearchTerm } from '@/lib/formatters'
 import { ServicoTipo, Addon, AddonSelecionado, AppointmentFormData, ClientOption } from '../types'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
 import { runRecurrencesNow } from '@/lib/actions/recurrences'
@@ -208,33 +209,9 @@ export function useAppointmentForm({
         return () => clearTimeout(debounce)
     }, [clientSearch, supabase])
 
-    // Calcular valores
-    const calculatedValues = useMemo(() => {
-        const valorBase = parseCurrency(formData.valor) || 0
-        const valorAddons = addonsSelecionados.reduce((acc, a) => acc + (a.preco * a.quantidade), 0)
-        const subtotal = valorBase + valorAddons
-        const desconto = parseCurrency(formData.desconto_percentual) || 0
-        const valorDesconto = subtotal * (desconto / 100)
-        const valorFinal = subtotal - valorDesconto
-
-        return { valorBase, valorAddons, subtotal, desconto, valorDesconto, valorFinal }
-    }, [formData.valor, formData.desconto_percentual, addonsSelecionados])
-
-    // Calcular duração total
-    const duracaoTotal = useMemo(() => {
-        const duracaoBase = parseInt(formData.duracao_minutos) || 180
-        // each selected add-on carries its own minutes (frozen at open, or from the catalogue when added now)
-        return totalDuration(duracaoBase, addonsSelecionados)
-    }, [formData.duracao_minutos, addonsSelecionados])
-
-    // Calcular horário de término
-    const calculateEndTime = (startTime: string, durationMinutes: number): string => {
-        const [hours, minutes] = startTime.split(':').map(Number)
-        const totalMinutes = hours * 60 + minutes + durationMinutes
-        const endHours = Math.floor(totalMinutes / 60) % 24
-        const endMinutes = totalMinutes % 60
-        return `${endHours.toString().padStart(2, '0')}:${endMinutes.toString().padStart(2, '0')}`
-    }
+    // The numbers of the summary card are the ones saved: both come from save-payload.ts
+    const calculatedValues = useMemo(() => formValues(formData, addonsSelecionados), [formData, addonsSelecionados])
+    const duracaoTotal = useMemo(() => formDuration(formData, addonsSelecionados), [formData, addonsSelecionados])
 
     // Toggle addon
     const toggleAddon = useCallback((addon: Addon) => {
@@ -328,25 +305,7 @@ export function useAppointmentForm({
                 liveAhead = read.liveAhead
             }
 
-            const horarioFim = calculateEndTime(formData.horario_inicio, duracaoTotal)
-
-            const payload = {
-                cliente_id: selectedClient.id,
-                data: formData.data,
-                horario_inicio: formData.horario_inicio,
-                horario_fim_estimado: horarioFim,
-                duracao_minutos: duracaoTotal,
-                tipo: formData.tipo,
-                status: formData.status,
-                valor: calculatedValues.valorBase || null,
-                valor_addons: calculatedValues.valorAddons || null,
-                desconto_percentual: calculatedValues.desconto || null,
-                // minutes are session state, not part of the stored add-on shape
-                addons: addonsSelecionados.length > 0
-                    ? addonsSelecionados.map(({ codigo, nome, preco, quantidade }) => ({ codigo, nome, preco, quantidade }))
-                    : null,
-                notas: formData.notas.trim() || null
-            }
+            const payload = visitPayload(selectedClient.id, formData, addonsSelecionados)
 
             if (appointmentId) {
                 const { error } = await supabase
@@ -389,22 +348,7 @@ export function useAppointmentForm({
                         }
                     }
 
-                    // Descobre o dia preferido baseado na data inicial
-                    const dateObj = new Date(`${formData.data}T12:00:00.000Z`)
-                    const dayNames = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday']
-                    const diaPreferido = dayNames[dateObj.getUTCDay()]
-
-                    const write = recurrenceActivation(inactiveRows, liveAhead, {
-                        frequencia: formData.frequencia,
-                        dia_preferido: diaPreferido,
-                        horario: formData.horario_inicio,
-                        tipo_servico: formData.tipo,
-                        duracao_minutos: duracaoTotal,
-                        valor: calculatedValues.valorBase || null,
-                        data_inicio: formData.data,
-                        ultimo_agendamento: formData.data, // the visit of that day was created above: the series starts after it
-                        ativo: true
-                    })
+                    const write = recurrenceActivation(inactiveRows, liveAhead, recurrenceRow(formData, addonsSelecionados))
                     if (write.kind === 'reuse') reused = write.row
                     const { data: recurrence, error: recError } = write.kind === 'reuse'
                         ? await supabase.from('recorrencias').update(write.columns).eq('id', write.row.id).select().single()
@@ -484,7 +428,7 @@ export function useAppointmentForm({
         handleSubmit,
         calculatedValues,
         duracaoTotal,
-        calculateEndTime,
+        calculateEndTime: endTime,
         isLoading,
         isSaving,
         visitReady
