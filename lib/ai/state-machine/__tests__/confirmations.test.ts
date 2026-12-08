@@ -122,7 +122,7 @@ describe('CONFIRM_CANCEL / CONFIRM_RESCHEDULE: reassurance is unclear', () => {
 })
 
 describe('COLLECT_TIME: a negated or double answer never books', () => {
-  it.each(['not 2pm', 'anything but 2', '2pm or 10am', 'cant do 2pm', 'the first one at 2pm', 'last one, 10am'])('%s asks again and the model is not consulted', async m => {
+  it.each(['not 2pm', 'anything but 2', '2pm or 10am', 'cant do 2pm', 'the first one at 2pm', 'last one, 10am', 'the first one 2', 'first, 2', 'can´t do 2pm', 'aint free at 2pm'])('%s asks again and the model is not consulted', async m => {
     const l = llm()
     l.extract.mockResolvedValue({ time: '14:00' }) // a model that would happily pick 2pm
     const r = await handleCollectTime(m, ctx({ available_slots: [{ time: '10:00' }, { time: '14:00' }] }), services() as any, l as any)
@@ -217,5 +217,70 @@ describe('SCHEDULE_CALLBACK: approximate times go to the model, not back to the 
     expect(l.extract).toHaveBeenCalledWith('callback_time', m)
     expect(s.scheduleCallback).toHaveBeenCalledWith(expect.objectContaining({ preferred_time: '15:00' }))
     expect(r.nextState).toBe('DONE')
+  })
+})
+
+// ── Round 4: the three writing confirmations read a closed list of yes answers ──
+
+describe('writing confirmations: only a sentence of the closed list acts', () => {
+  it.each(["I'm fine", 'so is it confirmed', 'ok is that ok', 'do i confirm', 'will do', 'no worries', 'yes?'])(
+    'CONFIRM_SUMMARY: "%s" shows the summary again', async m => {
+      const s = services()
+      const l = llm()
+      const r = await handleConfirmSummary(m, ctx({ booking_id: null }), s as any, l as any)
+      expect(r.nextState).toBe('CONFIRM_SUMMARY')
+      expect(s.cancelAppointment).not.toHaveBeenCalled()
+      expect(l.classifyIntent).not.toHaveBeenCalled()
+    })
+  it.each(['yes', 'Yes please!', 'go ahead and book it', "yes I'm sure", '👍'])('CONFIRM_SUMMARY: "%s" books', async m => {
+    const r = await handleConfirmSummary(m, ctx({ booking_id: null }), services() as any, llm() as any)
+    expect(r.nextState).toBe('CREATE_BOOKING')
+  })
+  it.each(['ok i would like to book my cleaning', 'ok would you book my appointment', 'yes book', 'book it', "it's ok", 'all good', "I'm fine", 'no cancel it', 'is it cancelled'])(
+    'CONFIRM_CANCEL: "%s" asks again: not cancelled, not kept', async m => {
+      const l = llm()
+      const r = await handleConfirmCancelResponse(m, ctx(), services() as any, l as any)
+      expect(r.nextState).toBe('CONFIRM_CANCEL')
+      expect(l.classifyIntent).not.toHaveBeenCalled()
+    })
+  it.each(['yes cancel it', 'I would like to cancel', 'please cancel my appointment', 'ok'])('CONFIRM_CANCEL: "%s" cancels', async m => {
+    expect((await handleConfirmCancelResponse(m, ctx(), services() as any, llm() as any)).nextState).toBe('CANCEL_APPOINTMENT')
+  })
+  it.each(['book it', 'ok i would like to book my cleaning', "it's ok", "that's fine", 'yes cancel it'])(
+    'CONFIRM_RESCHEDULE: "%s" asks again and the old visit stays', async m => {
+      const s = services()
+      const l = llm()
+      const r = await handleConfirmReschedule(m, ctx(), s as any, l as any)
+      expect(r.nextState).toBe('CONFIRM_RESCHEDULE')
+      expect(s.cancelAppointment).not.toHaveBeenCalled()
+      expect(l.classifyIntent).not.toHaveBeenCalled()
+    })
+  it.each(['no keep the old one', 'no'])('CONFIRM_RESCHEDULE: "%s" keeps the visit', async m => {
+    const s = services()
+    const r = await handleConfirmReschedule(m, ctx(), s as any, llm() as any)
+    expect(r.nextState).toBe('DETECT_INTENT')
+    expect(s.cancelAppointment).not.toHaveBeenCalled()
+  })
+})
+
+describe('ASK_ADDONS round 4', () => {
+  const addons = [
+    { codigo: 'oven', nome: 'Oven', descricao: null, minutos_adicionais: 30 },
+    { codigo: 'fridge', nome: 'Fridge', descricao: null, minutos_adicionais: 20 },
+  ]
+  const svc = () => ({ ...services(), getAddons: jest.fn(async () => addons) })
+  it.each(['none of those', 'none of these', 'skip those', 'skip this', 'no all set', 'nope all set', 'no thats all', 'nope thats all', 'no thanks all good', 'pass on those'])(
+    '"%s" declines without the model', async m => {
+      const l = llm()
+      const r = await handleAskAddons(m, ctx(), svc() as any, l as any)
+      expect(r.nextState).toBe('ASK_DATE')
+      expect(r.contextUpdates?.selected_addons).toEqual([])
+      expect(l.extract).not.toHaveBeenCalled()
+    })
+  it.each(['no, add all of those', 'nah add those'])('"%s" is a request, not a decline', async m => {
+    const l = llm()
+    l.extract.mockResolvedValue({ selected_codigos: ['oven', 'fridge'] })
+    const r = await handleAskAddons(m, ctx(), svc() as any, l as any)
+    expect(r.contextUpdates?.selected_addons).toEqual(addons)
   })
 })

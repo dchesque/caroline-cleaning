@@ -1,7 +1,8 @@
 // lib/ai/state-machine/handlers/reschedule.ts
 
 import type { StateHandler } from '../types'
-import { askAgain, readYesNo, UNCLEAR_REASSURANCE } from './ask-again'
+import { parseConfirmation } from '../parsers'
+import { askAgain } from './ask-again'
 import { logger } from '@/lib/logger'
 
 /**
@@ -33,10 +34,7 @@ export const handleConfirmReschedule: StateHandler = async (message, context, se
   }
 
   // "change it" answers "reschedule this visit?" with yes; "keep it" with no. A writing step: no model.
-  const answer = await readYesNo(message, llm, {
-    model: false,
-    polarity: { yes: /\b(?:change|reschedule|move)\b/, no: /\b(?:keep|leave)\b|\bnever ?mind\b/, unclear: UNCLEAR_REASSURANCE },
-  })
+  const answer = parseConfirmation(message, 'reschedule')
 
   // Only a clear yes reschedules. Not understood (or "actually, ..."): ask again, nothing changes.
   if (answer === null || answer === 'correction') {

@@ -5,7 +5,7 @@ import { MAX_COLLECTION_RETRIES } from '../types'
 import type { CarolLLM } from '../../llm'
 import { getDurationForService } from '../validators'
 import {
-  MAX_DAYS_AHEAD, dateProblem, normalizeClock, parseChannel, parseClockTime, parseDecline, parseServiceType, parseTime, timeIsUnclear, validDate,
+  MAX_DAYS_AHEAD, dateProblem, normalizeClock, parseChannel, parseClockTime, parseConfirmation, parseDecline, parseServiceType, parseTime, timeIsUnclear, validDate,
 } from '../parsers'
 import { askAgain, readDate, readYesNo } from './ask-again'
 import { fireServerConversion } from '@/lib/tracking/server'
@@ -452,7 +452,7 @@ export const handleConfirmSummary: StateHandler = async (message, context, servi
     return { nextState: 'CONFIRM_SUMMARY', response: summary }
   }
 
-  const intent = await readYesNo(message, llm, { model: false }) // writes: the parser or ask again
+  const intent = parseConfirmation(message, 'book') // writes: a sentence of the closed list, or ask again
 
   // Not understood: ask again. Nothing is booked on a guess.
   if (intent === null) {

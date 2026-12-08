@@ -14,7 +14,7 @@ const norm = (text: string): string =>
     .toLowerCase()
     .normalize('NFD')
     .replace(/[̀-ͯ]/g, '')
-    .replace(/[‘’]/g, "'")
+    .replace(/[‘’´`]/g, "'")
     .trim()
 
 const words = (t: string): string[] => t.match(/[a-z0-9']+/g) ?? []
@@ -119,18 +119,83 @@ export function parseYesNo(text: string, polarity?: Polarity): 'yes' | 'no' | 'c
   return neg ? 'no' : null
 }
 
+// ═══ WRITING CONFIRMATIONS: book / cancel / reschedule ═══
+// A "yes" here writes to the database, so it is a closed grammar, not a word filter:
+//   INTERJ*  [PHRASE(kind)]  POLITE*      (at least one INTERJ or the PHRASE)
+// Whatever is not a sentence of it is never a yes. Do not add free filler words: add a whole phrase.
+
+export type ConfirmationKind = 'book' | 'cancel' | 'reschedule'
+
+const CONFIRM_INTERJ = [
+  'yes', 'yeah', 'yep', 'yup', 'ya', 'y', 'ok', 'okay', 'k', 'sure', 'alright', 'all right', 'absolutely', 'definitely',
+  'of course', 'correct', 'right', 'exactly', 'perfect', 'great', 'sounds good', 'looks good', 'that works', 'works for me',
+  'thats right', 'thats correct', 'yes it is', 'it is', 'confirmed', 'confirm', 'i confirm', 'go ahead', 'go for it', 'do it',
+  'please do', 'lets do it', 'im sure', 'yes im sure',
+]
+const CONFIRM_PHRASE: Record<ConfirmationKind, string[]> = {
+  book: [
+    'book it', 'book that', 'book me', 'book me in', 'book my appointment', 'book the appointment', 'book my cleaning',
+    'book the cleaning', 'go ahead and book it', 'go ahead and book', 'please book it', 'lock it in', 'schedule it', 'set it up',
+    'lets book it',
+  ],
+  cancel: [
+    'cancel', 'cancel it', 'cancel that', 'cancel my appointment', 'cancel the appointment', 'cancel my visit', 'cancel my cleaning',
+    'i want to cancel', 'i want to cancel it', 'i would like to cancel', 'i would like to cancel it', 'id like to cancel',
+    'id like to cancel it', 'i need to cancel', 'i need to cancel it', 'please cancel', 'please cancel it',
+    'please cancel my appointment', 'go ahead and cancel', 'go ahead and cancel it',
+  ],
+  reschedule: [
+    'move it', 'change it', 'reschedule', 'reschedule it', 'i want to reschedule', 'i would like to reschedule',
+    'id like to reschedule', 'lets reschedule', 'lets move it', 'go ahead and move it', 'go ahead and reschedule',
+  ],
+}
+const CONFIRM_POLITE = ['please', 'thanks', 'thank you', 'thx', 'ty', 'carol']
+
+const unit = (list: string[]): string => `(?:(?:${list.join('|')}) )`
+const confirmGrammar = (kind: ConfirmationKind): RegExp =>
+  new RegExp(`^(?!${unit(CONFIRM_POLITE)}*$)${unit(CONFIRM_INTERJ)}*${unit(CONFIRM_PHRASE[kind])}?${unit(CONFIRM_POLITE)}*$`)
+const CONFIRM_YES: Record<ConfirmationKind, RegExp> = {
+  book: confirmGrammar('book'), cancel: confirmGrammar('cancel'), reschedule: confirmGrammar('reschedule'),
+}
+// Built from strings: the TS target is older than \p{...}
+const EMOJI = new RegExp(String.raw`[\p{Extended_Pictographic}\u{1F3FB}-\u{1F3FF}\uFE0F\u200D]`, 'gu')
+const ONLY_YES_EMOJI = new RegExp(String.raw`^(?:(?:${YES_EMOJI.join('|')})[\u{1F3FB}-\u{1F3FF}\uFE0F,.!;:\s]*)+$`, 'u')
+
+// What still reads as a NO on these questions (a no writes nothing)
+const KEEP = /\b(?:keep|leave)\b(?: the (?:old|same|original|current) (?:one|time|date))?|\bnever ?mind\b/
+const CONFIRM_POLARITY: Record<ConfirmationKind, Polarity | undefined> = {
+  book: undefined,
+  cancel: { yes: /\bcancel\b/, no: KEEP },
+  reschedule: { yes: /\b(?:change|reschedule|move)\b/, no: KEEP },
+}
+
+/**
+ * The answer to "shall I book / cancel / move it?". Yes ONLY for a sentence of the closed grammar above;
+ * no and correction are read as everywhere else; the rest is null (ask again). Never the model.
+ */
+export function parseConfirmation(text: string, kind: ConfirmationKind): 'yes' | 'no' | 'correction' | null {
+  const raw = norm(text)
+  // A question is never a yes; neither is anything carrying a thumbs-down
+  if (raw && raw.length <= MAX_ANSWER_LENGTH && !raw.includes('?') && !NO_EMOJI.some(e => raw.includes(e))) {
+    const t = raw.replace(/'/g, '').replace(EMOJI, ' ').replace(/[,.!;:\s]+/g, ' ').trim()
+    if (t ? CONFIRM_YES[kind].test(`${t} `) : ONLY_YES_EMOJI.test(raw)) return 'yes'
+  }
+  const other = parseYesNo(text, CONFIRM_POLARITY[kind])
+  return other === 'yes' ? null : other // "I'm fine", "it's ok", "so is it confirmed": not in the grammar, so not a yes
+}
+
 const DECLINE_LEAD = new Set(['no', 'nope', 'nah', 'none', 'nothing', 'skip', 'pass'])
-// No "add", "all", "those": "no, add all of those" is a request
+// No "add" and no bare "all": "no, add all of those" is a request
 const DECLINE_TAIL = new Set([
   'thanks', 'thank', 'you', 'thx', 'please', 'extras', 'extra', 'addons', 'else', 'that', 'it',
   'for', 'now', 'needed', 'more', 'anything', 'today', "i'm", 'im', 'good', 'set', 'fine', 'thats', "that's",
-  'the', 'a', 'any', 'of',
+  'the', 'a', 'any', 'of', 'on', 'those', 'these', 'this',
 ])
 
 /** "no", "no extras", "none, thanks", "skip that", "no I'm good": a refusal and nothing else. "no fridge, just the oven" is not. */
 export function parseDecline(text: string): boolean {
   if (parseYesNo(text) === 'no') return true
-  const w = words(norm(text).replace(/\badd[- ]?ons?\b/g, 'addons'))
+  const w = words(norm(text).replace(/\badd[- ]?ons?\b/g, 'addons').replace(/\ball (?:set|good)\b|\bthat'?s all\b/g, 'fine'))
   return w.length > 0 && DECLINE_LEAD.has(w[0]) && w.slice(1).every(x => DECLINE_TAIL.has(x))
 }
 
@@ -180,8 +245,8 @@ function weekdaysIn(text: string): number[] {
 
 /** "not friday", "can't do 2pm", "anything but 2": a cue under a negation says what the customer does NOT want. */
 const NEGATED_WORDS = /\b(?:not|no longer|never|but|except|besides|rather|none|other than)\b|\w+n't\b/
-const NEGATED_NO_APOSTROPHE = /\b(?:cannot|cant|dont|doesnt|didnt|wont|isnt|arent|wasnt|wouldnt|couldnt|shouldnt)\b/
-/** Shared by dates and times; apostrophes (straight or curly) do not matter: "cant", "can't", "can’t". */
+const NEGATED_NO_APOSTROPHE = /\b(?:cannot|cant|dont|doesnt|didnt|wont|isnt|arent|wasnt|wouldnt|couldnt|shouldnt|havent|hasnt|hadnt|werent|aint)\b/
+/** Shared by dates and times; apostrophes (straight, curly, acute, backtick) do not matter: "cant", "can't", "can’t", "can´t". */
 export function isNegated(text: string): boolean {
   const t = norm(text)
   return NEGATED_WORDS.test(t) || NEGATED_NO_APOSTROPHE.test(t.replace(/'/g, ''))
@@ -327,10 +392,10 @@ function hourCandidates(h: number, min: number): string[] {
 export function timeIsUnclear(text: string): boolean {
   const t = norm(text)
   const clocks = new Set(t.match(/\b\d{1,2}(?::\d{2})?\s*[ap]\.?m\b|\b\d{1,2}:\d{2}\b/g) ?? [])
-  // A position word and a clock together ("the first one at 2pm") may disagree: ask which
+  // A position word next to a clock or a bare number ("the first one at 2pm", "first, 2") may disagree: ask which
   const position = /\b(?:first|second|third|fourth|fifth|last|1st|2nd|3rd|4th|5th)\b/.test(t)
-  const clock = /\b\d{1,2}(?::\d{2})?\s*[ap]\.?m\b|\b\d{1,2}:\d{2}\b|\bnoon\b|\bat \d/.test(t)
-  return isNegated(t) || /\bor\b/.test(t) || clocks.size > 1 || (position && clock)
+  const number = /\d|\bnoon\b/.test(t.replace(/\b\d+(?:st|nd|rd|th)\b/g, ' '))
+  return isNegated(t) || /\bor\b/.test(t) || clocks.size > 1 || (position && number)
 }
 
 /** A time written with am/pm or on a 24h clock; null when it could be read two ways. */

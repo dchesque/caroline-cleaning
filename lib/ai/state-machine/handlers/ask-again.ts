@@ -6,11 +6,8 @@ import type { CarolState, HandlerResult, SessionContext } from '../types'
 import { MAX_COLLECTION_RETRIES } from '../types'
 import { REPLIES } from '../../replies'
 import type { CarolLLM } from '../../llm'
-import { isNegated, parseDate, parseYesNo, type Polarity } from '../parsers'
+import { isNegated, parseDate, parseYesNo } from '../parsers'
 import { todayNY } from '@/lib/utils'
-
-/** "no problem", "that's fine": on a question about cancelling or moving a visit they could mean yes or no. */
-export const UNCLEAR_REASSURANCE = /\bno (?:problem|worries)\b|\b(?:that'?s|it'?s|that is|it is) fine\b/
 
 export function askAgain(context: SessionContext, state: CarolState, question: string): HandlerResult {
   const retries = (context.retry_count || 0) + 1
@@ -25,18 +22,14 @@ export function askAgain(context: SessionContext, state: CarolState, question: s
 }
 
 /**
- * yes / no / correction, read by code. `polarity` adds what the question itself makes a yes or a no.
- * The model is only a fallback (`model: false` for steps that write: it is never asked there), and
- * only a reply that is exactly one of the options counts; "unclear" is an option.
+ * yes / no / correction for questions that write NOTHING (address, phone), read by code, then by the model;
+ * only a model reply that is exactly one of the options counts, and "unclear" is an option.
+ * The steps that write (book, cancel, reschedule) use `parseConfirmation` instead and never ask the model.
  */
-export async function readYesNo(
-  message: string,
-  llm: CarolLLM,
-  opts: { polarity?: Polarity; model?: boolean } = {},
-): Promise<'yes' | 'no' | 'correction' | null> {
-  const parsed = parseYesNo(message, opts.polarity)
+export async function readYesNo(message: string, llm: CarolLLM): Promise<'yes' | 'no' | 'correction' | null> {
+  const parsed = parseYesNo(message)
   // A question is never a yes: do not let the model turn "what does it include?" into one
-  if (parsed || opts.model === false || !message.trim() || message.includes('?')) return parsed
+  if (parsed || !message.trim() || message.includes('?')) return parsed
   const intent = await llm.classifyIntent(message, ['yes', 'no', 'correction', 'unclear'], { exact: true })
   return intent === 'yes' || intent === 'no' || intent === 'correction' ? intent : null
 }
