@@ -118,7 +118,7 @@ export function BeforeAfterModal({
 
         const session = sessionRef.current
         uploadingRef.current++
-        kind === 'antes' ? setUploadingAntes(true) : setUploadingDepois(true)
+        if (kind === 'antes') setUploadingAntes(true); else setUploadingDepois(true)
         try {
             const { error: uploadError } = await supabase.storage
                 .from('before-after')
@@ -153,7 +153,7 @@ export function BeforeAfterModal({
             toast.error(ba.saveError)
         } finally {
             uploadingRef.current--
-            kind === 'antes' ? setUploadingAntes(false) : setUploadingDepois(false)
+            if (kind === 'antes') setUploadingAntes(false); else setUploadingDepois(false)
         }
     }
 
@@ -302,6 +302,7 @@ export function BeforeAfterModal({
                             <Label>{ba.fieldImageBefore}</Label>
                             <div className="relative w-full aspect-square rounded-lg border-2 border-dashed border-gray-200 bg-gray-50 flex items-center justify-center overflow-hidden group">
                                 {imgAntes ? (
+                                    // eslint-disable-next-line @next/next/no-img-element -- preview of a just-picked or stored image, host unknown
                                     <img
                                         src={imgAntes}
                                         alt="antes"
@@ -345,6 +346,7 @@ export function BeforeAfterModal({
                             <Label>{ba.fieldImageAfter}</Label>
                             <div className="relative w-full aspect-square rounded-lg border-2 border-dashed border-gray-200 bg-gray-50 flex items-center justify-center overflow-hidden group">
                                 {imgDepois ? (
+                                    // eslint-disable-next-line @next/next/no-img-element -- preview of a just-picked or stored image, host unknown
                                     <img
                                         src={imgDepois}
                                         alt="depois"

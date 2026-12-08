@@ -33,7 +33,7 @@ export function ChatBubbleNotification({
         >
             {/* Bubble Container */}
             <div
-                onClick={(e) => {
+                onClick={() => {
                     onClick?.()
                 }}
                 className={cn(

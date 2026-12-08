@@ -114,6 +114,7 @@ export default function PaginaInicialConfigPage() {
         savingRef.current = true
         try {
             // fields with no input on this screen keep their stored values: leave them out of what is saved
+            // eslint-disable-next-line @typescript-eslint/no-unused-vars -- the unused names are dropped from the saved payload on purpose (rest-omit)
             const { ai_avatar, testimonials_subtitle, chat_position, hero_image, services_cta_text, ...toSave } = config
             await saveBusinessSettings(toSave, 'pagina_inicial')
             // saved: previous files (and uploads that were replaced) are no longer used
@@ -642,7 +643,7 @@ export default function PaginaInicialConfigPage() {
                                     <CheckSquare className="w-5 h-5 text-brandy-rose-500" />
                                 </div>
                                 <div className="text-left">
-                                    <h3 className="font-semibold text-foreground">What's Included</h3>
+                                    <h3 className="font-semibold text-foreground">What&apos;s Included</h3>
                                     <p className="text-sm text-muted-foreground">Service inclusions list</p>
                                 </div>
                             </div>
@@ -867,6 +868,7 @@ export default function PaginaInicialConfigPage() {
                                             <Label>Profile Image</Label>
                                             <div className="flex items-center gap-4">
                                                 {config.about_image && (
+                                                    // eslint-disable-next-line @next/next/no-img-element -- preview of an admin-set URL, host unknown
                                                     <img src={config.about_image} alt="About" className="w-24 h-24 rounded-lg object-cover" />
                                                 )}
                                                 <div className="flex-1">

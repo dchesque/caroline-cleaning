@@ -38,7 +38,7 @@ export default function LeadsPage() {
   const [isDetailOpen, setIsDetailOpen] = useState(false)
   const [isConvertOpen, setIsConvertOpen] = useState(false)
 
-  const { leads, isLoading, error, refetch } = useLeads(filters)
+  const { leads, isLoading, refetch } = useLeads(filters)
   const { stats } = useLeadStats()
 
   const filteredLeads = filterLeads(leads, filters)

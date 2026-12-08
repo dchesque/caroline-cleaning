@@ -1,7 +1,6 @@
 import Link from 'next/link'
-import { Facebook, Instagram, Twitter, MapPin, Phone, Mail, Clock, MessageCircle } from 'lucide-react'
+import { Facebook, Instagram, Twitter, MapPin, Mail } from 'lucide-react'
 import { getBusinessSettingsServer, getPublicServiceAreas } from '@/lib/business-config-server'
-import { Button } from '@/components/ui/button'
 import { FooterContactLinks } from '@/components/landing/footer-contact-links'
 import { serviceAreaText } from '@/lib/formatters'
 

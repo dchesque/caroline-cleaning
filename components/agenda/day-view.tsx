@@ -1,4 +1,4 @@
-import { format, isSameDay, parse } from 'date-fns'
+import { format, isSameDay } from 'date-fns'
 import { ptBR, enUS } from 'date-fns/locale'
 import { AppointmentCard } from './appointment-card'
 import { useEffect, useState } from 'react'
@@ -25,7 +25,7 @@ export function DayView({ currentDate, appointments, onSlotClick, onAppointmentC
 
     const hours = Array.from({ length: 14 }, (_, i) => i + 7) // 7 AM to 8 PM
     const HOUR_HEIGHT = 80 // pixels por hora (h-20)
-    const [currentTime, setCurrentTime] = useState(new Date())
+    const [, setCurrentTime] = useState(new Date())
 
     const dayAppointments = appointments.filter(a => a.data === format(currentDate, 'yyyy-MM-dd'))
 

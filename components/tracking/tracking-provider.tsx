@@ -1,7 +1,6 @@
 'use client';
 
 import React, { createContext, useContext, useEffect, useRef, useState, useCallback, ReactNode, Suspense } from 'react';
-import Script from 'next/script';
 import { usePathname, useSearchParams } from 'next/navigation';
 import {
     TrackingConfig,
@@ -269,6 +268,7 @@ fbq('track', 'PageView');`,
                     {/* Meta Pixel noscript fallback */}
                     {config.meta_enabled && config.meta_pixel_id && (
                         <noscript>
+                            {/* eslint-disable-next-line @next/next/no-img-element -- 1x1 tracking pixel inside noscript, next/image needs JS */}
                             <img
                                 height={1}
                                 width={1}
@@ -302,6 +302,7 @@ ${config.google_ads_enabled && config.google_ads_id ? `gtag('config', '${String(
 
                     {/* Google Tag Manager — plain <script> for SSR delivery */}
                     {config.gtm_enabled && config.gtm_id && (
+                        // eslint-disable-next-line @next/next/next-script-for-ga -- deliberate: plain <script> so the snippet ships in the SSR HTML, next/script would defer it
                         <script
                             id="gtm-script"
                             dangerouslySetInnerHTML={{

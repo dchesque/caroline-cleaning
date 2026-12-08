@@ -21,7 +21,7 @@ export default async function PrivacyPolicyPage() {
                     <section>
                         <h2 className="text-2xl font-heading text-foreground mb-4">1. Introduction</h2>
                         <p className="text-brandy-rose-900/80 leading-relaxed">
-                            At Chesque Premium Cleaning ("we," "our," or "us"), we value your privacy and are committed to protecting your personal information. This Privacy Policy outlines how we collect, use, store, and share your data when you visit our website or use our cleaning services in North Carolina and South Carolina.
+                            At Chesque Premium Cleaning (&quot;we,&quot; &quot;our,&quot; or &quot;us&quot;), we value your privacy and are committed to protecting your personal information. This Privacy Policy outlines how we collect, use, store, and share your data when you visit our website or use our cleaning services in North Carolina and South Carolina.
                         </p>
                     </section>
 

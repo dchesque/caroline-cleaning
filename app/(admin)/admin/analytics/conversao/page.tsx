@@ -29,7 +29,6 @@ import { toast } from 'sonner'
 import { LoadError } from '@/components/analytics/load-error'
 import { getDateRange, toTimestampBounds, type Period } from '@/lib/date-range'
 import { conversionRate, countLeadsAndConversions } from '@/lib/analytics'
-import { ptBR } from 'date-fns/locale'
 
 const CHART_COLORS = ['#C48B7F', '#6B8E6B', '#C4A35A', '#7B9EB8', '#9B8BB8']
 

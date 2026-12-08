@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from 'react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { Bell, AlertTriangle, CheckCircle, Phone, AlertCircle, Loader2, XCircle } from 'lucide-react'
+import { Bell, AlertTriangle, CheckCircle, Loader2, XCircle } from 'lucide-react'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
 import { createClient } from '@/lib/supabase/client'
 

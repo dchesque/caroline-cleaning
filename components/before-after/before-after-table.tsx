@@ -138,6 +138,7 @@ export function BeforeAfterTable({
                             <TableRow key={item.id}>
                                 <TableCell>
                                     {item.imagem_antes ? (
+                                        // eslint-disable-next-line @next/next/no-img-element -- admin thumbnail, stored URL host not guaranteed to be supabase.co
                                         <img
                                             src={item.imagem_antes}
                                             alt={`${item.titulo} — ${ba.columnBefore}`}
@@ -151,6 +152,7 @@ export function BeforeAfterTable({
                                 </TableCell>
                                 <TableCell>
                                     {item.imagem_depois ? (
+                                        // eslint-disable-next-line @next/next/no-img-element -- admin thumbnail, stored URL host not guaranteed to be supabase.co
                                         <img
                                             src={item.imagem_depois}
                                             alt={`${item.titulo} — ${ba.columnAfter}`}

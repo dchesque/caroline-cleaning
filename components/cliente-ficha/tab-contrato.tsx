@@ -15,7 +15,7 @@ import {
     TableHeader,
     TableRow,
 } from '@/components/ui/table'
-import { FileText, Plus, Download, Eye } from 'lucide-react'
+import { FileText, Plus, Eye } from 'lucide-react'
 import { format, parseISO } from 'date-fns'
 
 const STATUS_COLORS: Record<string, string> = {
@@ -87,7 +87,7 @@ export function TabContrato({ client }: TabContratoProps) {
                         <div className="text-center py-12 text-muted-foreground">
                             <FileText className="w-12 h-12 mx-auto mb-4 opacity-50" />
                             <p className="text-lg mb-2">Nenhum contrato cadastrado</p>
-                            <p className="text-sm">Clique em "Novo Contrato" para criar um</p>
+                            <p className="text-sm">Clique em &quot;Novo Contrato&quot; para criar um</p>
                         </div>
                     ) : (
                         <Table>

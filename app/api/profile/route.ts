@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { logger } from '@/lib/logger'
 
 // GET - Buscar perfil do usuário logado
-export async function GET(request: NextRequest) {
+export async function GET() {
     try {
         const supabase = await createClient()
         const { data: { user } } = await supabase.auth.getUser()
@@ -13,7 +13,7 @@ export async function GET(request: NextRequest) {
         }
 
         // Buscar perfil
-        let { data: profile, error } = await supabase
+        let { data: profile } = await supabase
             .from('user_profiles')
             .select('*')
             .eq('id', user.id)

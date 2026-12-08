@@ -85,7 +85,7 @@ export function ContactForm() {
                 setSubmitStatus('error')
                 setErrorMessage(result.error || 'Something went wrong')
             }
-        } catch (error) {
+        } catch {
             setSubmitStatus('error')
             setErrorMessage('Failed to submit. Please try again.')
         } finally {
@@ -244,7 +244,7 @@ export function ContactForm() {
                                 </Button>
 
                                 <p className="text-xs text-center text-muted-foreground">
-                                    We'll contact you within 24 hours. No spam, ever.
+                                    We&apos;ll contact you within 24 hours. No spam, ever.
                                 </p>
                             </div>
                         </form>

@@ -253,7 +253,7 @@ export default function SatisfacaoPage() {
                                             />
                                         ))}
                                     </div>
-                                    <p className="text-body-sm text-foreground italic">"{fb.comentario || 'Sem comentários'}"</p>
+                                    <p className="text-body-sm text-foreground italic">&quot;{fb.comentario || 'Sem comentários'}&quot;</p>
                                     <div className="pt-2">
                                         <Badge variant="outline" className="text-[10px] uppercase font-bold tracking-wider">
                                             {fb.agendamentos?.tipo ?? '-'}

@@ -245,6 +245,7 @@ export default function EmpresaConfigPage() {
                             <div className="relative w-32 h-32 rounded-lg border-2 border-dashed border-gray-200 bg-gray-50 flex items-center justify-center overflow-hidden group">
                                 {config.business_logo ? (
                                     <>
+                                        {/* eslint-disable-next-line @next/next/no-img-element -- logo URL is typed or uploaded in admin, host and size unknown */}
                                         <img src={config.business_logo} alt="Logo" className="w-full h-full object-contain p-2" />
                                         <button
                                             onClick={() => setConfig({ ...config, business_logo: '' })}

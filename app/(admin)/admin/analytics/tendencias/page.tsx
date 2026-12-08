@@ -19,13 +19,11 @@ import {
     CartesianGrid,
     Tooltip,
     ResponsiveContainer,
-    Cell,
 } from 'recharts'
 import { format, parseISO } from 'date-fns'
 import { getDateRange, type Period } from '@/lib/date-range'
 import { LoadError } from '@/components/analytics/load-error'
 import { fetchAll } from '@/lib/supabase/fetch-all'
-import { ptBR } from 'date-fns/locale'
 
 const PERIOD_MAP: Record<string, Period> = {
     '7d': 'last_7',

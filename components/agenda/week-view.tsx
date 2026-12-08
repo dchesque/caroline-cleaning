@@ -1,4 +1,4 @@
-import { startOfWeek, endOfWeek, eachDayOfInterval, format, isSameDay, addDays } from 'date-fns'
+import { startOfWeek, endOfWeek, eachDayOfInterval, format, isSameDay } from 'date-fns'
 import { ptBR, enUS } from 'date-fns/locale'
 import { cn } from '@/lib/utils'
 import { AppointmentCard } from './appointment-card'
@@ -29,7 +29,7 @@ export function WeekView({ currentDate, appointments, onSlotClick, onAppointment
     const days = eachDayOfInterval({ start, end })
     const hours = Array.from({ length: 14 }, (_, i) => i + 7) // 7 AM to 8 PM
     const HOUR_HEIGHT = 80
-    const [currentTime, setCurrentTime] = useState(new Date())
+    const [, setCurrentTime] = useState(new Date())
 
     // Atualiza a hora atual a cada minuto
     useEffect(() => {

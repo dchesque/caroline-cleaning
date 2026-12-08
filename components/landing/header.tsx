@@ -79,6 +79,7 @@ export function Header() {
                     {/* Desktop Logo */}
                     <Link href="/" className="hidden lg:flex items-center gap-2">
                         {settings.business_logo ? (
+                            // eslint-disable-next-line @next/next/no-img-element -- logo URL is set in admin, host and intrinsic size unknown
                             <img
                                 src={settings.business_logo}
                                 alt={settings.business_name}
@@ -97,6 +98,7 @@ export function Header() {
                     {/* Mobile Logo */}
                     <Link href="/" className="lg:hidden flex items-center gap-2" onClick={() => setIsMobileMenuOpen(false)}>
                         {settings.business_logo ? (
+                            // eslint-disable-next-line @next/next/no-img-element -- logo URL is set in admin, host and intrinsic size unknown
                             <img
                                 src={settings.business_logo}
                                 alt={settings.business_name}

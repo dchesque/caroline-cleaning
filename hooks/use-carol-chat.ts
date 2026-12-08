@@ -25,7 +25,7 @@ const CAROL_SESSION_KEY = 'chat_session_carol'
 export function useCarolChat(): UseCarolChatReturn {
     const [messages, setMessages] = useState<ChatMessage[]>([])
     const [isLoading, setIsLoading] = useState(false)
-    const [isProcessing, setIsProcessing] = useState(false)
+    const [isProcessing] = useState(false)
     const [sessionId, setSessionId] = useState<string>('')
     const [error, setError] = useState<string | null>(null)
     const { trackEvent } = useTracking()

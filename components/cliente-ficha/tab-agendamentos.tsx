@@ -2,7 +2,6 @@
 
 import { useState, useEffect } from 'react'
 import { createClient } from '@/lib/supabase/client'
-import Link from 'next/link'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -38,14 +37,11 @@ import {
     MoreHorizontal,
     CheckCircle,
     XCircle,
-    CalendarX,
     Receipt,
     TrendingUp,
-    AlertCircle,
     Ban
 } from 'lucide-react'
 import { format, startOfMonth, endOfMonth, parseISO } from 'date-fns'
-import { ptBR } from 'date-fns/locale'
 import { toast } from 'sonner'
 import { AppointmentModal } from '@/components/agenda/appointment-modal'
 
@@ -89,7 +85,7 @@ const finalValue = (a: any): number =>
         ? Number(a.valor_final)
         : ((Number(a.valor) || 0) + (Number(a.valor_addons) || 0)) * (1 - (Number(a.desconto_percentual) || 0) / 100)
 
-export function TabAgendamentos({ clientId, clientName }: TabAgendamentosProps) {
+export function TabAgendamentos({ clientId }: TabAgendamentosProps) {
     const [appointments, setAppointments] = useState<any[]>([])
     const [isLoading, setIsLoading] = useState(true)
     const [showNewModal, setShowNewModal] = useState(false)

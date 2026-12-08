@@ -1,6 +1,6 @@
 'use client'
 
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Sparkles, Home, Building2, MessageCircle, ArrowRight } from 'lucide-react'
@@ -93,7 +93,7 @@ export function Services() {
                                     <div>
                                         <span className="text-xs font-bold uppercase tracking-wider text-muted-foreground/60 block mb-1">Ideal for:</span>
                                         <p className="text-sm text-muted-foreground leading-relaxed italic">
-                                            "{service.idealFor}"
+                                            &quot;{service.idealFor}&quot;
                                         </p>
                                     </div>
                                 </div>

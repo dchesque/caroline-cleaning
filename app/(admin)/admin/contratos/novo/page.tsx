@@ -17,7 +17,7 @@ import {
     SelectTrigger,
     SelectValue,
 } from '@/components/ui/select'
-import { ArrowLeft, Loader2, Save, Send, Search } from 'lucide-react'
+import { ArrowLeft, Loader2, Save, Search } from 'lucide-react'
 import { toast } from 'sonner'
 import { formatCurrency, todayNY } from '@/lib/utils'
 import { formatPhoneUS } from '@/lib/formatters'

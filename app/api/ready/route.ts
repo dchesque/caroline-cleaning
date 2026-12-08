@@ -21,7 +21,7 @@ export async function GET() {
 
         return NextResponse.json({ ready: true }, { status: 200 })
 
-    } catch (error) {
+    } catch {
         return NextResponse.json(
             { ready: false, reason: 'Service initialization failed' },
             { status: 503 }

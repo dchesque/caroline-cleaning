@@ -140,7 +140,7 @@ async function handleChatResponse(supabase: any, data: any) {
 }
 
 async function handleDashboardNotification(supabase: any, data: any) {
-    const { type, title, message, priority } = data
+    const { type, title, message } = data
 
     // Salvar notificação (se você tiver uma tabela de notificações)
     // Por enquanto, apenas loga

@@ -1,6 +1,6 @@
 'use client'
 
-import { Shield, UserCheck, Sparkles, Clock, Star, Award } from 'lucide-react'
+import { UserCheck, Clock, Star, Award } from 'lucide-react'
 import { useBusinessSettings } from '@/lib/context/business-settings-context'
 
 export function TrustBadges() {

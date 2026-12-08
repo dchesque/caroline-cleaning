@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from 'react'
+import { useState, useRef } from 'react'
 import { Button } from '@/components/ui/button'
 import { SendHorizontal } from 'lucide-react'
 import { useBusinessSettings } from '@/lib/context/business-settings-context'

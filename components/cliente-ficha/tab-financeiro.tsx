@@ -71,7 +71,6 @@ export function TabFinanceiro({ clientId }: TabFinanceiroProps) {
 
     const monthTransactions = transactions.filter(t => t.data >= monthStart && t.data <= monthEnd)
     const monthPaid = monthTransactions.filter(t => t.status === 'pago').reduce((acc, t) => acc + Number(t.valor), 0)
-    const monthPending = monthTransactions.filter(t => t.status === 'pendente').reduce((acc, t) => acc + Number(t.valor), 0)
 
     const lastPayment = paidTransactions[0]
 

@@ -14,7 +14,6 @@ import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
 import { Checkbox } from '@/components/ui/checkbox'
-import { Badge } from '@/components/ui/badge'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { createClient } from '@/lib/supabase/client'
 import { toast } from 'sonner'
@@ -22,7 +21,6 @@ import { Plus, X, Loader2 } from 'lucide-react'
 import {
     formatPhoneUS,
     normalizePhone,
-    isValidEmail,
     formatZipCode,
     US_STATES
 } from '@/lib/formatters'

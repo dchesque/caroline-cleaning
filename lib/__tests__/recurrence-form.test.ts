@@ -144,6 +144,7 @@ describe('recurrenceActivation', () => {
     it('edit-client modal: its own weekdays, per-day services and add-ons are kept; no data_inicio', () => {
       const days = [{ dia: 'tuesday', servico: 'deep' }, { dia: 'friday', servico: 'regular' }]
       const row = recurrenceChange(null, { ...base, diasServicos: days, addonsSelecionados: ['oven'] }, '2026-12-07')!
+      // eslint-disable-next-line @typescript-eslint/no-unused-vars -- data_inicio is dropped from the expected payload on purpose (rest-omit)
       const { data_inicio: _notSent, ...sent } = row
       expect(reuse(row)).toEqual(sent)
       expect(reuse(row)).toMatchObject({ dias_semana: ['tuesday', 'friday'], servicos_por_dia: days, addons_selecionados: ['oven'], ativo: true })

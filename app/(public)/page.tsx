@@ -1,4 +1,3 @@
-import { Header } from '@/components/landing/header'
 import { Hero } from '@/components/landing/hero'
 import { TrustBadges } from '@/components/landing/trust-badges'
 import { Services } from '@/components/landing/services'

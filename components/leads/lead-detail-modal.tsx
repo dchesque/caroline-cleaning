@@ -1,7 +1,6 @@
 'use client'
 
 import { useState } from 'react'
-import { useRouter } from 'next/navigation'
 import { UnifiedLead } from '@/types/leads'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
 import { createClient } from '@/lib/supabase/client'
@@ -63,7 +62,6 @@ export function LeadDetailModal({ lead, open, onOpenChange, onLeadUpdated, onCon
   const [notes, setNotes] = useState(lead?.notas || '')
   const [showReturnDate, setShowReturnDate] = useState(false)
   const [returnDate, setReturnDate] = useState('')
-  const router = useRouter()
   const supabase = createClient()
 
   // An UPDATE matching no row returns no error (RLS, row gone): treat as failure

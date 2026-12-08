@@ -10,7 +10,6 @@ import {
     Mail,
     User,
     Clock,
-    DollarSign,
     PawPrint,
     Building,
     Sparkles

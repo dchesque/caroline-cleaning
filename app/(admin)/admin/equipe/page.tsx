@@ -283,7 +283,7 @@ export default function EquipePage() {
             setIsToggleStatusDialogOpen(false)
             setMemberToToggle(null)
             fetchMembros()
-        } catch (error) {
+        } catch {
             toast.error('Erro ao alterar status')
         }
     }
@@ -297,7 +297,7 @@ export default function EquipePage() {
             setIsDeleteDialogOpen(false)
             setMemberToDelete(null)
             fetchMembros()
-        } catch (error) {
+        } catch {
             toast.error('Erro ao excluir membro')
         }
     }

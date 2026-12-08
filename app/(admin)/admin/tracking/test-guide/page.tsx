@@ -56,7 +56,7 @@ export default function MetaCapiTestGuidePage() {
                     <li>
                         No Test Events do Meta: <code>PageView</code> com{' '}
                         <Badge variant="outline">EMQ ≥ 7</Badge>
-                        {' '}e badge "Browser and Server" combinados (= dedup OK)
+                        {' '}e badge &quot;Browser and Server&quot; combinados (= dedup OK)
                     </li>
                 </ol>
             </Step>
@@ -69,7 +69,7 @@ export default function MetaCapiTestGuidePage() {
                         No Test Events deve aparecer <strong>1 evento <code>Lead</code></strong>:
                         <ul className="list-none pl-4 space-y-1 mt-2">
                             <li><Check /> um único evento (não dois)</li>
-                            <li><Check /> badge "Browser and Server" (dedup funcionando)</li>
+                            <li><Check /> badge &quot;Browser and Server&quot; (dedup funcionando)</li>
                             <li><Check /> <code>event_source_url</code> com a URL real</li>
                             <li><Check /> EMQ ≥ 7 (phone + name + zip + country + ip + ua + fbp)</li>
                         </ul>
@@ -77,7 +77,7 @@ export default function MetaCapiTestGuidePage() {
                     <li>
                         DB:{' '}
                         <code className="px-1.5 py-0.5 rounded bg-muted text-sm">
-                            select status, origem from clientes where telefone='...'
+                            select status, origem from clientes where telefone=&apos;...&apos;
                         </code>
                         {' '}→ status <code>lead</code>, origem <code>lead_chat</code>
                     </li>
@@ -90,7 +90,7 @@ export default function MetaCapiTestGuidePage() {
                 </h4>
                 <ol className="list-decimal pl-6 space-y-2 mt-2">
                     <li>Inicia chat, dá <strong>só telefone</strong>, fecha o widget</li>
-                    <li>DB: confirma <code>status='lead_incomplete'</code></li>
+                    <li>DB: confirma <code>status=&apos;lead_incomplete&apos;</code></li>
                     <li>Volta, completa nome / ZIP / endereço</li>
                     <li>
                         Test Events: <strong>deve aparecer 1 evento <code>Lead</code></strong>
@@ -102,9 +102,9 @@ export default function MetaCapiTestGuidePage() {
 
                 <h4 className="font-semibold mt-6">Cenário C — duplicado real</h4>
                 <ol className="list-decimal pl-6 space-y-2 mt-2">
-                    <li>Usa um telefone que já está como <code>status='lead'</code></li>
+                    <li>Usa um telefone que já está como <code>status=&apos;lead&apos;</code></li>
                     <li>Test Events: <strong>NÃO</strong> deve aparecer evento <code>Lead</code> extra</li>
-                    <li>Mensagem "Welcome back, ..." aparece no chat</li>
+                    <li>Mensagem &quot;Welcome back, ...&quot; aparece no chat</li>
                 </ol>
             </Step>
 
@@ -130,7 +130,7 @@ export default function MetaCapiTestGuidePage() {
                                 <td className="p-2">1 evento, dedup ✓</td>
                             </tr>
                             <tr className="border-b">
-                                <td className="p-2">Botão "Call now"</td>
+                                <td className="p-2">Botão &quot;Call now&quot;</td>
                                 <td className="p-2"><code>Contact</code></td>
                                 <td className="p-2"><code>Contact</code></td>
                                 <td className="p-2">1 evento, dedup ✓</td>

@@ -18,10 +18,8 @@ import {
     User,
     Phone,
     FileText,
-    DollarSign,
     Edit2,
     Trash2,
-    CheckCircle2
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { formatCurrencyUSD, formatPhoneUS } from '@/lib/formatters'
@@ -196,7 +194,7 @@ export function AppointmentDetailModal({
                                 <FileText className="w-4 h-4 text-muted-foreground mt-0.5" />
                                 <div className="text-sm">
                                     <p className="text-xs text-muted-foreground">{agendaT.detail?.notes}</p>
-                                    <p className="text-gray-600 italic">"{appointment.notas}"</p>
+                                    <p className="text-gray-600 italic">&quot;{appointment.notas}&quot;</p>
                                 </div>
                             </div>
                         </>

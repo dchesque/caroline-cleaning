@@ -137,6 +137,7 @@ export function recurrenceActivation(
   const row = inactive.find((r) => liveAhead.includes(r.id))
   if (!row) return { kind: 'insert', columns: newRow }
 
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars -- data_inicio is dropped from values on purpose (rest-omit)
   const { data_inicio: _keptFromTheRow, ultimo_agendamento: booked, ...values } = newRow
   const movesForward = typeof booked === 'string' && booked > (row.ultimo_agendamento ?? '')
   return {

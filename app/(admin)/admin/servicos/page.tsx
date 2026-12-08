@@ -268,7 +268,7 @@ export default function ServicosPage() {
             if (error) throw error
             toast.success(servicesT.modals.successDelete)
             fetchData()
-        } catch (error) {
+        } catch {
             toast.error(common.error)
         }
     }
@@ -282,7 +282,7 @@ export default function ServicosPage() {
             if (error) throw error
             toast.success(servicesT.modals.successStatusUpdate)
             fetchData()
-        } catch (error) {
+        } catch {
             toast.error(common.error)
         }
     }
@@ -377,7 +377,7 @@ export default function ServicosPage() {
             if (error) throw error
             toast.success(servicesT.modals.successDelete)
             fetchData()
-        } catch (error) {
+        } catch {
             toast.error(common.error)
         }
     }
@@ -391,7 +391,7 @@ export default function ServicosPage() {
             if (error) throw error
             toast.success(servicesT.modals.successStatusUpdate)
             fetchData()
-        } catch (error) {
+        } catch {
             toast.error(common.error)
         }
     }

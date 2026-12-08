@@ -18,7 +18,7 @@ export function SendContractButton({ contractId }: { contractId: string }) {
             } else {
                 toast.success('Contrato enviado com sucesso por SMS!')
             }
-        } catch (error) {
+        } catch {
             toast.error('Ocorreu um erro ao enviar.')
         } finally {
             setLoading(false)
