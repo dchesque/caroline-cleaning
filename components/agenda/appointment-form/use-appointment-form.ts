@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useCallback } from 'react'
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { toast } from 'sonner'
 import { format } from 'date-fns'
@@ -41,6 +41,8 @@ export function useAppointmentForm({
     const [selectedClient, setSelectedClient] = useState<ClientOption | null>(null)
     const [addonsSelecionados, setAddonsSelecionados] = useState<AddonSelecionado[]>([])
     const [dataLoaded, setDataLoaded] = useState(false)
+    // the existing visit as it was when the form opened; null for a new one
+    const loaded = useRef<{ status: string } | null>(null)
 
     const [formData, setFormData] = useState<AppointmentFormData>({
         data: '',
@@ -78,6 +80,7 @@ export function useAppointmentForm({
     // Controlar reset e inicialização quando o modal abre
     useEffect(() => {
         setVisitReady(false)
+        loaded.current = null
         if (!open) return
 
         const init = async () => {
@@ -129,6 +132,7 @@ export function useAppointmentForm({
 
                         // Garantir que os addons carregados correspondam ao tipo AddonSelecionado
                         setAddonsSelecionados(snapshotAddons)
+                        loaded.current = { status: app.status }
                         setVisitReady(true)
                     }
                 } catch (error) {
@@ -305,7 +309,7 @@ export function useAppointmentForm({
                 liveAhead = read.liveAhead
             }
 
-            const payload = visitPayload(selectedClient.id, formData, addonsSelecionados)
+            const payload = visitPayload(selectedClient.id, formData, addonsSelecionados, loaded.current?.status)
 
             if (appointmentId) {
                 const { error } = await supabase

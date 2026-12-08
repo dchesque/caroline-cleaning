@@ -39,8 +39,14 @@ export function formDuration(formData: Pick<AppointmentFormData, 'duracao_minuto
     return totalDuration(parseInt(formData.duracao_minutos) || 180, addons)
 }
 
-/** The `agendamentos` columns the form writes, on insert and on update. */
-export function visitPayload(clienteId: string, formData: AppointmentFormData, addons: AddonSelecionado[]) {
+/**
+ * The `agendamentos` columns the form writes, on insert and on update.
+ *
+ * `loadedStatus` is the status an existing visit had when the form opened. A status the admin did not change is
+ * not written: the customer may have cancelled or moved the visit in the chat meanwhile, and writing the old
+ * status back would undo that.
+ */
+export function visitPayload(clienteId: string, formData: AppointmentFormData, addons: AddonSelecionado[], loadedStatus?: string) {
     const values = formValues(formData, addons)
     const duration = formDuration(formData, addons)
     return {
@@ -50,7 +56,7 @@ export function visitPayload(clienteId: string, formData: AppointmentFormData, a
         horario_fim_estimado: endTime(formData.horario_inicio, duration),
         duracao_minutos: duration,
         tipo: formData.tipo,
-        status: formData.status,
+        ...(formData.status === loadedStatus ? {} : { status: formData.status }),
         valor: values.valorBase || null,
         valor_addons: values.valorAddons || null,
         desconto_percentual: values.desconto || null,

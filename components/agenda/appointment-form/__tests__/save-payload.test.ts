@@ -68,6 +68,19 @@ describe('visitPayload', () => {
     })
 })
 
+describe('visitPayload: status of an existing visit', () => {
+    // The customer can cancel in the chat while the admin has the form open (to write a note, say).
+    it('is not written when the admin did not change it, so a cancellation made meanwhile stays', () => {
+        const update = visitPayload('cli-1', form({ status: 'confirmado', notas: 'gate code' }), [], 'confirmado')
+        expect(update).not.toHaveProperty('status')
+        expect(update).toMatchObject({ notas: 'gate code', horario_inicio: '14:00' })
+    })
+
+    it('is written when the admin changed it', () => {
+        expect(visitPayload('cli-1', form({ status: 'concluido' }), [], 'confirmado')).toMatchObject({ status: 'concluido' })
+    })
+})
+
 describe('recurrenceRow', () => {
     it('recurring: the weekday of the first visit, its time and total duration; the series starts after that visit', () => {
         expect(recurrenceRow(form({ frequencia: 'weekly' }), [oven])).toMatchObject({
