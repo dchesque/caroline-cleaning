@@ -141,6 +141,7 @@ export const translations = {
             subtitles: {
                 confirmed: 'confirmados',
                 thisWeek: 'Esta semana',
+                awaitingContact: 'Aguardando contato',
                 vsLastMonth: 'vs mês anterior',
                 last90Days: 'Últimos 90 dias',
             }
@@ -1588,6 +1589,7 @@ export const translations = {
             subtitles: {
                 confirmed: 'confirmed',
                 thisWeek: 'This week',
+                awaitingContact: 'Awaiting contact',
                 vsLastMonth: 'vs last month',
                 last90Days: 'Last 90 days',
             }

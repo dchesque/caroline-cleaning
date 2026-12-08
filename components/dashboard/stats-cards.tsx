@@ -3,11 +3,11 @@
 import { useState, useEffect } from 'react'
 import { Card, CardContent } from '@/components/ui/card'
 import { Calendar, Users, DollarSign, Star, Loader2, AlertCircle } from 'lucide-react'
-import { startOfWeek, endOfWeek } from 'date-fns'
 import { createClient } from '@/lib/supabase/client'
 import { todayNY } from '@/lib/utils'
 import { fetchRevenueTotal } from '@/lib/date-range'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
+import { useLeadStats } from '@/lib/hooks/use-lead-stats'
 
 function formatCurrencyLocale(value: number, locale: string) {
     return new Intl.NumberFormat(locale === 'pt-BR' ? 'pt-BR' : 'en-US', {
@@ -19,7 +19,6 @@ function formatCurrencyLocale(value: number, locale: string) {
 interface DashboardStats {
     agendamentosHoje: number
     confirmadosHoje: number
-    novosLeads: number
     receitaMes: number
     ratingMedio: string
 }
@@ -30,6 +29,8 @@ export function StatsCards() {
     const [isLoading, setIsLoading] = useState(true)
     const [error, setError] = useState<string | null>(null)
     const [stats, setStats] = useState<DashboardStats | null>(null)
+    // Same source and rule as the "Recent leads" badge and the leads screen: chat + form leads not yet contacted, of any date
+    const { stats: leadStats } = useLeadStats()
     const supabase = createClient()
 
     useEffect(() => {
@@ -42,7 +43,6 @@ export function StatsCards() {
                 const [
                     agendamentosRes,
                     confirmadosRes,
-                    leadsRes,
                     revenueRes,
                     ratingsRes,
                 ] = await Promise.all([
@@ -56,13 +56,6 @@ export function StatsCards() {
                         .select('*', { count: 'exact', head: true })
                         .eq('data', companyDay)
                         .eq('status', 'confirmado'),
-                    supabase
-                        .from('clientes')
-                        .select('*', { count: 'exact', head: true })
-                        .is('deleted_at', null)
-                        .gte('created_at', startOfWeek(today).toISOString())
-                        .lte('created_at', endOfWeek(today).toISOString())
-                        .eq('status', 'lead'),
                     fetchRevenueTotal(supabase, 'month'),
                     supabase
                         .from('feedback')
@@ -80,7 +73,6 @@ export function StatsCards() {
                 setStats({
                     agendamentosHoje: agendamentosRes.count || 0,
                     confirmadosHoje: confirmadosRes.count || 0,
-                    novosLeads: leadsRes.count || 0,
                     receitaMes,
                     ratingMedio,
                 })
@@ -134,8 +126,8 @@ export function StatsCards() {
         },
         {
             title: dashboardT.stats.newLeads,
-            value: stats.novosLeads,
-            subtitle: dashboardT.subtitles.thisWeek,
+            value: leadStats?.novos ?? '—',
+            subtitle: dashboardT.subtitles.awaitingContact,
             icon: Users,
             color: 'text-blue-500',
             bgColor: 'bg-blue-50',
