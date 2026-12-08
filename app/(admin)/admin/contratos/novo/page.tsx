@@ -22,6 +22,7 @@ import { toast } from 'sonner'
 import { formatCurrency, todayNY } from '@/lib/utils'
 import { formatPhoneUS } from '@/lib/formatters'
 import { runRecurrencesNow } from '@/lib/actions/recurrences'
+import { logger } from '@/lib/logger'
 
 const TIPOS_SERVICO = [
     { value: 'regular', label: 'Regular Cleaning' },
@@ -178,6 +179,19 @@ Property Address: ${selectedCliente ? (selectedCliente.endereco_completo || '___
             return
         }
 
+        // The recurrence price is what the contract shows: the agreed value after the discount.
+        const recurrenceValue = Math.round(parseFloat(formData.valor_acordado) * (1 - (parseFloat(formData.desconto_percentual || '0') / 100)) * 100) / 100
+        if (formData.frequencia !== 'one_time') {
+            if (!(recurrenceValue > 0)) {
+                toast.error('O valor do contrato (após o desconto) deve ser maior que zero para criar a recorrência')
+                return
+            }
+            if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(formData.horario_preferido)) {
+                toast.error('Informe o horário preferido da recorrência')
+                return
+            }
+        }
+
         setIsSaving(true)
 
         try {
@@ -207,8 +221,10 @@ Property Address: ${selectedCliente ? (selectedCliente.endereco_completo || '___
                 .update({ contrato_id: contrato.id, status: 'ativo' })
                 .eq('id', selectedCliente.id)
             if (clientError) {
-                console.error('Error linking contract to client:', clientError)
-                toast.error('Contrato criado, mas não foi possível vinculá-lo ao cliente nem criar a recorrência. Revise o cliente.')
+                logger.error('[contracts] could not link contract to client', { contractId: contrato.id, clientId: selectedCliente.id, code: clientError.code })
+                toast.error(formData.frequencia !== 'one_time'
+                    ? 'Contrato criado, mas não foi possível vinculá-lo ao cliente nem criar a recorrência. Revise o cliente.'
+                    : 'Contrato criado, mas não foi possível vinculá-lo ao cliente. Revise o cliente.')
                 router.push(`/admin/contratos/${contrato.id}`)
                 return
             }
@@ -220,12 +236,12 @@ Property Address: ${selectedCliente ? (selectedCliente.endereco_completo || '___
                     dia_preferido: formData.dia_preferido,
                     horario: formData.horario_preferido,
                     tipo_servico: formData.tipo_servico,
-                    valor: parseFloat(formData.valor_acordado),
+                    valor: recurrenceValue,
                     data_inicio: formData.data_inicio,
                     ativo: true,
                 })
                 if (recurrenceError) {
-                    console.error('Error creating recurrence:', recurrenceError)
+                    logger.error('[contracts] could not create recurrence', { contractId: contrato.id, clientId: selectedCliente.id, code: recurrenceError.code })
                     toast.error('Contrato criado e cliente atualizado, mas a recorrência não foi criada. Crie-a pelo cliente.')
                     router.push(`/admin/contratos/${contrato.id}`)
                     return

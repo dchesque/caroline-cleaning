@@ -450,6 +450,7 @@ export const translations = {
                 },
                 success: 'Cliente cadastrado com sucesso!',
                 error: 'Erro ao salvar cliente',
+                recurrenceNotSaved: 'Cliente salvo, mas a recorrência não foi salva. Abra o cliente e configure a recorrência.',
             }
         },
         team: {
@@ -2103,6 +2104,7 @@ export const translations = {
                 },
                 success: 'Client registered successfully!',
                 error: 'Error saving client',
+                recurrenceNotSaved: 'Client saved, but the recurrence was not. Open the client and set the recurrence there.',
             }
         },
         team: {

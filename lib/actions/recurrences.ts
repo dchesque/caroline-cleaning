@@ -6,10 +6,10 @@ import { logger } from '@/lib/logger'
 
 /** Generates the upcoming visits now, for the admin screens (the nightly cron route cannot be called from a browser). */
 export async function runRecurrencesNow(): Promise<{ created: number } | { error: string }> {
-  const admin = await requireAdmin()
-  if (!admin) return { error: 'Não autorizado' }
-
   try {
+    const admin = await requireAdmin()
+    if (!admin) return { error: 'Não autorizado' }
+
     const result = await generateRecurringAppointments(createAdminClient())
     if (result.error) return { error: 'Não foi possível gerar os agendamentos agora' }
     return { created: result.created }

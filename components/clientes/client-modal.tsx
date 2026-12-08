@@ -23,7 +23,7 @@ import {
 import { useAdminI18n } from '@/lib/admin-i18n/context'
 import { formatCurrencyInput } from '@/lib/formatters'
 import { HORARIOS } from '@/components/agenda/appointment-form/constants'
-import { recurrenceFieldsToSend, recurrenceInputError } from '@/lib/recurrence-form'
+import { recurrenceChange, recurrenceInputError } from '@/lib/recurrence-form'
 
 interface ClientModalProps {
     open: boolean
@@ -273,9 +273,10 @@ export function ClientModal({ open, onOpenChange, onSuccess }: ClientModalProps)
             toast.error(clientsT.modal.validation.phoneInvalid)
             return
         }
-        if (formData.frequencia !== 'one_time') {
-            const inputError = recurrenceInputError(formData)
+        {
+            const inputError = recurrenceInputError(null, formData)
             if (inputError) {
+                setStep(4)
                 toast.error(inputError === 'time' ? clientsT.modal.validation.recurrenceTimeInvalid : clientsT.modal.validation.recurrenceValueInvalid)
                 return
             }
@@ -326,24 +327,21 @@ export function ClientModal({ open, onOpenChange, onSuccess }: ClientModalProps)
             // Se for One Time, talvez não precise de reccorencia, mas o sistema pode depender dela.
             // Vamos seguir a lógica: se One Time, não cria recorrência ativa.
 
-            if (formData.frequencia !== 'one_time') {
-                const recurrenceData = {
-                    cliente_id: newClient.id,
-                    frequencia: formData.frequencia,
-                    dia_preferido: diaPrincipal,
-                    tipo_servico: servicoPrincipal,
-                    dias_semana: diasSelecionados,
-                    servicos_por_dia: formData.diasServicos,
-                    addons_selecionados: formData.addonsSelecionados,
-                    ativo: true,
-                    ...recurrenceFieldsToSend(true, null, formData), // new row: both time and price, as typed
-                }
-
+            const recurrence = recurrenceChange(null, formData) // null for a one-time customer
+            if (recurrence) {
                 const { error: recurrenceError } = await supabase
                     .from('recorrencias')
-                    .insert([recurrenceData])
+                    .insert([{ cliente_id: newClient.id, ...recurrence }])
 
-                if (recurrenceError) throw recurrenceError
+                if (recurrenceError) {
+                    // The customer exists: staying open for a retry would insert it twice. Say what is missing and close as on success.
+                    console.error('Error saving recurrence:', recurrenceError)
+                    toast.error(clientsT.modal.recurrenceNotSaved)
+                    onOpenChange(false)
+                    onSuccess?.()
+                    resetForm()
+                    return
+                }
             }
 
             toast.success(clientsT.modal.success)
