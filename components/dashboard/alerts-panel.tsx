@@ -7,6 +7,8 @@ import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { formatPhoneUS } from '@/lib/formatters'
 import { phoneHref } from '@/components/leads'
+import { fetchAll } from '@/lib/supabase/fetch-all'
+import { sumValor } from '@/components/financeiro/totals'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
 import { createClient } from '@/lib/supabase/client'
 
@@ -39,13 +41,17 @@ export function AlertsPanel() {
             try {
                 const collected: Alert[] = []
 
-                const [overdueRes, callbacksRes, failedNotifRes, lowRatingRes] = await Promise.all([
-                    // Overdue payments
-                    supabase
-                        .from('financeiro')
-                        .select('valor')
-                        .eq('status', 'pendente')
-                        .eq('tipo', 'receita'),
+                const [overdue, callbacksRes, failedNotifRes, lowRatingRes] = await Promise.all([
+                    // Overdue payments, paged (one request stops at 1,000 rows): the same number as Resumo's "pending"
+                    fetchAll<{ valor: number }>((from, to) =>
+                        supabase
+                            .from('financeiro')
+                            .select('valor')
+                            .eq('status', 'pendente')
+                            .eq('tipo', 'receita')
+                            .order('id')
+                            .range(from, to),
+                    ).catch(() => [] as { valor: number }[]), // a failed read hides this alert only, not the call-backs
                     // Pending callbacks, oldest first
                     // shortcut: lists 20 (the count is of all); the rest show on reload as these are marked done
                     supabase
@@ -71,15 +77,15 @@ export function AlertsPanel() {
                 ])
 
                 // Overdue payments
-                if (overdueRes.data && overdueRes.data.length > 0) {
-                    const total = overdueRes.data.reduce((acc, curr) => acc + Number(curr.valor), 0)
+                if (overdue.length > 0) {
+                    const total = sumValor(overdue)
                     const formatted = new Intl.NumberFormat(locale === 'pt-BR' ? 'pt-BR' : 'en-US', {
                         style: 'currency',
                         currency: 'USD',
                     }).format(total)
                     collected.push({
                         title: dashboardT.alerts.overduePayments,
-                        message: dashboardT.alerts.overduePaymentsDesc(overdueRes.data.length, formatted),
+                        message: dashboardT.alerts.overduePaymentsDesc(overdue.length, formatted),
                         type: 'warning',
                     })
                 }
