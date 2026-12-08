@@ -34,7 +34,7 @@ export async function GET(request: NextRequest) {
 
         const { data, error } = await supabase.rpc('get_available_slots', {
             p_data: date,
-            p_duracao: duration,
+            p_duracao_minutos: duration,
             p_equipe_id: null
         })
 

@@ -181,6 +181,16 @@ describe('new customer books a visit', () => {
     expect(context()).toMatchObject({ state: 'COLLECT_DATE', booking_id: null, selected_time: null })
   })
 
+  it('conflict and the other days cannot be checked: says it had trouble, never "no open times"', async () => {
+    const { services, say, context } = setup()
+    await toSummary(say)
+    services.createAppointment.mockResolvedValueOnce({ status: 'conflict', available_times: [] })
+    services.getAvailableSlotsMultiDay.mockRejectedValue(new Error('getAvailableSlotsMultiDay failed'))
+
+    expect(await say('yes')).toBe(REPLIES.availability_error({}))
+    expect(context().state).toBe('COLLECT_DATE')
+  })
+
   it('a second "yes" after the booking does not book again', async () => {
     const { services, say, context } = setup()
     await toSummary(say)

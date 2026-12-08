@@ -171,6 +171,7 @@ async function queryAvailableSlots(supabase: any, params: any) {
     const { date, duration = 180, days_ahead = 7 } = params
 
     const slots: any[] = []
+    let failedCode: string | undefined
     const startDate = date ? new Date(date) : new Date()
 
     for (let i = 0; i < days_ahead; i++) {
@@ -185,9 +186,11 @@ async function queryAvailableSlots(supabase: any, params: any) {
         // ✅ USAR RPC get_available_slots para precisão total
         const { data, error } = await supabase.rpc('get_available_slots', {
             p_data: dateStr,
-            p_duracao: duration,
+            p_duracao_minutos: duration,
             p_equipe_id: null
         })
+
+        if (error) failedCode = error.code || 'unknown'
 
         if (!error && data) {
             const availableTimes = data
@@ -203,6 +206,9 @@ async function queryAvailableSlots(supabase: any, params: any) {
             }
         }
     }
+
+    // The answer stays the same; without this line a failed lookup is indistinguishable from "no slots"
+    if (failedCode) logger.error('[Carol Query] get_available_slots failed', { code: failedCode })
 
     return {
         slots,

@@ -564,6 +564,7 @@ CREATE INDEX idx_pricing_config_active ON public.pricing_config(is_active);
 /* 5. FUNÇÕES DE NEGÓCIO */
 
 /* FUNÇÃO: get_available_slots */
+/* Superseded: the current definition is in migrations/39_slots_single_function.sql (one function, three arguments, travel buffer inside; it needs agendamentos.equipe_id, which this file does not have). */
 CREATE OR REPLACE FUNCTION public.get_available_slots(
   p_data DATE,
   p_duracao_minutos INTEGER DEFAULT 180

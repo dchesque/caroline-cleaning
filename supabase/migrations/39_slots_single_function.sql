@@ -7,37 +7,43 @@
 --      (the repo only has the two-argument one: schema.sql:567 = migration 14; migration 25 proves a
 --      (date, integer, uuid) overload exists live, and its body is in no file). Keep a copy of the NOTICEs;
 --   2. drops them all and creates the only one:
---        public.get_available_slots(p_data date, p_duracao integer, p_equipe_id uuid DEFAULT NULL)
+--        public.get_available_slots(p_data date, p_duracao_minutos integer DEFAULT 180, p_equipe_id uuid DEFAULT NULL)
 --        RETURNS TABLE (slot_inicio time, slot_fim time, disponivel boolean)   -- same columns as before
+--      The argument names are the live ones on purpose (the plan asked for a shorter one for the duration): every call the old and the
+--      new code make keeps resolving, so there is no order of deploy that breaks booking.
 --      One row per candidate start (opening hour, then every 60 minutes while the visit still ends by
 --      closing time: the old window and step). disponivel says whether that start is free;
 --   3. agendamentos.tipo: a CHECK that refuses 'post_construction' is rebuilt as its own list plus that
 --      value (never narrower; no CHECK = nothing done);
---   4. deletes the fake travel rows (tipo = 'deslocamento') from today (New York) on. Past ones stay;
+--   4. deletes the fake travel rows (tipo = 'deslocamento') from today (New York) on. Past ones stay.
+--      On a database that matches schema.sql this deletes nothing: its CHECK on tipo forbids the value;
 --   5. tests the function on 2099-01-05 with its own client, visit and settings, all undone;
 --   6. asserts there is exactly one get_available_slots, the three-argument one.
+--   Running the file a second time is safe: it finds the one function, recreates it with the same grants,
+--   and deletes whatever future travel rows appeared since.
 --
 -- THE RULE
 --   A start s is free when, for every visit [a, b) of that day whose status is not 'cancelado' or
---   'reagendado' (only the team's visits when p_equipe_id is given; travel rows are not visits):
---        s + p_duracao + buffer <= a   OR   s >= b + buffer
+--   'reagendado' (when p_equipe_id is given: the visits of that team AND the visits with no team; travel
+--   rows are not visits):
+--        s + p_duracao_minutos + buffer <= a   OR   s >= b + buffer
 --   buffer  = configuracoes 'buffer_deslocamento' in minutes; missing or not a whole number: 60.
 --   b       = horario_fim_estimado; when it is NULL or not after the start: start + duracao_minutos (NULL: 180).
 --   hours   = configuracoes 'horario_inicio' / 'horario_fim'; missing or unreadable: 08:00 / 18:00.
---   today   = (now() AT TIME ZONE 'America/New_York')::date; on that day a start at or before the New York
---             clock is not free. Other dates are not looked at (a past date answers like any other day).
---   A visit with no team (equipe_id NULL) does not block a call that names a team.
---   Bad settings or arguments never raise: defaults, or no rows (p_duracao NULL or <= 0).
+--   today   = (now() AT TIME ZONE 'America/New_York')::date. A date before today has no free start; today,
+--             a start at or before the New York clock is not free.
+--   Bad settings or arguments never raise: defaults, or no rows (p_duracao_minutos NULL or <= 0).
 --
--- DEPLOY ORDER: THE CODE FIRST, THIS FILE RIGHT AFTER
---   The duration argument is renamed (p_duracao_minutos -> p_duracao) and PostgREST finds a function by
---   its argument names, so neither mix works: the new code against the old functions and the old code
---   against the new function both get "function not found" (PGRST202).
---     new code + old functions: Carol answers "could not check availability" and books nothing. Safe.
---     old code + new function:  same error for the slot list, but the old createAppointment does not ask
---                               the function before inserting and still writes a travel row. Not safe.
---   So: (1) dry-run this file any time before; (2) deploy the code; (3) apply this file at once.
---   Between (2) and (3) chat booking is down (it refuses, it never double-books).
+-- DEPLOY ORDER: EITHER WORKS. RECOMMENDED: THIS FILE FIRST, THEN THE CODE
+--   Old and new code call with the same argument names, so nothing breaks in either window.
+--   This file first (old code, new function): slots already keep the buffer on both sides of a visit. The
+--     old code still writes a travel row before each chat booking. Those rows are harmless leftovers (the
+--     function and the new code ignore them); they show in the Agenda until this file is run once more.
+--   Code first (new code, old functions): no travel row is written any more and the old function keeps no
+--     buffer after a visit ends, so until this file is applied chat can book a visit that starts right when
+--     another one ends. Those bookings are real and stay.
+--   So: (1) dry-run; (2) apply this file; (3) deploy the code; (4) if chat booked anything between (2) and
+--   (3), run this file again: its "travel rows" NOTICE says how many it removed.
 --
 -- HOW TO APPLY
 --   APPLY WITH psql, NEVER WITH THE DASHBOARD SQL EDITOR: the SQL Editor shows no NOTICE, and the NOTICEs are
@@ -79,7 +85,7 @@ DECLARE
 BEGIN
   FOR f IN
     SELECT p.oid, p.prosecdef, p.proacl,
-           format('public.%I(%s)', p.proname, pg_get_function_identity_arguments(p.oid)) AS sig,
+           pg_get_function_identity_arguments(p.oid) AS args,
            pg_get_userbyid(p.proowner) AS owner,
            pg_get_functiondef(p.oid)   AS def
       FROM pg_proc p
@@ -88,8 +94,8 @@ BEGIN
   LOOP
     v_count := v_count + 1;
     v_definer := v_definer AND f.prosecdef;
-    RAISE NOTICE 'get_available_slots: live overload % (owner %, grants %) is: %',
-                 f.sig, f.owner, coalesce(f.proacl::text, 'default'), f.def;
+    RAISE NOTICE 'get_available_slots: live overload (%) (owner %, grants %) is: %',
+                 f.args, f.owner, coalesce(f.proacl::text, 'default'), f.def;
     FOREACH r IN ARRAY ARRAY['public', 'anon', 'authenticated', 'service_role'] LOOP
       -- a role that does not exist would make has_function_privilege raise
       CONTINUE WHEN r = ANY (v_executors) OR (r <> 'public' AND NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r));
@@ -97,16 +103,16 @@ BEGIN
         v_executors := v_executors || r;
       END IF;
     END LOOP;
-    EXECUTE format('DROP FUNCTION %s', f.sig);   -- no CASCADE: something that depends on it aborts the migration
+    EXECUTE format('DROP FUNCTION %s', f.oid::regprocedure);   -- no CASCADE: something that depends on it aborts the migration
   END LOOP;
   INSERT INTO m39_before VALUES (v_count, v_count > 0 AND v_definer, v_executors);
 END $drop$;
 
 -- 2. The only one.
 CREATE OR REPLACE FUNCTION public.get_available_slots(
-  p_data       date,
-  p_duracao    integer,
-  p_equipe_id  uuid DEFAULT NULL
+  p_data             date,
+  p_duracao_minutos  integer DEFAULT 180,
+  p_equipe_id        uuid DEFAULT NULL
 )
 RETURNS TABLE (slot_inicio time, slot_fim time, disponivel boolean)
 LANGUAGE plpgsql
@@ -122,7 +128,7 @@ DECLARE
   v_key     text;
   v_txt     text;
 BEGIN
-  IF p_data IS NULL OR p_duracao IS NULL OR p_duracao <= 0 THEN
+  IF p_data IS NULL OR p_duracao_minutos IS NULL OR p_duracao_minutos <= 0 THEN
     RETURN;
   END IF;
 
@@ -157,16 +163,17 @@ BEGIN
      WHERE a.data = p_data
        AND (a.status IS NULL OR a.status NOT IN ('cancelado', 'reagendado'))
        AND a.tipo::text IS DISTINCT FROM 'deslocamento'   -- old travel rows: the buffer below replaces them
-       AND (p_equipe_id IS NULL OR a.equipe_id = p_equipe_id)
+       -- a visit with no team (every chat booking) blocks every team
+       AND (p_equipe_id IS NULL OR a.equipe_id IS NULL OR a.equipe_id = p_equipe_id)
   )
   SELECT make_time(s.m / 60, s.m % 60, 0),
-         make_time((s.m + p_duracao) / 60, (s.m + p_duracao) % 60, 0),
-         NOT (p_data = v_today AND s.m <= v_now)
+         make_time((s.m + p_duracao_minutos) / 60, (s.m + p_duracao_minutos) % 60, 0),
+         NOT (p_data < v_today OR (p_data = v_today AND s.m <= v_now))
          AND NOT EXISTS (
            SELECT 1 FROM visitas v
-            WHERE NOT (s.m + p_duracao + v_buffer <= v.ini OR s.m >= v.fim + v_buffer)
+            WHERE NOT (s.m + p_duracao_minutos + v_buffer <= v.ini OR s.m >= v.fim + v_buffer)
          )
-    FROM generate_series(v_open, v_close - p_duracao, 60) AS s(m)
+    FROM generate_series(v_open, v_close - p_duracao_minutos, 60) AS s(m)
    ORDER BY s.m;
 END;
 $fn$;
@@ -347,7 +354,7 @@ BEGIN
     BEGIN
       EXECUTE format('INSERT INTO %s (nome) VALUES (%L) RETURNING id', v_ref, 'm39 self-test') INTO v_team;
     EXCEPTION WHEN OTHERS THEN
-      RAISE NOTICE 'self-test: no throw-away row could be made in % (%): the visit is tested without a team and "its own team blocks" is not checked',
+      RAISE NOTICE 'self-test: no throw-away row could be made in % (%): the visit is tested without a team; "another team does not block" and "its own team blocks" are not checked',
                    v_ref, SQLERRM;
     END;
   END IF;
@@ -362,12 +369,17 @@ BEGIN
          'visit 10:00-12:00 + buffer 30: free starts must be 07:30 and 12:30 onwards';
   ASSERT (SELECT array_agg(s.slot_inicio ORDER BY s.slot_inicio) FILTER (WHERE s.disponivel) FROM public.get_available_slots(d, 120, NULL) s) = v_around,
          'with no team given every visit blocks';
-  ASSERT (SELECT array_agg(s.slot_inicio ORDER BY s.slot_inicio) FILTER (WHERE s.disponivel) FROM public.get_available_slots(d, 120, v_other) s) = v_all,
-         'the visit of another team must not block';
   IF v_team IS NOT NULL THEN
+    ASSERT (SELECT array_agg(s.slot_inicio ORDER BY s.slot_inicio) FILTER (WHERE s.disponivel) FROM public.get_available_slots(d, 120, v_other) s) = v_all,
+           'the visit of another team must not block';
     ASSERT (SELECT array_agg(s.slot_inicio ORDER BY s.slot_inicio) FILTER (WHERE s.disponivel) FROM public.get_available_slots(d, 120, v_team) s) = v_around,
            'the visit of the team asked for must block';
   END IF;
+
+  -- from here on the visit has no team, like every chat booking: it blocks any team (v_other needs no row)
+  UPDATE public.agendamentos SET equipe_id = NULL WHERE id = v_vis;
+  ASSERT (SELECT array_agg(s.slot_inicio ORDER BY s.slot_inicio) FILTER (WHERE s.disponivel) FROM public.get_available_slots(d, 120, v_other) s) = v_around,
+         'a visit with no team must block every team';
 
   UPDATE public.agendamentos SET horario_fim_estimado = NULL WHERE id = v_vis;
   ASSERT (SELECT array_agg(s.slot_inicio ORDER BY s.slot_inicio) FILTER (WHERE s.disponivel) FROM public.get_available_slots(d, 120) s) = v_around,
@@ -385,6 +397,11 @@ BEGIN
   ASSERT NOT EXISTS (SELECT 1 FROM public.get_available_slots((now() AT TIME ZONE 'America/New_York')::date, 60) s
                       WHERE s.disponivel AND s.slot_inicio <= (now() AT TIME ZONE 'America/New_York')::time),
          'today, a start that already passed on the New York clock is offered';
+  ASSERT (SELECT count(*) = 9 AND NOT bool_or(s.disponivel)
+            FROM public.get_available_slots((now() AT TIME ZONE 'America/New_York')::date - 1, 120) s),
+         'yesterday (New York) must list its nine starts with none free';
+  ASSERT (SELECT count(*) = 8 FROM public.get_available_slots(d) s),
+         'with no duration given it must be 180 minutes: 07:30 to 14:30';
 
   RAISE EXCEPTION 'rollback-ok';
 EXCEPTION WHEN raise_exception THEN
@@ -403,11 +420,12 @@ BEGIN
   ASSERT (SELECT count(*) FROM pg_proc p
            WHERE p.pronamespace = 'public'::regnamespace AND p.proname = 'get_available_slots') = 1,
          'there must be exactly one public.get_available_slots';
-  ASSERT (SELECT p.proargnames[1:3] = ARRAY['p_data', 'p_duracao', 'p_equipe_id'] AND p.pronargdefaults = 1
+  ASSERT (SELECT pg_get_function_identity_arguments(p.oid) = 'p_data date, p_duracao_minutos integer, p_equipe_id uuid'
+                 AND p.pronargdefaults = 2
                  AND p.proconfig @> ARRAY['search_path=public']
             FROM pg_proc p
            WHERE p.oid = to_regprocedure('public.get_available_slots(date, integer, uuid)')),
-         'get_available_slots must be (p_data date, p_duracao integer, p_equipe_id uuid DEFAULT NULL) with search_path = public';
+         'get_available_slots must be (p_data date, p_duracao_minutos integer DEFAULT 180, p_equipe_id uuid DEFAULT NULL) with search_path = public';
   ASSERT CASE WHEN EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'service_role')
               THEN has_function_privilege('service_role', 'public.get_available_slots(date, integer, uuid)', 'EXECUTE')
               ELSE true END,
@@ -430,6 +448,6 @@ BEGIN
   END LOOP;
 END $final$;
 
-NOTIFY pgrst, 'reload schema';   -- PostgREST must see the new argument names (sent on COMMIT only)
+NOTIFY pgrst, 'reload schema';   -- PostgREST must see that there is one function now (sent on COMMIT only)
 
 COMMIT;

@@ -428,11 +428,11 @@ export class CarolServices {
     async getAvailableSlots(date: string, durationMinutes: number, equipeId?: string | null): Promise<SlotsResult> {
         logger.debug('getAvailableSlots', { date, durationMinutes, equipeId })
 
-        // One function since migration 39; PostgREST finds it by these argument names.
-        // It applies the travel buffer itself: `disponivel` already accounts for it.
+        // PostgREST finds the function by these argument names: the same before and after migration 39,
+        // which leaves one function that applies the travel buffer itself.
         const { data, error } = await this.supabase.rpc('get_available_slots', {
             p_data: date,
-            p_duracao: durationMinutes,
+            p_duracao_minutos: durationMinutes,
             p_equipe_id: equipeId ?? null,
         })
 
@@ -490,14 +490,20 @@ export class CarolServices {
             const dateStr = `${current.getFullYear()}-${String(current.getMonth() + 1).padStart(2, '0')}-${String(current.getDate()).padStart(2, '0')}`
             const dayOfWeek = current.getDay()
             return this.getAvailableSlots(dateStr, durationMinutes)
-                .then(slotsResult => ({ dateStr, dayOfWeek, slots: slotsResult.slots }))
-                .catch(() => ({ dateStr, dayOfWeek, slots: [] as SlotInfo[] }))
+                .then(slotsResult => ({ dateStr, dayOfWeek, slots: slotsResult.slots as SlotInfo[] | null }))
+                .catch(() => ({ dateStr, dayOfWeek, slots: null })) // null: this day could not be checked
         })
 
         const results = await Promise.all(dayPromises)
 
+        // Every day failed: "could not check" must not read as "nothing free". Some failed: keep the rest.
+        const asked = results.filter(entry => entry !== null)
+        if (asked.length > 0 && asked.every(entry => entry.slots === null)) {
+            throw new Error('getAvailableSlotsMultiDay failed: no day could be checked')
+        }
+
         for (const entry of results) {
-            if (!entry || entry.slots.length === 0) continue
+            if (!entry || !entry.slots || entry.slots.length === 0) continue
             result.days.push({
                 date: entry.dateStr,
                 day_name: weekdaysPt[entry.dayOfWeek],
@@ -809,6 +815,7 @@ export class CarolServices {
             .select('id', { count: 'exact', head: true })
             .eq('cliente_id', params.client_id)
             .is('recorrencia_id', null)
+            .neq('tipo', 'deslocamento') // linhas de deslocamento do código antigo não são visitas
             .not('status', 'in', '("cancelado","reagendado")')
             .gte('data', today)
 
@@ -872,6 +879,7 @@ export class CarolServices {
             .from('agendamentos')
             .select('id, horario_inicio, duracao_minutos')
             .eq('data', params.date)
+            .neq('tipo', 'deslocamento')
             .not('status', 'in', '("cancelado","reagendado")')
             .neq('id', appointment.id)
 

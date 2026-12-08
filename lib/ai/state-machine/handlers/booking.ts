@@ -321,7 +321,8 @@ export const handleNoSlots: StateHandler = async (_message, context, services, l
   try {
     result = await services.getAvailableSlotsMultiDay(date, 7, duration)
   } catch {
-    const response = await llm.generate('no_slots_at_all', {})
+    // No day could be checked: that is not "no open times"
+    const response = await llm.generate('availability_error', {})
     return { nextState: 'COLLECT_DATE', response }
   }
 

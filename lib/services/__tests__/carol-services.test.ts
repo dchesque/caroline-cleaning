@@ -103,7 +103,7 @@ describe('createAppointment', () => {
       status: 'created', appointment_id: 'appt-1',
       details: { client_name: 'John Smith', service: 'regular', date: '2099-06-15', time: '14:00', duration: 120, address: CLIENT.endereco_completo },
     })
-    expect(rpc).toHaveBeenCalledWith('get_available_slots', { p_data: '2099-06-15', p_duracao: 120, p_equipe_id: null })
+    expect(rpc).toHaveBeenCalledWith('get_available_slots', { p_data: '2099-06-15', p_duracao_minutos: 120, p_equipe_id: null })
     expect(inserts()).toHaveLength(1)
     expect(inserts()[0].payload).toMatchObject({
       cliente_id: 'c1', tipo: 'regular', data: '2099-06-15', horario_inicio: '14:00', horario_fim_estimado: '16:00', status: 'agendado',
@@ -143,6 +143,11 @@ describe('createAppointment', () => {
 
     it('plan visits, past, cancelled and other customers do not count: 2 chat visits still book', async () => {
       db({ rows: [...notCounted, visit(), visit()] })
+      expect((await book()).status).toBe('created')
+    })
+
+    it('a travel row left by the old code is not a visit: 2 chat visits and one travel row still book', async () => {
+      db({ rows: [visit(), visit(), visit({ tipo: 'deslocamento' })] })
       expect((await book()).status).toBe('created')
     })
 
@@ -254,6 +259,12 @@ describe('createAppointment', () => {
       expect(deletes()).toHaveLength(1)
     })
 
+    it('a travel row left by the old code on top of our time is not a clash', async () => {
+      const { deletes } = db({ rows: [{ ...other('14:00:00'), tipo: 'deslocamento' }] })
+      expect((await book()).status).toBe('created')
+      expect(deletes()).toHaveLength(0)
+    })
+
     it('both undid each other and the time reads open again: it is still not offered back', async () => {
       db({ rows: [other('14:00:00')] }) // the fresh list still has 14:00
       expect(await book()).toEqual({ status: 'conflict', available_times: ['10:00', '16:00'] })
@@ -300,8 +311,8 @@ describe('getAvailableSlots', () => {
     })
     await services.getAvailableSlots('2099-06-16', 180, 'team-1')
     expect(rpc.mock.calls).toEqual([
-      ['get_available_slots', { p_data: '2099-06-15', p_duracao: 120, p_equipe_id: null }],
-      ['get_available_slots', { p_data: '2099-06-16', p_duracao: 180, p_equipe_id: 'team-1' }],
+      ['get_available_slots', { p_data: '2099-06-15', p_duracao_minutos: 120, p_equipe_id: null }],
+      ['get_available_slots', { p_data: '2099-06-16', p_duracao_minutos: 180, p_equipe_id: 'team-1' }],
     ])
   })
 
@@ -317,10 +328,15 @@ describe('getAvailableSlots', () => {
     expect(inserts()).toHaveLength(0)
   })
 
-  it('RPC error while listing several days: no days, no throw', async () => {
+  it('listing several days, every day fails: it rejects (Carol says she had trouble checking, not "no open times")', async () => {
     db().rpc.mockResolvedValue(RPC_ERROR)
-    expect(await new CarolServices().getAvailableSlotsMultiDay('2099-06-15', 3, 120)).toEqual({
-      days: [], duration_requested: 120, total_available: 0,
-    })
+    await expect(new CarolServices().getAvailableSlotsMultiDay('2099-06-15', 3, 120)).rejects.toThrow('getAvailableSlotsMultiDay failed')
+  })
+
+  it('listing several days, one day fails: the days that worked are kept', async () => {
+    db({ slots: ['10:00'] }).rpc.mockResolvedValueOnce(RPC_ERROR) // 2099-06-15 fails, the 16th and 17th answer
+    const result = await new CarolServices().getAvailableSlotsMultiDay('2099-06-15', 3, 120)
+    expect(result.days.map(day => day.date)).toEqual(['2099-06-16', '2099-06-17'])
+    expect(result.total_available).toBe(2)
   })
 })
