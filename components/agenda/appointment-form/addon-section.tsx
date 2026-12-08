@@ -5,6 +5,7 @@ import { formatCurrencyUSD } from '@/lib/formatters'
 import { Addon, AddonSelecionado } from '../types'
 import { cn } from '@/lib/utils'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
+import { includedUnits } from './save-payload'
 
 interface AddonSectionProps {
     addonsDisponiveis: Addon[]
@@ -19,7 +20,7 @@ export function AddonSection({
     toggleAddon,
     updateAddonQuantidade
 }: AddonSectionProps) {
-    const { t } = useAdminI18n()
+    const { t, locale } = useAdminI18n()
     const agendaT = t('agenda')
 
     if (addonsDisponiveis.length === 0) return null
@@ -33,6 +34,7 @@ export function AddonSection({
             <div className="grid grid-cols-2 gap-2">
                 {addonsDisponiveis.map(addon => {
                     const selecionado = addonsSelecionados.find(a => a.codigo === addon.codigo)
+                    const included = selecionado ? includedUnits(selecionado) : 0
                     return (
                         <div
                             key={addon.codigo}
@@ -60,9 +62,19 @@ export function AddonSection({
                                 <div className="flex-1 min-w-0">
                                     <p className="text-sm font-medium leading-none">{addon.nome}</p>
                                     <div className="flex items-center gap-2 mt-2">
+                                        {/* a plan add-on is already paid by the visit value: only the extra units are charged */}
+                                        {/* shortcut: text kept here because lib/admin-i18n was not in this change; move it to agenda.form there. */}
+                                        {included > 0 ? (
+                                            <span className="text-xs text-[#8B5A4E] font-medium">
+                                                {included} {locale === 'pt-BR' ? 'já no valor da visita' : 'already in the visit value'}
+                                                {selecionado && selecionado.quantidade > included &&
+                                                    ` · +${formatCurrencyUSD(selecionado.preco * (selecionado.quantidade - included))}`}
+                                            </span>
+                                        ) : (
                                         <span className="text-xs text-[#C48B7F] font-bold">
                                             +{formatCurrencyUSD(addon.preco)}
                                         </span>
+                                        )}
                                         {addon.minutos_adicionais > 0 && (
                                             <span className="text-xs text-muted-foreground bg-gray-100 px-1.5 py-0.5 rounded">
                                                 +{addon.minutos_adicionais}min

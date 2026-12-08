@@ -27,11 +27,18 @@ interface RecurrenceRow extends RecurrenceRule {
   cliente_id: string
   horario: string | null
   duracao_minutos: number | null
+  /** The final price of one visit: add-ons and discount are already inside it. */
   valor: number | null
+  /** Add-on codes; a code listed twice is quantity 2. */
+  addons_selecionados: string[] | null
   ultimo_agendamento: string | null
+  /** The joined customer: only what stops the generation. */
+  clientes?: { status: string | null } | null
 }
 
 const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday']
+/** A customer with one of these `clientes.status` gets no new visit from a recurrence. The Agenda form warns with the same list. */
+export const NO_NEW_VISITS_STATUS = ['pausado', 'cancelado']
 const HORIZON_DAYS = 60
 const PAGE = 1000 // rows asked per request; the server may give fewer (PostgREST max-rows)
 
@@ -106,6 +113,13 @@ function endTime(start: string, minutes: number): string {
   return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`
 }
 
+/** The add-ons of a plan as a visit lists them. They cost 0 here: the plan's `valor` already holds their price. */
+function visitAddons(codes: string[] | null, names: Map<string, string>) {
+  const quantity = new Map<string, number>()
+  for (const code of codes ?? []) quantity.set(code, (quantity.get(code) ?? 0) + 1)
+  return [...quantity].map(([codigo, quantidade]) => ({ codigo, nome: names.get(codigo) ?? codigo, preco: 0, quantidade }))
+}
+
 interface VisitRow {
   cliente_id: string
   recorrencia_id: string
@@ -116,12 +130,15 @@ interface VisitRow {
   horario_fim_estimado: string
   duracao_minutos: number
   valor: number | null
+  addons: ReturnType<typeof visitAddons>
   status: 'agendado'
 }
 
 /**
  * Creates the visits that active recurrences ask for from tomorrow through today + 60 days (New York)
  * and that do not exist yet. Safe to run any number of times.
+ *
+ * A customer who is archived, or whose `clientes.status` is `pausado` or `cancelado`, gets no new visit.
  *
  * Three rules decide that a date is NOT created:
  * 1. It is on or before the recurrence's `ultimo_agendamento` (the last date ever generated for it). What
@@ -148,7 +165,7 @@ export async function generateRecurringAppointments(
   // An archived customer (clientes.deleted_at) gets no new visits, even with a recurrence left on or turned on again.
   const { data: recurrences, error: recError } = await supabase
     .from('recorrencias')
-    .select('*, clientes!inner(deleted_at)')
+    .select('*, clientes!inner(deleted_at, status)')
     .eq('ativo', true)
     .is('clientes.deleted_at', null)
   if (recError) {
@@ -156,9 +173,27 @@ export async function generateRecurringAppointments(
     return { created: 0, error: 'read_failed' }
   }
 
+  // Neither does a customer the admin marked paused or cancelled: the status menu leaves recorrencias.ativo on.
+  // Filtered here and not in the query, where NOT IN would also drop a customer with no status. Visits that
+  // already exist stay; back to another status, the visits start again from the next day.
+  const active = ((recurrences ?? []) as RecurrenceRow[])
+    .filter((rec) => !NO_NEW_VISITS_STATUS.includes(rec.clientes?.status ?? ''))
+
+  // Add-on names, read only when a plan has add-ons. No `ativo` filter: an add-on retired from the catalogue was
+  // still sold. A failed read creates nothing: visits are never rewritten, so one created without its add-ons would stay so.
+  const addonNames = new Map<string, string>()
+  if (active.some((rec) => rec.addons_selecionados?.length)) {
+    const { data: catalogue, error: addonError } = await supabase.from('addons').select('codigo, nome')
+    if (addonError) {
+      logger.error('[recurrences] could not read add-ons', { code: addonError.code })
+      return { created: 0, error: 'read_failed' }
+    }
+    for (const addon of catalogue ?? []) addonNames.set(addon.codigo, addon.nome)
+  }
+
   const wanted: VisitRow[] = []
   const monthly = new Set<string>()
-  for (const rec of (recurrences ?? []) as RecurrenceRow[]) {
+  for (const rec of active) {
     const horario = rec.horario ?? ''
     const reason = unusable(rec) ?? (/^\d{1,2}:\d{2}/.test(horario) ? null : 'invalid_time')
     if (reason) {
@@ -170,6 +205,7 @@ export async function generateRecurringAppointments(
     const last = parseISO(rec.ultimo_agendamento ?? '')
     const after = isValid(last) ? iso(addDays(isMonthly ? endOfMonth(last) : last, 1)) : from
     const duration = rec.duracao_minutos || 180
+    const addons = visitAddons(rec.addons_selecionados, addonNames)
     for (const { date, service } of occurrences(rec, after > from ? after : from, to)) {
       wanted.push({
         cliente_id: rec.cliente_id,
@@ -181,6 +217,7 @@ export async function generateRecurringAppointments(
         horario_fim_estimado: endTime(horario, duration),
         duracao_minutos: duration,
         valor: rec.valor,
+        addons,
         status: 'agendado',
       })
     }

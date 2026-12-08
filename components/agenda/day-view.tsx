@@ -1,9 +1,11 @@
-import { format, isSameDay } from 'date-fns'
+import { format } from 'date-fns'
 import { ptBR, enUS } from 'date-fns/locale'
 import { AppointmentCard } from './appointment-card'
 import { useEffect, useState } from 'react'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
 import type { AgendaAppointment } from './types'
+import { todayNY } from '@/lib/utils'
+import { minutesNowNY } from './now-ny'
 
 interface DayViewProps {
     currentDate: Date
@@ -41,19 +43,14 @@ export function DayView({ currentDate, appointments, onSlotClick, onAppointmentC
 
     // Calcula a posição da linha de "agora"
     const getCurrentTimePosition = () => {
-        const now = new Date()
-        const hours = now.getHours()
-        const minutes = now.getMinutes()
+        const minutes = minutesNowNY() // the company's clock: the admin may be in another time zone
 
-        if (hours < 7 || hours >= 21) return null // Fora do horário visível
+        if (minutes < 7 * 60 || minutes >= 21 * 60) return null
 
-        const totalMinutesFromStart = (hours - 7) * 60 + minutes
-        const top = (totalMinutesFromStart / 60) * HOUR_HEIGHT
-
-        return top
+        return ((minutes - 7 * 60) / 60) * HOUR_HEIGHT
     }
 
-    const isToday = isSameDay(currentDate, new Date())
+    const isToday = format(currentDate, 'yyyy-MM-dd') === todayNY()
     const currentTimeTop = isToday ? getCurrentTimePosition() : null
 
     const calculatePosition = (horario: string, duracaoMinutos: number) => {

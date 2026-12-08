@@ -54,7 +54,8 @@ export function AppointmentModal({
         calculateEndTime,
         isLoading,
         isSaving,
-        visitReady
+        visitReady,
+        isRecurring
     } = useAppointmentForm({
         open,
         onOpenChange,
@@ -94,6 +95,8 @@ export function AppointmentModal({
                     <DateTimeSection
                         formData={formData}
                         onChange={handleFormUpdate}
+                        isEdit={!!appointmentId}
+                        isRecurring={isRecurring}
                     />
 
                     <ServiceSection

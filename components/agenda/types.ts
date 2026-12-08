@@ -25,6 +25,8 @@ export interface AddonSelecionado {
     quantidade: number
     /** Per-unit minutes frozen for this edit session; form state only, never written to the `addons` column */
     minutos_adicionais?: number
+    /** Units the visit value already pays for (an add-on of the recurring plan); form state only, stored as units at price 0 */
+    inclusas?: number
 }
 
 export interface AppointmentFormData {

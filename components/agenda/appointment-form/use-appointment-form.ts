@@ -1,12 +1,15 @@
-import { useState, useEffect, useMemo, useCallback } from 'react'
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { toast } from 'sonner'
 import { format } from 'date-fns'
-import { totalDuration, deriveOpenState } from './duration'
-import { parseCurrency, phoneSearchTerm } from '@/lib/formatters'
+import { deriveOpenState } from './duration'
+import { endTime, formDuration, formValues, initialStartTime, openAddons, overlapping, recurrenceRow, visitPayload } from './save-payload'
+import { cleanSearchTerm } from './client-search'
+import { phoneSearchTerm } from '@/lib/formatters'
 import { ServicoTipo, Addon, AddonSelecionado, AppointmentFormData, ClientOption } from '../types'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
 import { runRecurrencesNow } from '@/lib/actions/recurrences'
+import { NO_NEW_VISITS_STATUS } from '@/lib/services/recurrences'
 import { readInactiveRecurrences, recurrenceActivation, type InactiveRecurrence } from '@/lib/recurrence-form'
 
 interface UseAppointmentFormProps {
@@ -26,7 +29,7 @@ export function useAppointmentForm({
     preSelectedClientId,
     onSuccess
 }: UseAppointmentFormProps) {
-    const { t } = useAdminI18n()
+    const { t, locale } = useAdminI18n()
     const agendaT = t('agenda')
 
     const [isLoading, setIsLoading] = useState(false)
@@ -40,6 +43,9 @@ export function useAppointmentForm({
     const [selectedClient, setSelectedClient] = useState<ClientOption | null>(null)
     const [addonsSelecionados, setAddonsSelecionados] = useState<AddonSelecionado[]>([])
     const [dataLoaded, setDataLoaded] = useState(false)
+    const [isRecurring, setIsRecurring] = useState(false)
+    // the existing visit as it was when the form opened; null for a new one
+    const loaded = useRef<{ status: string; slot: string } | null>(null)
 
     const [formData, setFormData] = useState<AppointmentFormData>({
         data: '',
@@ -77,6 +83,7 @@ export function useAppointmentForm({
     // Controlar reset e inicialização quando o modal abre
     useEffect(() => {
         setVisitReady(false)
+        loaded.current = null
         if (!open) return
 
         const init = async () => {
@@ -101,17 +108,22 @@ export function useAppointmentForm({
 
                         // duracao_minutos is the saved TOTAL. One lookup (no `ativo` filter) feeds both the
                         // base and each saved add-on's frozen minutes, so open and save agree.
+                        // The same lookup gives the price of one more unit of an add-on that came with the plan (openAddons).
                         const catalogMinutes: Record<string, number | null> = {}
+                        const catalogPrice: Record<string, number | null> = {}
                         if (savedAddons.length > 0) {
                             const { data: minutes, error: minError } = await supabase
                                 .from('addons')
-                                .select('codigo, minutos_adicionais')
+                                .select('codigo, minutos_adicionais, preco')
                                 .in('codigo', savedAddons.map(a => a.codigo))
                             if (minError) throw minError
-                            minutes?.forEach(m => { catalogMinutes[m.codigo] = m.minutos_adicionais })
+                            minutes?.forEach(m => {
+                                catalogMinutes[m.codigo] = m.minutos_adicionais
+                                catalogPrice[m.codigo] = m.preco
+                            })
                         }
                         const { base: baseMinutes, addons: snapshotAddons } =
-                            deriveOpenState(app.duracao_minutos, savedAddons, catalogMinutes)
+                            deriveOpenState(app.duracao_minutos, openAddons(savedAddons, catalogPrice), catalogMinutes)
 
                         setFormData({
                             data: app.data,
@@ -122,12 +134,14 @@ export function useAppointmentForm({
                             valor: app.valor?.toString() || '',
                             desconto_percentual: app.desconto_percentual?.toString() || '0',
                             notas: app.notas || '',
-                            frequencia: 'one_time' // Em edição, não mudamos a recorrência aqui para não quebrar a série toda, a menos que especificado
+                            frequencia: 'one_time' // an existing visit never starts a series: the field is not shown (DateTimeSection)
                         })
                         setSelectedClient(app.cliente)
+                        setIsRecurring(!!app.recorrencia_id)
 
                         // Garantir que os addons carregados correspondam ao tipo AddonSelecionado
                         setAddonsSelecionados(snapshotAddons)
+                        loaded.current = { status: app.status, slot: `${app.data} ${app.horario_inicio.substring(0, 5)} ${app.duracao_minutos}` }
                         setVisitReady(true)
                     }
                 } catch (error) {
@@ -138,9 +152,10 @@ export function useAppointmentForm({
                 }
             } else {
                 setVisitReady(true)
+                setIsRecurring(false)
                 setFormData({
                     data: selectedDate ? format(selectedDate, 'yyyy-MM-dd') : '',
-                    horario_inicio: '09:00',
+                    horario_inicio: initialStartTime(selectedDate),
                     duracao_minutos: '180',
                     tipo: serviceTypes.length > 0 ? serviceTypes[0].codigo : '',
                     status: 'agendado',
@@ -186,55 +201,38 @@ export function useAppointmentForm({
 
     // Buscar clientes com debounce
     useEffect(() => {
-        if (clientSearch.length < 2) {
+        const term = cleanSearchTerm(clientSearch)
+        if (term.length < 2) {
             setClients([])
             return
         }
 
         const searchClients = async () => {
             setIsLoading(true)
-            const { data } = await supabase
+            const { data, error } = await supabase
                 .from('clientes')
                 .select('id, nome, telefone, endereco_completo')
                 .is('deleted_at', null)
-                .or(`nome.ilike.%${clientSearch}%,telefone.ilike.%${phoneSearchTerm(clientSearch)}%`)
+                .or(`nome.ilike.%${term}%,telefone.ilike.%${phoneSearchTerm(term)}%`)
                 .limit(5)
 
+            // a failed search must not look like "no such client": the admin would register the client again
+            if (error) {
+                console.error('Client search failed:', error.code)
+                toast.error(t('common').error)
+            }
             setClients(data || [])
             setIsLoading(false)
         }
 
         const debounce = setTimeout(searchClients, 300)
         return () => clearTimeout(debounce)
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- `t` is only the text of the error toast: a language switch must not search again
     }, [clientSearch, supabase])
 
-    // Calcular valores
-    const calculatedValues = useMemo(() => {
-        const valorBase = parseCurrency(formData.valor) || 0
-        const valorAddons = addonsSelecionados.reduce((acc, a) => acc + (a.preco * a.quantidade), 0)
-        const subtotal = valorBase + valorAddons
-        const desconto = parseCurrency(formData.desconto_percentual) || 0
-        const valorDesconto = subtotal * (desconto / 100)
-        const valorFinal = subtotal - valorDesconto
-
-        return { valorBase, valorAddons, subtotal, desconto, valorDesconto, valorFinal }
-    }, [formData.valor, formData.desconto_percentual, addonsSelecionados])
-
-    // Calcular duração total
-    const duracaoTotal = useMemo(() => {
-        const duracaoBase = parseInt(formData.duracao_minutos) || 180
-        // each selected add-on carries its own minutes (frozen at open, or from the catalogue when added now)
-        return totalDuration(duracaoBase, addonsSelecionados)
-    }, [formData.duracao_minutos, addonsSelecionados])
-
-    // Calcular horário de término
-    const calculateEndTime = (startTime: string, durationMinutes: number): string => {
-        const [hours, minutes] = startTime.split(':').map(Number)
-        const totalMinutes = hours * 60 + minutes + durationMinutes
-        const endHours = Math.floor(totalMinutes / 60) % 24
-        const endMinutes = totalMinutes % 60
-        return `${endHours.toString().padStart(2, '0')}:${endMinutes.toString().padStart(2, '0')}`
-    }
+    // The numbers of the summary card are the ones saved: both come from save-payload.ts
+    const calculatedValues = useMemo(() => formValues(formData, addonsSelecionados), [formData, addonsSelecionados])
+    const duracaoTotal = useMemo(() => formDuration(formData, addonsSelecionados), [formData, addonsSelecionados])
 
     // Toggle addon
     const toggleAddon = useCallback((addon: Addon) => {
@@ -322,30 +320,51 @@ export function useAppointmentForm({
                     toast.error(agendaT.recurrenceExists)
                     return
                 }
+                // The generator creates no visit for a customer marked paused or cancelled: the series would be saved,
+                // the screen would say "created" and no second visit would ever appear. Asked before anything is
+                // written, so it cannot be missed. A one-time visit is never asked.
+                const { data: customer, error: customerError } = await supabase
+                    .from('clientes')
+                    .select('status')
+                    .eq('id', selectedClient.id)
+                    .single()
+                if (customerError) throw customerError
+                if (NO_NEW_VISITS_STATUS.includes(customer?.status ?? '')) {
+                    const status = t('clients').status[customer.status === 'pausado' ? 'paused' : 'cancelled']
+                    // shortcut: text kept here because lib/admin-i18n was not in this change; move it to agenda.recurrenceCustomerStopped there.
+                    const question = locale === 'pt-BR'
+                        ? `Este cliente está marcado como "${status}". Só esta visita será criada: as próximas visitas da recorrência NÃO serão geradas enquanto o status do cliente não mudar. Salvar mesmo assim?`
+                        : `This client is marked "${status}". Only this visit will be created: the next visits of the recurrence will NOT be generated until the client's status changes. Save anyway?`
+                    if (!confirm(question)) return
+                }
                 const read = await readInactiveRecurrences(supabase, selectedClient.id)
                 if (read.error) throw read.error
                 inactiveRows = read.inactive
                 liveAhead = read.liveAhead
             }
 
-            const horarioFim = calculateEndTime(formData.horario_inicio, duracaoTotal)
+            const payload = visitPayload(selectedClient.id, formData, addonsSelecionados, loaded.current?.status)
 
-            const payload = {
-                cliente_id: selectedClient.id,
-                data: formData.data,
-                horario_inicio: formData.horario_inicio,
-                horario_fim_estimado: horarioFim,
-                duracao_minutos: duracaoTotal,
-                tipo: formData.tipo,
-                status: formData.status,
-                valor: calculatedValues.valorBase || null,
-                valor_addons: calculatedValues.valorAddons || null,
-                desconto_percentual: calculatedValues.desconto || null,
-                // minutes are session state, not part of the stored add-on shape
-                addons: addonsSelecionados.length > 0
-                    ? addonsSelecionados.map(({ codigo, nome, preco, quantidade }) => ({ codigo, nome, preco, quantidade }))
-                    : null,
-                notas: formData.notas.trim() || null
+            // Another live visit at the same time: the Agenda on screen may be hours old and the chat books too.
+            // With more than one team this can be right, so it is a question and not a block. An existing visit
+            // asks only when its day, time or duration changed.
+            if (loaded.current?.slot !== `${payload.data} ${payload.horario_inicio} ${payload.duracao_minutos}`) {
+                let sameDay = supabase
+                    .from('agendamentos')
+                    .select('horario_inicio, duracao_minutos, cliente:clientes(nome)')
+                    .eq('data', payload.data)
+                    .not('status', 'in', '(cancelado,reagendado)')
+                if (appointmentId) sameDay = sameDay.neq('id', appointmentId)
+                const { data: others, error: othersError } = await sameDay
+                if (othersError) throw othersError
+                const clash = overlapping(others ?? [], payload.horario_inicio, payload.duracao_minutos)
+                    .map(v => `${(v.cliente as { nome?: string } | null)?.nome ?? '?'} ${v.horario_inicio.substring(0, 5)}`)
+                    .join(', ')
+                // shortcut: text kept here because lib/admin-i18n was not in this change; move it to agenda.conflict there.
+                const question = locale === 'pt-BR'
+                    ? `Já existe visita neste horário: ${clash}. Salvar mesmo assim?`
+                    : `There is already a visit at this time: ${clash}. Save anyway?`
+                if (clash && !confirm(question)) return
             }
 
             if (appointmentId) {
@@ -389,22 +408,7 @@ export function useAppointmentForm({
                         }
                     }
 
-                    // Descobre o dia preferido baseado na data inicial
-                    const dateObj = new Date(`${formData.data}T12:00:00.000Z`)
-                    const dayNames = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday']
-                    const diaPreferido = dayNames[dateObj.getUTCDay()]
-
-                    const write = recurrenceActivation(inactiveRows, liveAhead, {
-                        frequencia: formData.frequencia,
-                        dia_preferido: diaPreferido,
-                        horario: formData.horario_inicio,
-                        tipo_servico: formData.tipo,
-                        duracao_minutos: duracaoTotal,
-                        valor: calculatedValues.valorBase || null,
-                        data_inicio: formData.data,
-                        ultimo_agendamento: formData.data, // the visit of that day was created above: the series starts after it
-                        ativo: true
-                    })
+                    const write = recurrenceActivation(inactiveRows, liveAhead, recurrenceRow(formData, addonsSelecionados))
                     if (write.kind === 'reuse') reused = write.row
                     const { data: recurrence, error: recError } = write.kind === 'reuse'
                         ? await supabase.from('recorrencias').update(write.columns).eq('id', write.row.id).select().single()
@@ -484,9 +488,10 @@ export function useAppointmentForm({
         handleSubmit,
         calculatedValues,
         duracaoTotal,
-        calculateEndTime,
+        calculateEndTime: endTime,
         isLoading,
         isSaving,
-        visitReady
+        visitReady,
+        isRecurring
     }
 }
