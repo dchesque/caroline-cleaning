@@ -36,7 +36,8 @@ export function DateTimeSection({ formData, onChange }: DateTimeSectionProps) {
                         <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                        {HORARIOS.map(h => (
+                        {/* a time outside the presets (a 19:00 slot, a visit booked by the chat) is shown anyway */}
+                        {[...HORARIOS, ...(HORARIOS.includes(formData.horario_inicio) || !formData.horario_inicio ? [] : [formData.horario_inicio])].map(h => (
                             <SelectItem key={h} value={h}>{h}</SelectItem>
                         ))}
                     </SelectContent>

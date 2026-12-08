@@ -3,7 +3,7 @@ import { createClient } from '@/lib/supabase/client'
 import { toast } from 'sonner'
 import { format } from 'date-fns'
 import { deriveOpenState } from './duration'
-import { endTime, formDuration, formValues, recurrenceRow, visitPayload } from './save-payload'
+import { endTime, formDuration, formValues, initialStartTime, recurrenceRow, visitPayload } from './save-payload'
 import { phoneSearchTerm } from '@/lib/formatters'
 import { ServicoTipo, Addon, AddonSelecionado, AppointmentFormData, ClientOption } from '../types'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
@@ -141,7 +141,7 @@ export function useAppointmentForm({
                 setVisitReady(true)
                 setFormData({
                     data: selectedDate ? format(selectedDate, 'yyyy-MM-dd') : '',
-                    horario_inicio: '09:00',
+                    horario_inicio: initialStartTime(selectedDate),
                     duracao_minutos: '180',
                     tipo: serviceTypes.length > 0 ? serviceTypes[0].codigo : '',
                     status: 'agendado',

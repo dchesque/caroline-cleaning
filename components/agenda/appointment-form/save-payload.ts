@@ -1,3 +1,4 @@
+import { format } from 'date-fns'
 import { parseCurrency } from '@/lib/formatters'
 import { totalDuration } from './duration'
 import type { AddonSelecionado, AppointmentFormData } from '../types'
@@ -6,6 +7,12 @@ import type { AddonSelecionado, AppointmentFormData } from '../types'
 // the hook only reads the form state and calls these.
 
 const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday']
+
+/** The start time a new visit opens with: the hour of the clicked slot (week and day views), else 09:00. */
+export function initialStartTime(selectedDate?: Date): string {
+    const clicked = selectedDate ? format(selectedDate, 'HH:mm') : '00:00'
+    return clicked === '00:00' ? '09:00' : clicked
+}
 
 export function endTime(startTime: string, durationMinutes: number): string {
     const [hours, minutes] = startTime.split(':').map(Number)

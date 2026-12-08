@@ -1,5 +1,5 @@
 import { deriveOpenState } from '../duration'
-import { endTime, formValues, recurrenceRow, visitPayload } from '../save-payload'
+import { endTime, formValues, initialStartTime, recurrenceRow, visitPayload } from '../save-payload'
 import type { AppointmentFormData } from '../../types'
 
 const form = (over: Partial<AppointmentFormData> = {}): AppointmentFormData => ({
@@ -86,5 +86,17 @@ describe('recurrenceRow', () => {
 describe('endTime', () => {
     it('wraps past midnight', () => {
         expect(endTime('22:30', 120)).toBe('00:30')
+    })
+})
+
+describe('initialStartTime', () => {
+    it('a clicked hour of the week or day view opens the form at that hour', () => {
+        expect(initialStartTime(new Date(2026, 11, 9, 14, 0))).toBe('14:00')
+        expect(initialStartTime(new Date(2026, 11, 9, 7, 0))).toBe('07:00')
+    })
+
+    it('a day with no hour (month view, "new" button) opens at 09:00', () => {
+        expect(initialStartTime(new Date(2026, 11, 9))).toBe('09:00')
+        expect(initialStartTime(undefined)).toBe('09:00')
     })
 })
