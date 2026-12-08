@@ -4,7 +4,7 @@ import { logger } from '@/lib/logger'
 import { checkRateLimit, getClientIp, RATE_LIMITS } from '@/lib/rate-limit'
 import { fireServerConversion, type ServerConversionResult } from '@/lib/tracking/server'
 import { notifyAdmins } from '@/lib/services/evolutionService'
-import { hashData } from '@/lib/tracking/utils'
+import { hashData } from '@/lib/tracking/meta-capi'
 import { ContactRequestSchema, parseJson } from '@/lib/validation/schemas'
 
 export async function POST(request: NextRequest) {
