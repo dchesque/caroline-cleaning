@@ -15,6 +15,7 @@ import { buildMockLlm, buildMockServices, makeContext, startConversation, SMS_CO
 import type { CarolState, SessionContext } from '../types'
 
 jest.mock('@/lib/utils', () => ({ ...jest.requireActual('@/lib/utils'), todayNY: () => '2026-12-07' })) // a Monday
+jest.mock('@/lib/services/evolutionService', () => ({ notifyAdmins: jest.fn(async () => undefined) }))
 jest.mock('@/lib/tracking/server', () => ({
   fireServerConversion: jest.fn((input: { eventName: string; userData?: unknown; customData?: unknown }) => ({
     eventId: 'evt-1', eventName: input.eventName, userData: input.userData, customData: input.customData,
@@ -125,6 +126,32 @@ describe('an existing account opens only with the texted code', () => {
     expect(context()).toMatchObject({
       state: 'COLLECT_VISIT_PREFERENCES', phone_verified: true, cliente_id: 'client-001', service_type: 'visit', duration_minutes: 60,
     })
+  })
+
+  // Carol announced "a free in-person visit": the summary shows that visit and that visit is written, whatever
+  // cleaning the customer has in mind. What they wrote goes to the team with the visit.
+  it('that customer books the free visit Carol announced, and what they wrote goes with it', async () => {
+    const { services, llm, say, context } = setup()
+    services.findCustomerByPhone.mockResolvedValue({ ...found(false), upcoming_appointments: [] })
+    services.getAvailableSlots.mockResolvedValue({ date: '2026-12-16', slots: [{ time: '10:00', end_time: '11:00' }], total: 1 })
+    services.createAppointment.mockResolvedValue({ status: 'created', appointment_id: 'appt-new' })
+    ;(llm.extract as jest.Mock).mockImplementation(async (kind: string) =>
+      kind === 'visit_preferences' ? { service_type: 'deep', extra_notes: 'has two dogs' } : null)
+    await toCodeStep(say)
+    await say(SMS_CODE)
+
+    expect(await say('  deep, and I have two dogs ')).toBe(REPLIES.ask_date({}))
+    expect(context()).toMatchObject({ service_type: 'visit', duration_minutes: 60 })
+    await say('december 16')
+    expect(await say('10am')).toContain('• Service: Free estimate visit (about 1 hour)\n')
+    expect(services.getAvailableSlots).toHaveBeenCalledWith('2026-12-16', 60)
+
+    expect(await say('yes')).toBe(
+      "You're all set, John! Your visit is booked for Wednesday, December 16 at 10:00 AM. We'll text you a reminder before the visit.")
+    expect(services.createAppointment).toHaveBeenCalledWith(expect.objectContaining({
+      service_type: 'visit', duration: 60, notes: 'Customer wrote in the chat: deep, and I have two dogs',
+    }))
+    expect(context().notas_visita).toBeNull() // it went with that visit: a later booking does not carry it
   })
 
   it('offers a call back after 3 wrong codes', async () => {
@@ -532,7 +559,7 @@ describe('engine guard', () => {
   it.each<CarolState>([
     'CANCEL_APPOINTMENT', 'CONFIRM_CANCEL', 'SHOW_APPOINTMENTS', 'SELECT_APPOINTMENT', 'CONFIRM_RESCHEDULE',
     'RETURNING_CUSTOMER', 'DETECT_INTENT', 'CONFIRM_ADDRESS', 'CONFIRM_SUMMARY', 'CREATE_BOOKING', 'CREATE_LEAD',
-    'UPDATE_CLIENT_INFO', 'SAVE_PET_INFO', 'SAVE_ALLERGY_INFO', 'NEW_CUSTOMER_NAME', 'NEW_CUSTOMER_ADDRESS', 'UPDATE_PREFERENCE',
+    'UPDATE_CLIENT_INFO', 'SAVE_PET_INFO', 'SAVE_ALLERGY_INFO', 'NEW_CUSTOMER_NAME', 'NEW_CUSTOMER_ADDRESS', 'COLLECT_PREFERENCE',
   ])('a forced %s state without verification goes to VERIFY_PHONE', async state => {
     const { services, llm, say, context } = parked(state, FORCED)
     llm.classifyIntent.mockResolvedValue('cancel')

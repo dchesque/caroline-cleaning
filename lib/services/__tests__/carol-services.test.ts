@@ -21,7 +21,7 @@ type Query = {
 }
 type Kind = 'count' | 'own' | 'recheck' | 'kept'
 type Options = {
-  client?: unknown; clients?: Row[]; rows?: Row[]; slots?: string[]
+  client?: unknown; clients?: Row[]; rows?: Row[]; slots?: string[]; config?: Row[]; serviceTypes?: Row[]
   insertError?: unknown; undoError?: unknown; updateError?: unknown; readError?: unknown; tableErrors?: Record<string, unknown>; errors?: Partial<Record<Kind, unknown>>
 }
 
@@ -63,6 +63,8 @@ function db(o: Options = {}) {
       const found = pick(o.clients ?? (client ? [client] : []), q)
       return { data: q.one ? found[0] ?? null : found, error: null }
     }
+    if (q.table === 'configuracoes') return { data: pick(o.config ?? [], q), error: null }
+    if (q.table === 'servicos_tipos') return { data: pick(o.serviceTypes ?? [], q), error: null }
     if (q.table !== 'agendamentos') return { data: null, error: null }
     if (q.op === 'insert') return o.insertError ? { data: null, error: o.insertError } : { data: { id: 'appt-1' }, error: null }
     if (q.op === 'delete') return { error: o.undoError ?? null }
@@ -91,6 +93,15 @@ function db(o: Options = {}) {
           else if (prop === 'neq') where(a[0], v => !same(a[0], v, a[1]))
           else if (prop === 'is') where(a[0], v => (v ?? null) === a[1])
           else if (prop === 'gte') where(a[0], v => String(v) >= String(a[1]))
+          else if (prop === 'or') {
+            // 'col.gt.value,col.gt.value': the row is kept when one of them holds
+            const tests = String(a[0]).split(',').map(part => {
+              const [col, op, ...value] = part.split('.')
+              if (op !== 'gt') throw new Error(`fake db: or-filter not supported: ${part}`)
+              return (row: Row) => String(row[col]) > value.join('.')
+            })
+            q.filters.push(row => tests.some(test => test(row)))
+          }
           else if (prop === 'not' && a[1] === 'in') {
             const list: string[] = String(a[2]).match(/[\w-]+/g) ?? []
             where(a[0], v => !list.includes(String(v)))
@@ -225,7 +236,8 @@ describe('createAppointment', () => {
 
     it('the same request again is that visit: created with its id, no second row', async () => {
       const { inserts } = db({ ...taken, rows: [orphan()] })
-      expect(await book()).toMatchObject({ status: 'created', appointment_id: 'orphan', details: { date: PARAMS.date, time: '14:00' } })
+      // already_booked: the caller must not announce it as a new visit
+      expect(await book()).toMatchObject({ status: 'created', appointment_id: 'orphan', already_booked: true, details: { date: PARAMS.date, time: '14:00' } })
       expect(inserts()).toHaveLength(0)
     })
 
@@ -379,6 +391,19 @@ describe('createAppointment for a move: the new visit keeps what the old one had
     })
   })
 
+  // The add-on list goes with the move, so its price and the discount must too: the final price is computed from them
+  it('the add-on value, the discount and the contact channel of the old visit', async () => {
+    const { inserts } = db({ rows: [old({ valor_addons: 30, desconto_percentual: 10, canal_preferencia: 'whatsapp' })] })
+    expect((await move()).status).toBe('created')
+    expect(inserts()[0].payload).toMatchObject({ valor: 420, valor_addons: 30, desconto_percentual: 10, canal_preferencia: 'whatsapp' })
+  })
+
+  it('an old visit with none of them set leaves the columns to their defaults', async () => {
+    const { inserts } = db({ rows: [old({ valor: null, valor_addons: null, desconto_percentual: null, canal_preferencia: null })] })
+    await move()
+    for (const column of ['valor', 'valor_addons', 'desconto_percentual', 'canal_preferencia']) expect(inserts()[0].payload).not.toHaveProperty(column)
+  })
+
   it('notes given with the move replace the old ones', async () => {
     const { inserts } = db({ rows: [old()] })
     await move({ notes: 'Side door' })
@@ -437,6 +462,27 @@ describe('getClientHistory: the visits a customer can still cancel or move', () 
     const { appointments } = await new CarolServices().getClientHistory('c1')
     expect(appointments[0]).toMatchObject({ id: 'deep', service_type: 'deep', duration_minutes: 300, addons })
     expect(appointments[1]).toMatchObject({ id: 'plain', duration_minutes: 120, addons: [] })
+  })
+
+  // 3 PM in New York on the day of the visits below: a visit of that morning may be done, whatever its status says
+  describe('a visit of today', () => {
+    beforeEach(() => { jest.useFakeTimers().setSystemTime(Date.parse('2099-07-01T19:00:00Z')) })
+    afterEach(() => { jest.useRealTimers() })
+
+    it('whose start time has passed is no longer on the list; one later today still is', async () => {
+      db({ rows: [
+        visit({ id: 'this-morning', horario_inicio: '08:00:00', status: 'confirmado' }), visit({ id: 'started-now', horario_inicio: '15:00:00' }),
+        visit({ id: 'later-today', horario_inicio: '16:30:00' }), visit({ id: 'tomorrow', data: '2099-07-02', horario_inicio: '08:00:00' }),
+      ] })
+      expect((await new CarolServices().getClientHistory('c1')).appointments.map(a => a.id)).toEqual(['later-today', 'tomorrow'])
+    })
+
+    it('whose start time has passed cannot be cancelled (so it cannot be moved either); one later today can', async () => {
+      const { cancels } = db({ rows: [visit({ id: 'this-morning', horario_inicio: '08:00:00', status: 'confirmado' }), visit({ id: 'later-today', horario_inicio: '16:30:00' })] })
+      expect(await new CarolServices().cancelAppointment('this-morning', 'c1', 'Cancelled via chat')).toEqual({ status: 'not_found' })
+      expect(await new CarolServices().cancelAppointment('later-today', 'c1', 'Cancelled via chat')).toEqual({ status: 'cancelled' })
+      expect(cancels()).toHaveLength(2) // both asked; the database keeps the first one out
+    })
   })
 
   it('a read that fails throws (never "no upcoming visits"), and the log carries the code only', async () => {
@@ -691,6 +737,30 @@ describe('appendLeadNote', () => {
   })
 })
 
+describe('appendPetDetails', () => {
+  // What is on file may be an instruction the team reads before a visit: a new line never replaces it
+  it('keeps the pet details on file and adds what the customer wrote after them', async () => {
+    const { updates } = db({ client: { ...CLIENT, pets_detalhes: '2 large dogs, keep the back gate closed' } })
+    expect(await new CarolServices().appendPetDetails('c1', 'I also got a cat')).toEqual({
+      status: 'updated', client_id: 'c1', updated_fields: ['tem_pets', 'pets_detalhes'],
+    })
+    expect(updates()).toHaveLength(1)
+    expect(updates()[0].payload).toEqual({ tem_pets: true, pets_detalhes: '2 large dogs, keep the back gate closed\nI also got a cat' })
+  })
+
+  it('nothing on file: what the customer wrote alone', async () => {
+    const { updates } = db({ client: { ...CLIENT, pets_detalhes: null } })
+    await new CarolServices().appendPetDetails('c1', 'one cat')
+    expect(updates()[0].payload).toEqual({ tem_pets: true, pets_detalhes: 'one cat' })
+  })
+
+  it('no client has that id: not_found, nothing written', async () => {
+    const { updates } = db()
+    expect((await new CarolServices().appendPetDetails('ghost', 'one cat')).status).toBe('not_found')
+    expect(updates()).toHaveLength(0)
+  })
+})
+
 describe('getAvailableSlots', () => {
   const RPC_ERROR = { data: null, error: { code: 'PGRST202', message: 'Could not find the function' } }
 
@@ -737,6 +807,31 @@ describe('getAvailableSlots', () => {
     const result = await new CarolServices().getAvailableSlotsMultiDay('2099-06-15', 3, 120)
     expect(result.days.map(day => day.date)).toEqual(['2099-06-16', '2099-06-17'])
     expect(result.total_available).toBe(2)
+  })
+
+  it('listing several days leaves out the weekdays the settings close, not only Sunday', async () => {
+    db({ slots: ['10:00'], config: [{ chave: 'operating_days', valor: ['monday', 'tuesday', 'wednesday', 'thursday', 'friday'] }] })
+    // 2099-06-19 is a Friday: Saturday and Sunday are not asked
+    const result = await new CarolServices().getAvailableSlotsMultiDay('2099-06-19', 4, 120)
+    expect(result.days.map(day => day.date)).toEqual(['2099-06-19', '2099-06-22'])
+  })
+})
+
+describe('getServiceDuration: the length the owner set on the Servicos screen, the one the admin form uses', () => {
+  const stored = [{ codigo: 'regular', duracao_base_minutos: 180 }, { codigo: 'deep', duracao_base_minutos: 300 }, { codigo: 'office', duracao_base_minutos: 0 }]
+
+  it('reads the stored minutes of that service', async () => {
+    db({ serviceTypes: stored })
+    expect(await new CarolServices().getServiceDuration('deep')).toBe(300)
+    expect(await new CarolServices().getServiceDuration('regular')).toBe(180)
+  })
+
+  it('no row for the service, no usable number, or a failed read: the fixed table', async () => {
+    db({ serviceTypes: stored })
+    expect(await new CarolServices().getServiceDuration('visit')).toBe(60)
+    expect(await new CarolServices().getServiceDuration('office')).toBe(120)
+    db({ tableErrors: { servicos_tipos: { code: '57014', message: 'timeout' } } })
+    expect(await new CarolServices().getServiceDuration('deep')).toBe(180)
   })
 })
 

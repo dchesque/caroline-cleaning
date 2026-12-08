@@ -8,7 +8,7 @@ import { REPLIES } from '@/lib/ai/replies'
 import type { CarolServices } from '@/lib/services/carol-services'
 import type { CarolLLM } from '@/lib/ai/llm'
 import type { SessionContext } from '../types'
-import { hashVerificationCode } from '../validators'
+import { getDurationForService, hashVerificationCode } from '../validators'
 
 /** The code the mocked SMS "texts": an existing customer types it at VERIFY_PHONE. */
 export const SMS_CODE = '123456'
@@ -35,7 +35,6 @@ export function makeContext(overrides: Partial<SessionContext> = {}): SessionCon
     appointments: null,
     booking_confirmed: false,
     booking_id: null,
-    canal_preferencia: null,
     retry_count: 0,
     last_error: null,
     pets_info: null,
@@ -73,6 +72,8 @@ export function buildMockServices(initial: SessionContext = makeContext()): jest
     })),
     getClientHistory: jest.fn(),
     getAddons: jest.fn(async () => []),
+    getServiceDuration: jest.fn(async (type: string) => getDurationForService(type)), // nothing stored: the fixed table
+    getClosedWeekdays: jest.fn(async () => [0]), // Sunday only: what the service answers when no operating days are stored
     getAvailableSlots: jest.fn(),
     getAvailableSlotsMultiDay: jest.fn(),
     checkZipCoverage: jest.fn(),
@@ -80,10 +81,10 @@ export function buildMockServices(initial: SessionContext = makeContext()): jest
     createLead: jest.fn(),
     updateLead: jest.fn(),
     appendLeadNote: jest.fn(),
+    appendPetDetails: jest.fn(),
     createAppointment: jest.fn(),
     cancelAppointment: jest.fn(),
     confirmAppointment: jest.fn(),
-    updateAppointmentPreference: jest.fn(),
     scheduleCallback: jest.fn(),
   } as unknown as jest.Mocked<CarolServices>
 }

@@ -9,6 +9,7 @@ import { routeByIntent } from './guardrail'
 import { savePendingLeadInfo } from './faq'
 import { fireServerConversion } from '@/lib/tracking/server'
 import { getServiceAreaCities } from '../../coverage'
+import { notifyAdmins } from '@/lib/services/evolutionService'
 
 /**
  * NEW_CUSTOMER_NAME: Extract the customer's name from their message.
@@ -73,18 +74,24 @@ export const handleExplainFirstVisit: StateHandler = async (_message, context, _
   }
 }
 
+/** The customer's own words, as the team reads them in the visit's notes. */
+const VISIT_NOTE_MAX = 500
+
 /**
- * COLLECT_VISIT_PREFERENCES: Collect service type and notes from returning customer
- * who needs a first visit. Then route to ASK_DATE silently.
+ * COLLECT_VISIT_PREFERENCES: The cleaning a returning customer with no service yet has in mind. Then ASK_DATE, silently.
+ * What is booked stays the free 60-minute visit Carol has just announced (set when the account opened): the answer
+ * is kept in the customer's own words and goes to the team with that visit.
  */
 export const handleCollectVisitPreferences: StateHandler = async (message, context, _services, llm) => {
-  const extracted = await llm.extract('visit_preferences', message)
-  // The model is still asked for the notes; the service type comes from the words first
-  const serviceType = parseServiceType(message) ?? extracted?.service_type ?? null
-  const notes = extracted?.extra_notes ?? null
+  // The model only says whether the message answers the question: nothing it writes is stored
+  let answered: string | null = parseServiceType(message)
+  if (!answered) {
+    const read = await llm.extract('visit_preferences', message)
+    answered = read?.service_type ?? read?.extra_notes ?? null
+  }
 
   // Nothing understood: ask again, then offer a call back
-  if (!serviceType && !notes) {
+  if (!answered) {
     return askAgain(
       context,
       'COLLECT_VISIT_PREFERENCES',
@@ -97,9 +104,9 @@ export const handleCollectVisitPreferences: StateHandler = async (message, conte
     response: '',
     silent: true,
     contextUpdates: {
-      service_type: serviceType ?? 'visit',
+      service_type: 'visit',
       duration_minutes: 60,
-      ...(notes ? { notas_visita: notes } : {}),
+      notas_visita: `Customer wrote in the chat: ${message.trim().slice(0, VISIT_NOTE_MAX)}`,
       retry_count: 0,
     },
   }
@@ -275,6 +282,11 @@ export const handleZipNotCovered: StateHandler = async (_message, context, servi
       })
       // A row this chat created is this session's own client; an account that already existed is not opened here
       if (lead.status === 'created' && lead.client_id) {
+        // One alert per row created (a number that already has a row is `existing`). Never awaited, never throws.
+        void notifyAdmins('newLead', {
+          name: lead.client_name ?? context.cliente_nome, phone: context.cliente_telefone,
+          source: `Carol (chat) — fora da área de atendimento${context.cliente_zip ? ` (ZIP ${context.cliente_zip})` : ''}`,
+        })
         contextUpdates.cliente_id = lead.client_id
         contextUpdates.pending_conversion = leadConversion(context)
         // Pet or allergy info given before there was a row to write it to
@@ -365,7 +377,14 @@ export const handleCreateLead: StateHandler = async (_message, context, services
 
   const contextUpdates: Partial<SessionContext> = { cliente_id: clientId }
   // One Lead conversion per lead created. A client that already existed (its address was just saved) is not a new lead.
-  if (result.status === 'created') contextUpdates.pending_conversion = leadConversion(context)
+  if (result.status === 'created') {
+    contextUpdates.pending_conversion = leadConversion(context)
+    // The owners hear of the lead now, even if the customer stops before booking. Never awaited, never throws.
+    void notifyAdmins('newLead', {
+      name: result.client_name ?? context.cliente_nome, phone: context.cliente_telefone,
+      service: context.service_type, source: 'Carol (chat)',
+    })
+  }
 
   // Pet or allergy info given before there was a row to write it to
   if (clientId && context.pending_lead_info) {

@@ -17,6 +17,8 @@ const services = () => ({
   confirmAppointment: jest.fn(async () => undefined),
   updateLead: jest.fn(async (_id: string, u: Record<string, unknown>) => ({ status: 'updated', updated_fields: Object.keys(u) })),
   checkZipCoverage: jest.fn(async () => ({ covered: true, area_name: 'Charlotte', additional_fee: 0 })),
+  getClosedWeekdays: jest.fn(async () => [0]),
+  getServiceDuration: jest.fn(async () => 120),
 })
 // The handlers only touch the methods these fakes have: a partial fake stands in for the whole service / model class
 const asServices = (fake: object) => fake as unknown as Parameters<StateHandler>[2]
@@ -107,7 +109,7 @@ describe('CONFIRM_PHONE', () => {
 describe('COLLECT_DATE says why', () => {
   const run = async (m: string) => handleCollectDate(m, ctx(), asServices(services()), asLlm(llm()))
   it('today', async () => expect((await run('today')).response).toBe(REPLIES.date_same_day({})))
-  it('Sunday', async () => expect((await run('sunday')).response).toBe(REPLIES.date_is_sunday({})))
+  it('Sunday', async () => expect((await run('sunday')).response).toBe(REPLIES.date_closed({ date: '2026-12-13' })))
 })
 
 describe('CONFIRM_CANCEL / CONFIRM_RESCHEDULE: reassurance is unclear', () => {

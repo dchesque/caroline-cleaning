@@ -1,11 +1,10 @@
 // lib/ai/state-machine/handlers/booking.ts
 
 import type { StateHandler, SessionContext, HandlerResult } from '../types'
-import { MAX_COLLECTION_RETRIES } from '../types'
 import type { CarolLLM } from '../../llm'
 import { getDurationForService } from '../validators'
 import {
-  MAX_DAYS_AHEAD, type DateProblem, dateProblem, mentionedWeekday, normalizeClock, parseChannel, parseClockTime, parseConfirmation, parseDate, parseDecline,
+  MAX_DAYS_AHEAD, type DateProblem, dateProblem, mentionedWeekday, normalizeClock, parseClockTime, parseConfirmation, parseDate, parseDecline,
   parseServiceType, parseTime, timeIsUnclear, validDate, weekdayOf,
 } from '../parsers'
 import { askAgain, readDate, readYesNo } from './ask-again'
@@ -86,7 +85,7 @@ export const handleConfirmAddress: StateHandler = async (message, context, servi
  * ASK_SERVICE_TYPE: Ask which service type (regular / deep / move_in_out).
  * If the user already stated one, extract and proceed.
  */
-export const handleAskServiceType: StateHandler = async (message, context, _services, llm) => {
+export const handleAskServiceType: StateHandler = async (message, context, services, llm) => {
   if (!message) {
     // Silent entry — ask for service type
     const response = await llm.generate('ask_service_type', {})
@@ -102,7 +101,7 @@ export const handleAskServiceType: StateHandler = async (message, context, _serv
     return askAgain(context, 'ASK_SERVICE_TYPE', await llm.generate('ask_service_type', {}))
   }
 
-  const duration = getDurationForService(serviceType)
+  const duration = await services.getServiceDuration(serviceType)
 
   // Visit appointments skip add-ons (it's an evaluation, not a full service)
   const nextAfterService = serviceType === 'visit' ? 'ASK_DATE' : 'ASK_ADDONS'
@@ -168,7 +167,7 @@ export const handleAskAddons: StateHandler = async (message, context, services, 
 
   const selectedAddons = picked
   const extraMinutes = selectedAddons.reduce((sum, a) => sum + a.minutos_adicionais, 0)
-  const baseMinutes = getDurationForService(context.service_type ?? 'regular')
+  const baseMinutes = await services.getServiceDuration(context.service_type ?? 'regular')
 
   return {
     nextState: 'ASK_DATE',
@@ -198,7 +197,7 @@ export const handleAskDate: StateHandler = async (message, context, services, ll
         // Delegate to the service-type handler by updating context and
         // continuing the booking chain. Use a silent transition so the next
         // handler (ASK_ADDONS or ASK_DATE for visits) runs immediately.
-        const duration = getDurationForService(serviceType)
+        const duration = await services.getServiceDuration(serviceType)
         const nextAfterService = serviceType === 'visit' ? 'ASK_DATE' : 'ASK_ADDONS'
         return {
           nextState: nextAfterService,
@@ -223,7 +222,7 @@ export const handleAskDate: StateHandler = async (message, context, services, ll
 
   // If the user already supplied a date in this message, try to extract and validate it
   if (message && message.trim()) {
-    const dateStr = validDate(await readDate(message, llm), todayNY(), message)
+    const dateStr = validDate(await readDate(message, llm), todayNY(), message, await services.getClosedWeekdays())
 
     if (dateStr) {
       // Valid date provided inline — skip the prompt and go straight to availability check
@@ -250,19 +249,19 @@ export const handleAskDate: StateHandler = async (message, context, services, ll
 const dateProblemReply = (problem: DateProblem, date: string | null, llm: CarolLLM) =>
   problem === 'today' ? llm.generate('date_same_day', {})
   : problem === 'past' ? llm.generate('date_in_past', {})
-  : problem === 'sunday' ? llm.generate('date_is_sunday', {})
+  : problem === 'closed' ? llm.generate('date_closed', { date: date as string })
   : problem === 'too_far' ? llm.generate('date_too_far', { days: MAX_DAYS_AHEAD })
   : problem === 'weekday' ? llm.generate('date_weekday_mismatch', { date: date as string })
   : llm.generate('invalid_date', {})
 
 /**
  * COLLECT_DATE: Extract and validate the date from user input.
- * Must be in the future and not a Sunday.
+ * Must be in the future and on a day the company works.
  */
-export const handleCollectDate: StateHandler = async (message, context, _services, llm) => {
+export const handleCollectDate: StateHandler = async (message, context, services, llm) => {
   const today = todayNY()
   const candidate = await readDate(message, llm)
-  const problem = dateProblem(candidate, today, message)
+  const problem = dateProblem(candidate, today, message, await services.getClosedWeekdays())
 
   if (problem) return askAgain(context, 'COLLECT_DATE', await dateProblemReply(problem, candidate, llm))
   const dateStr = candidate as string
@@ -283,7 +282,7 @@ export const handleCollectDate: StateHandler = async (message, context, _service
  */
 export const handleCheckAvailability: StateHandler = async (_message, context, services, llm) => {
   const date = context.selected_date
-  const duration = context.duration_minutes ?? getDurationForService(context.service_type ?? 'regular')
+  const duration = context.duration_minutes ?? await services.getServiceDuration(context.service_type ?? 'regular')
 
   if (!date) {
     return {
@@ -327,7 +326,7 @@ export const handleCheckAvailability: StateHandler = async (_message, context, s
  */
 export const handleNoSlots: StateHandler = async (_message, context, services, llm) => {
   const date = context.selected_date
-  const duration = context.duration_minutes ?? getDurationForService(context.service_type ?? 'regular')
+  const duration = context.duration_minutes ?? await services.getServiceDuration(context.service_type ?? 'regular')
 
   if (!date) {
     return { nextState: 'COLLECT_DATE', response: await llm.generate('ask_date', {}) }
@@ -468,9 +467,13 @@ function asksForChange(message: string, visit: PendingVisit): boolean {
   return time !== null && time !== visit.time
 }
 
+// A correction about the service, not the day. Not parseServiceType: "move it to Friday" and "change the visit" are dates.
+const SERVICE_WORD = /\b(?:service|cleaning|deep|regular|move[\s-]?(?:in|out))\b/i
+
 /**
  * CONFIRM_SUMMARY: Show what Carol is about to book and ask. NOTHING is written here.
- * yes -> CREATE_BOOKING; correction -> a new date; no -> nothing is booked; not understood -> the summary again.
+ * yes -> CREATE_BOOKING; correction -> the address, the service or a new date; no -> nothing is booked;
+ * not understood -> the summary again.
  */
 export const handleConfirmSummary: StateHandler = async (message, context, services, llm) => {
   const visit = pendingVisit(context)
@@ -484,6 +487,7 @@ export const handleConfirmSummary: StateHandler = async (message, context, servi
     date: visit.date,
     time: visit.time,
     duration: visit.duration,
+    addons: (context.selected_addons ?? []).map(a => a.nome).filter(Boolean), // a moved visit's stored add-on may have no name
   })
 
   // Silent entry: show the summary
@@ -504,8 +508,8 @@ export const handleConfirmSummary: StateHandler = async (message, context, servi
     return { nextState: 'CREATE_BOOKING', response: '', silent: true, contextUpdates: { retry_count: 0 } }
   }
 
-  // correction / no: nothing was booked, so there is nothing to cancel. Only the pending date and time go.
-  const cleared: Partial<SessionContext> = { selected_date: null, selected_time: null, available_slots: null, retry_count: 0 }
+  // correction / no: nothing was booked, so there is nothing to cancel.
+  const kept: Partial<SessionContext> = { retry_count: 0 }
 
   // Except in a chat that was already at the summary when booking moved after the "yes": the old code had
   // written the visit. Cancel it, or a later booking here would be skipped as "already booked".
@@ -518,11 +522,29 @@ export const handleConfirmSummary: StateHandler = async (message, context, servi
       // Still booked: do not say "I won't book it", and keep booking_id so the next "no" tries again
       return { nextState: 'CONFIRM_SUMMARY', response: await llm.generate('cancel_error', {}) }
     }
-    cleared.booking_id = null
-    cleared.booking_confirmed = false
+    kept.booking_id = null
+    kept.booking_confirmed = false
   }
 
+  // "change the address": the address step asks it, checks its ZIP and saves it, then the summary comes back
+  // (CREATE_LEAD) with the same date and time. Nothing in the correction itself is applied.
+  if (intent === 'correction' && /\b(?:address|zip)\b/i.test(message)) {
+    return {
+      nextState: 'NEW_CUSTOMER_ADDRESS',
+      response: await llm.generate('summary_change_address', {}),
+      contextUpdates: { ...kept, cliente_endereco: null, cliente_zip: null },
+    }
+  }
+
+  // Anything else that changes, and a "no": the pending date and time go
+  const cleared: Partial<SessionContext> = { ...kept, selected_date: null, selected_time: null, available_slots: null }
+
   if (intent === 'correction') {
+    // "change it to a deep cleaning": the service step asks it again, and add-ons, date and time follow from it.
+    // Not on a move, which keeps the service of the visit it replaces.
+    if (!context.reschedule_from_id && SERVICE_WORD.test(message)) {
+      return { nextState: 'ASK_SERVICE_TYPE', response: await llm.generate('ask_service_type', {}), contextUpdates: cleared }
+    }
     // A date or time inside the correction is not applied in the same turn: clear and ask
     return { nextState: 'ASK_DATE', response: await llm.generate('booking_correction', {}), contextUpdates: cleared }
   }
@@ -542,13 +564,27 @@ export const handleConfirmSummary: StateHandler = async (message, context, servi
 }
 
 /**
+ * The visit is written: the customer reads that it is booked, in the same reply. Nothing sends a confirmation
+ * message, so none is promised. booking_id only guards the visit being booked: a later one is a new visit.
+ */
+async function bookingDone(context: SessionContext, llm: CarolLLM): Promise<HandlerResult> {
+  const { selected_date: date, selected_time: time } = context
+  return {
+    nextState: 'DONE',
+    // Booked, but the context lost what the reply shows: close without stating a date
+    response: date && time
+      ? await llm.generate('done_booking', { name: context.cliente_nome, date, time })
+      : await llm.generate('anything_else', {}),
+    contextUpdates: { booking_id: null },
+  }
+}
+
+/**
  * CREATE_BOOKING: The only step that writes the visit. Silent, reached in the same turn as the "yes" to the summary.
  */
 export const handleCreateBooking: StateHandler = async (message, context, services, llm) => {
   // Already booked in this conversation: never a second visit
-  if (context.booking_id) {
-    return { nextState: 'COLLECT_PREFERENCE', response: await llm.generate('ask_preference', {}) }
-  }
+  if (context.booking_id) return bookingDone(context, llm)
 
   // A message here means the last try failed half-way: it is not a "yes" to the summary, so show it again
   if (message) {
@@ -559,7 +595,7 @@ export const handleCreateBooking: StateHandler = async (message, context, servic
   if (typeof visit === 'string') return collectMissing(visit, llm)
 
   // The summary can wait past midnight (or for days) before the "yes": the date is checked again before any write
-  const problem = dateProblem(visit.date, todayNY(), '')
+  const problem = dateProblem(visit.date, todayNY(), '', await services.getClosedWeekdays())
   if (problem) {
     return {
       nextState: 'COLLECT_DATE',
@@ -577,6 +613,8 @@ export const handleCreateBooking: StateHandler = async (message, context, servic
     addons: context.selected_addons ?? [],
     client_ip: context.browser_context?.clientIp,
     reschedule_from_id: context.reschedule_from_id ?? null,
+    // What the customer wrote about a first visit. A move keeps the notes of the visit it replaces.
+    notes: context.reschedule_from_id ? undefined : context.notas_visita ?? undefined,
   })
 
   if (result.status === 'conflict') {
@@ -626,9 +664,6 @@ export const handleCreateBooking: StateHandler = async (message, context, servic
   // The one Schedule conversion (Meta CAPI + eventId for client dedup). Tracking never fails a booking.
   let pendingConversion: SessionContext['pending_conversion'] = null
   try {
-    const priceRaw = (result.details as { price?: number | string } | undefined)?.price
-    const priceNum = typeof priceRaw === 'number' ? priceRaw : Number(priceRaw)
-    const hasValidPrice = Number.isFinite(priceNum) && priceNum > 0
     const conversion = fireServerConversion({
       eventName: 'Schedule',
       userData: {
@@ -639,7 +674,6 @@ export const handleCreateBooking: StateHandler = async (message, context, servic
         country: 'us',
       },
       customData: {
-        ...(hasValidPrice ? { value: priceNum, currency: 'USD' } : {}),
         content_name: context.service_type ?? 'cleaning',
         content_category: 'booking',
         order_id: result.appointment_id,
@@ -659,6 +693,8 @@ export const handleCreateBooking: StateHandler = async (message, context, servic
   // A reschedule: the new visit exists, so the old one goes now, and only now. If that fails the new visit stays
   // (never undone) and the reply says so. The service booking the old visit itself again is not a move: nothing to cancel.
   let moved = ''
+  // The old visit, once it is really cancelled: the owners then read one "moved" alert, not a new visit
+  let replaced: { date: string; time: string } | null = null
   const oldId = context.reschedule_from_id
   if (oldId && oldId !== result.appointment_id) {
     // Only a visit from the session's own list, and the service cancels it only as a visit of this client
@@ -672,6 +708,7 @@ export const handleCreateBooking: StateHandler = async (message, context, servic
       }
     }
     if (old && status === 'cancelled') {
+      replaced = old
       moved = await llm.generate('reschedule_done', { old_date: old.date, old_time: old.time, date: visit.date, time: visit.time })
     } else {
       logger.error('[reschedule] new visit booked, old visit not cancelled', {
@@ -683,91 +720,43 @@ export const handleCreateBooking: StateHandler = async (message, context, servic
     }
   }
 
-  const askPreference = await llm.generate('ask_preference', {})
+  // One WhatsApp alert to the owners per visit written. A visit this client already held (the same request
+  // again after a turn that failed) was announced when it was written, unless the old visit goes in this turn:
+  // then this is the turn in which the visit moved. Never awaited, never throws.
+  if (!result.already_booked || replaced) {
+    void notifyAdmins(replaced ? 'appointmentRescheduled' : 'newAppointment', {
+      name: result.details?.client_name ?? context.cliente_nome,
+      phone: context.cliente_telefone,
+      service: visit.service,
+      date: visit.date,
+      time: visit.time,
+      address: result.details?.address ?? context.cliente_endereco,
+      source: 'Carol (chat)',
+      ...(replaced ? { old_date: replaced.date, old_time: replaced.time } : {}),
+    })
+  }
+
+  const done = await bookingDone(context, llm)
   return {
-    nextState: 'COLLECT_PREFERENCE',
-    response: [moved, askPreference].filter(Boolean).join('\n\n'),
+    ...done,
+    response: [moved, done.response].filter(Boolean).join('\n\n'),
     contextUpdates: {
-      booking_id: result.appointment_id,
+      ...done.contextUpdates,
       booking_confirmed: true,
       pending_conversion: pendingConversion,
-      // Used once, whatever the result: it must never reach a later booking
+      // Used once, whatever the result: they must never reach a later booking
       reschedule_from_id: null,
+      notas_visita: null,
       retry_count: 0,
     },
   }
 }
 
 /**
- * COLLECT_PREFERENCE: Extract SMS or WhatsApp preference from the user's response.
+ * COLLECT_PREFERENCE: no longer asked. Only a session parked there by the old "SMS or WhatsApp?" question gets
+ * here: its visit is booked (booking_id), so whatever it answers it reads that, never the question again.
  */
-export const handleCollectPreference: StateHandler = async (message, context, _services, llm) => {
-  const channel = parseChannel(message) ?? (await llm.extract('preference', message))?.canal ?? null
-
-  if (!channel) {
-    // The visit is booked: on the last try go on without a preference; a call-back offer would read as "not booked"
-    if ((context.retry_count || 0) + 1 >= MAX_COLLECTION_RETRIES) {
-      return { nextState: 'UPDATE_PREFERENCE', response: '', silent: true, contextUpdates: { retry_count: 0 } }
-    }
-    return askAgain(context, 'COLLECT_PREFERENCE', await llm.generate('ask_preference_again', {}))
-  }
-
-  return {
-    nextState: 'UPDATE_PREFERENCE',
-    response: '',
-    silent: true,
-    contextUpdates: {
-      canal_preferencia: channel,
-      retry_count: 0,
-    },
-  }
-}
-
-/**
- * UPDATE_PREFERENCE: Persist the communication preference and tell the customer they are booked. Silent handler.
- */
-export const handleUpdatePreference: StateHandler = async (_message, context, services, llm) => {
-  const { booking_id: bookingId, selected_date: date, selected_time: time } = context
-
-  // booking_error only when the booking that should exist does not
-  if (!bookingId) {
-    return {
-      nextState: 'ASK_DATE',
-      response: await llm.generate('booking_error', {}),
-      contextUpdates: { selected_date: null, selected_time: null, last_error: 'No booking at the preference step' },
-    }
-  }
-
-  if (context.cliente_id && context.canal_preferencia) {
-    try {
-      await services.updateLead(context.cliente_id, {
-        canal_preferencia: context.canal_preferencia,
-      })
-    } catch {
-      // Non-critical — preference not saved, but booking is confirmed
-    }
-  }
-
-  // Also update the appointment record so notification routing is correct
-  if (context.canal_preferencia) {
-    try {
-      await services.updateAppointmentPreference(bookingId, context.canal_preferencia)
-    } catch {
-      // Non-critical — booking is confirmed regardless
-    }
-  }
-
-  // The booking is done: booking_id only guards the visit still being confirmed, a later one is a new visit
-  const done = { booking_id: null }
-
-  // Booked, but the context lost what the confirmation shows (CREATE_BOOKING never leaves it so): close without stating a date
-  if (!date || !time) {
-    return { nextState: 'DONE', response: await llm.generate('anything_else', {}), contextUpdates: done }
-  }
-
-  return {
-    nextState: 'DONE',
-    response: await llm.generate('done_booking', { name: context.cliente_nome, date, time }),
-    contextUpdates: done,
-  }
-}
+export const handleBookingDone: StateHandler = async (_message, context, _services, llm) =>
+  context.booking_id
+    ? bookingDone(context, llm)
+    : { nextState: 'DETECT_INTENT', response: await llm.generate('anything_else', {}) }

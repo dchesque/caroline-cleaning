@@ -7,7 +7,7 @@ import { createAdminClient } from '@/lib/supabase/server'
 import { logger } from '@/lib/logger'
 import { checkRateLimit, isRateLimited, RATE_LIMITS, SMS_CODE_GLOBAL_KEY } from '@/lib/rate-limit'
 import { normalizeClock } from '@/lib/ai/state-machine/parsers'
-import { hashVerificationCode } from '@/lib/ai/state-machine/validators'
+import { getDurationForService, hashVerificationCode } from '@/lib/ai/state-machine/validators'
 import { sendSMS } from '@/lib/twilio'
 import { getServiceAreaCities } from '@/lib/ai/coverage'
 import { formatTime12 } from '@/lib/ai/replies'
@@ -166,6 +166,8 @@ export interface AppointmentResult {
     /** `limit`: 3 future visits already, or 3 bookings in the last hour from this IP. Only `created` wrote a visit. */
     status: 'created' | 'conflict' | 'missing_address' | 'limit' | 'error'
     appointment_id?: string
+    /** On `created`: this client already held this visit and nothing was written now. Not a new visit to announce. */
+    already_booked?: true
     /** On `conflict`: the times still open that day ('HH:MM'), straight from get_available_slots. */
     available_times?: string[]
     details?: {
@@ -249,7 +251,8 @@ export interface SessionContext {
     appointments: SessionAppointment[] | null
     booking_confirmed: boolean
     booking_id: string | null
-    canal_preferencia: 'sms' | 'whatsapp' | null
+    /** What a customer with no service yet wrote about the cleaning they have in mind: written to the visit's notes, then cleared. */
+    notas_visita?: string | null
     retry_count: number
     last_error: string | null
     pets_info: string | null
@@ -265,7 +268,9 @@ export interface SessionContext {
     /** The last reply asked "Want me to schedule it?"; the next message answers it */
     schedule_offered?: boolean
     /** A call back asked for when the session had no phone: recorded as soon as a phone is confirmed, then cleared. */
-    pending_callback?: { preferred_time: string } | null
+    pending_callback?: { preferred_time: string; said?: string } | null
+    /** What the customer has written so far about when to call: goes into the call back's note, then cleared. */
+    callback_said?: string | null
     update_request: string | null
     // Internal counters (prefixed _ to distinguish from user-facing fields)
     _callback_retries: number
@@ -342,6 +347,23 @@ function cleanValue(val: unknown): string | null {
 function getNowNY(): Date {
     const nowStr = new Date().toLocaleString('en-US', { timeZone: 'America/New_York' })
     return new Date(nowStr)
+}
+
+/**
+ * PostgREST or-filter: the visit is after this moment in New York. Used next to `data >= today`: a visit of today
+ * whose start time has passed may be under way or done, whatever its status still says, so it is not "ahead".
+ */
+function stillAhead(today: string): string {
+    return `data.gt.${today},horario_inicio.gt.${getNowNY().toTimeString().slice(0, 8)}`
+}
+
+const WEEKDAY_CODES = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday']
+
+/** The `operating_days` setting as business-config stores it: ['monday', ...], or that as JSON text. Missing or unreadable: []. */
+function operatingDays(raw: unknown): string[] {
+    let days = raw
+    if (typeof days === 'string') { try { days = JSON.parse(days) } catch { days = [] } }
+    return (Array.isArray(days) ? days : []).filter((d): d is string => typeof d === 'string' && d.trim() !== '').map(d => d.trim())
 }
 
 // ═══════════════════════════════════════════
@@ -441,12 +463,14 @@ export class CarolServices {
         logger.debug('getClientHistory', { clientId, limit })
 
         // The visits that can still be cancelled or moved, the soonest first: the limit must not cut the next one
+        const today = todayNY()
         const { data: appointments, error } = await this.supabase
             .from('agendamentos')
             .select('id, tipo, data, horario_inicio, status, valor, duracao_minutos, addons')
             .eq('cliente_id', clientId)
             .in('status', ['agendado', 'confirmado'])
-            .gte('data', todayNY())
+            .gte('data', today)
+            .or(stillAhead(today))
             .order('data', { ascending: true })
             .order('horario_inicio', { ascending: true })
             .limit(limit)
@@ -497,6 +521,22 @@ export class CarolServices {
             minutos_adicionais: a.minutos_adicionais ?? 0,
             preco: a.preco,
         }))
+    }
+
+    /**
+     * Minutes of a service: what the owner set on the Serviços screen (`servicos_tipos.duracao_base_minutos`), the
+     * value the admin's own form uses, so the chat and the admin block the same time. No row for that code, no
+     * usable number or a failed read: the fixed table.
+     */
+    async getServiceDuration(serviceType: string): Promise<number> {
+        const { data, error } = await this.supabase
+            .from('servicos_tipos')
+            .select('duracao_base_minutos')
+            .eq('codigo', serviceType)
+            .limit(1)
+        if (error) logger.warn('getServiceDuration: read failed, using the fixed table', { code: error.code })
+        const minutes = Number(data?.[0]?.duracao_base_minutos)
+        return Number.isFinite(minutes) && minutes > 0 ? minutes : getDurationForService(serviceType)
     }
 
     async getAvailableSlots(date: string, durationMinutes: number, equipeId?: string | null): Promise<SlotsResult> {
@@ -554,13 +594,14 @@ export class CarolServices {
         const result: MultiDaySlotsResult = { days: [], duration_requested: durationMinutes, total_available: 0 }
 
         const start = new Date(startDate + 'T12:00:00')
+        const closed = await this.getClosedWeekdays()
 
         const dayPromises = Array.from({ length: days }, (_, i) => {
             const current = new Date(start)
             current.setDate(current.getDate() + i)
 
-            // Pular domingos
-            if (current.getDay() === 0) return Promise.resolve(null)
+            // A day the company does not work is not offered
+            if (closed.includes(current.getDay())) return Promise.resolve(null)
 
             const dateStr = `${current.getFullYear()}-${String(current.getMonth() + 1).padStart(2, '0')}-${String(current.getDate()).padStart(2, '0')}`
             const dayOfWeek = current.getDay()
@@ -615,6 +656,21 @@ export class CarolServices {
         }
     }
 
+    /**
+     * The weekdays (0 = Sunday) the company does not work: the ones the `operating_days` setting leaves out, the same
+     * setting the FAQ reads out. Nothing stored, nothing readable or a failed read: only Sunday (the rule before the
+     * setting was read here). Never throws: a settings read must not stop a booking.
+     */
+    async getClosedWeekdays(): Promise<number[]> {
+        const { data, error } = await this.supabase.from('configuracoes').select('chave, valor').in('chave', ['operating_days'])
+        if (error) logger.warn('getClosedWeekdays: read failed, only Sunday is closed', { code: error.code })
+        const row = ((data ?? []) as { chave: string; valor: unknown }[]).find(r => r.chave === 'operating_days')
+        const open = operatingDays(row?.valor).map(d => d.toLowerCase())
+        const closed = WEEKDAY_CODES.map((_, day) => day).filter(day => !open.includes(WEEKDAY_CODES[day]))
+        // Not one known weekday stored (7 closed days): that is an unreadable setting, not a company that never works
+        return closed.length < 7 ? closed : [0]
+    }
+
     /** Throws when the read fails: the FAQ handler then shows the fixed fallback instead of guessing. */
     async getBusinessInfo(): Promise<BusinessFacts> {
         const { data, error } = await this.supabase
@@ -643,12 +699,8 @@ export class CarolServices {
         const end = formatTime12(text(raw.horario_fim))
         const cities = await getServiceAreaCities()
         const phone = text(raw.empresa_telefone)
-        // Same shape business-config stores: ['monday', ...]; a row that is missing or unreadable adds nothing
-        let days: unknown = raw.operating_days
-        if (typeof days === 'string') { try { days = JSON.parse(days) } catch { days = [] } }
-        const dayNames = (Array.isArray(days) ? days : [])
-            .filter((d): d is string => typeof d === 'string' && d.trim() !== '')
-            .map(d => d.trim().charAt(0).toUpperCase() + d.trim().slice(1))
+        // A row that is missing or unreadable adds nothing
+        const dayNames = operatingDays(raw.operating_days).map(d => d.charAt(0).toUpperCase() + d.slice(1))
         const times = start && end ? `${start} to ${end}` : ''
 
         return {
@@ -787,26 +839,37 @@ export class CarolServices {
     }
 
     /**
-     * Adds a line to the client's notes and keeps what is already there: the current notes are read here, in the
-     * call that writes them. Empty notes: the line alone, no leading newline.
+     * Adds a line to a text column of the client and keeps what is already there: the current text is read here, in
+     * the call that writes it. Nothing on file: the line alone, no leading newline.
      */
-    // shortcut: read then write, so two notes for one client in the same instant can lose one; an SQL concat if that ever happens
-    async appendLeadNote(clientId: string, note: string): Promise<UpdateResult> {
+    // shortcut: read then write, so two lines for one client in the same instant can lose one; an SQL concat if that ever happens
+    private async appendLine(clientId: string, column: 'notas' | 'pets_detalhes', line: string, also: UpdateLeadParams = {}): Promise<UpdateResult> {
         const { data: row, error } = await this.supabase
             .from('clientes')
-            .select('notas')
+            .select(column)
             .eq('id', clientId)
             .maybeSingle()
 
         if (error) {
-            logger.error('appendLeadNote: read failed', { clientId, code: error.code })
+            logger.error('appendLine: read failed', { clientId, column, code: error.code })
             return { status: 'error', client_id: clientId, updated_fields: [] }
         }
         if (!row) {
             return { status: 'not_found', client_id: clientId, updated_fields: [], message: 'Client not found' }
         }
 
-        return this.updateLead(clientId, { notas: [cleanValue(row.notas), cleanValue(note)].filter(Boolean).join('\n') })
+        const current = (row as Record<string, unknown>)[column]
+        return this.updateLead(clientId, { ...also, [column]: [cleanValue(current), cleanValue(line)].filter(Boolean).join('\n') })
+    }
+
+    /** Adds a line to the client's notes; the notes on file stay. */
+    async appendLeadNote(clientId: string, note: string): Promise<UpdateResult> {
+        return this.appendLine(clientId, 'notas', note)
+    }
+
+    /** Adds what the customer wrote about pets after what is on file (it may hold an instruction for the team), and marks the client as having pets. */
+    async appendPetDetails(clientId: string, details: string): Promise<UpdateResult> {
+        return this.appendLine(clientId, 'pets_detalhes', details, { tem_pets: 'true' })
     }
 
     /**
@@ -870,6 +933,7 @@ export class CarolServices {
             return {
                 status: 'created',
                 appointment_id: own[0].id,
+                already_booked: true,
                 details: {
                     client_name: client.nome,
                     service: params.service_type,
@@ -916,13 +980,17 @@ export class CarolServices {
             return (await alreadyBooked()) ?? { status: 'conflict', available_times: openTimes }
         }
 
-        // A move keeps what the admin set on the old visit and the chat never holds: price, team, notes.
+        // A move keeps what the admin set on the old visit and the chat never holds: price (with the add-on value and
+        // the discount the final price is computed from), team, notes, contact channel.
         // Only from a visit of this same client; a read that fails writes nothing.
-        let kept: { valor?: number | null; equipe_id?: string | null; notas?: string | null } = {}
+        let kept: {
+            valor?: number | null; valor_addons?: number | null; desconto_percentual?: number | null
+            canal_preferencia?: string | null; equipe_id?: string | null; notas?: string | null
+        } = {}
         if (params.reschedule_from_id) {
             const { data: old, error: oldError } = await this.supabase
                 .from('agendamentos')
-                .select('valor, equipe_id, notas')
+                .select('valor, valor_addons, desconto_percentual, canal_preferencia, equipe_id, notas')
                 .eq('id', params.reschedule_from_id)
                 .eq('cliente_id', params.client_id)
                 .limit(1)
@@ -960,7 +1028,11 @@ export class CarolServices {
                 notas: cleanValue(params.notes) ?? kept.notas ?? null,
                 addons: params.addons && params.addons.length > 0 ? params.addons : [],
                 equipe_id: params.equipe_id ?? kept.equipe_id ?? null,
+                // Unset on the old visit: the column keeps its default
                 ...(kept.valor != null ? { valor: kept.valor } : {}),
+                ...(kept.valor_addons != null ? { valor_addons: kept.valor_addons } : {}),
+                ...(kept.desconto_percentual != null ? { desconto_percentual: kept.desconto_percentual } : {}),
+                ...(kept.canal_preferencia != null ? { canal_preferencia: kept.canal_preferencia } : {}),
             })
             .select()
             .single()
@@ -1037,11 +1109,12 @@ export class CarolServices {
 
     /**
      * Cancels a visit of THIS client: the id alone is never enough. Only a visit still ahead (agendado/confirmado,
-     * today or later) is cancelled; anything else is `not_found` and nothing changes. A database error throws.
+     * later today or after) is cancelled; anything else is `not_found` and nothing changes. A database error throws.
      */
     async cancelAppointment(appointmentId: string, clienteId: string, reason: string): Promise<CancelResult> {
         logger.info('cancelAppointment', { appointmentId, clienteId })
 
+        const today = todayNY()
         const { data, error } = await this.supabase
             .from('agendamentos')
             .update({
@@ -1051,7 +1124,8 @@ export class CarolServices {
             .eq('id', appointmentId)
             .eq('cliente_id', clienteId)
             .in('status', ['agendado', 'confirmado'])
-            .gte('data', todayNY())
+            .gte('data', today)
+            .or(stillAhead(today))
             .select('id')
 
         if (error) {
@@ -1072,13 +1146,6 @@ export class CarolServices {
             return { status: 'error', appointment_id: appointmentId }
         }
         return { status: 'confirmed', appointment_id: appointmentId }
-    }
-
-    async updateAppointmentPreference(appointmentId: string, canal: 'sms' | 'whatsapp'): Promise<void> {
-        await this.supabase
-            .from('agendamentos')
-            .update({ canal_preferencia: canal })
-            .eq('id', appointmentId)
     }
 
     async scheduleCallback(params: CallbackParams, sessionId?: string): Promise<CallbackResult> {
@@ -1193,7 +1260,6 @@ export class CarolServices {
             appointments: null,
             booking_confirmed: false,
             booking_id: null,
-            canal_preferencia: null,
             retry_count: 0,
             last_error: null,
             pets_info: null,

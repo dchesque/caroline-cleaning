@@ -5,11 +5,13 @@
 //     → "yes" → (CANCEL_APPOINTMENT) the only step that cancels → DONE
 
 import { REPLIES } from '@/lib/ai/replies'
+import { notifyAdmins } from '@/lib/services/evolutionService'
 import { handleCancelAppointment } from '../handlers/cancel'
 import { buildMockLlm, buildMockServices, makeContext, startConversation } from './helpers'
 import type { SessionContext } from '../types'
 
 jest.mock('@/lib/utils', () => ({ ...jest.requireActual('@/lib/utils'), todayNY: () => '2026-12-07' })) // a Monday
+jest.mock('@/lib/services/evolutionService', () => ({ notifyAdmins: jest.fn(async () => undefined) }))
 
 const VISITS = [
   { id: 'appt-1', service_type: 'regular', date: '2026-12-14', time: '14:00', status: 'agendado', value: 150 },
@@ -51,6 +53,8 @@ async function toQuestion(say: (message: string) => Promise<string>): Promise<st
   return say('1')
 }
 
+beforeEach(() => (notifyAdmins as jest.Mock).mockClear())
+
 describe('returning customer cancels a visit', () => {
   it('the model conversation: nothing is cancelled before the yes', async () => {
     const { services, say, context } = setup()
@@ -67,6 +71,11 @@ describe('returning customer cancels a visit', () => {
     expect(services.cancelAppointment).toHaveBeenCalledTimes(1)
     expect(services.cancelAppointment).toHaveBeenCalledWith('appt-1', 'client-001', 'Cancelled via chat')
     expect(context()).toMatchObject({ state: 'DONE', target_appointment_id: null })
+    // The owners are told once, with what they need to act on it
+    expect(notifyAdmins).toHaveBeenCalledTimes(1)
+    expect(notifyAdmins).toHaveBeenCalledWith('appointmentCancelled', expect.objectContaining({
+      name: 'Jane Doe', phone: '7045559876', service: 'regular', date: '2026-12-14', time: '14:00',
+    }))
   })
 
   it('does not cancel when the answer is unclear', async () => {
@@ -106,6 +115,7 @@ Here are your upcoming visits:
 Which one? (reply with the number)`)
     expect(reply).not.toMatch(/is cancelled|try again/)
     expect(context()).toMatchObject({ state: 'SELECT_APPOINTMENT', target_appointment_id: null, appointments: [VISITS[1]] })
+    expect(notifyAdmins).not.toHaveBeenCalled() // nothing was cancelled now: no alert (a repeated "yes" lands here)
   })
 
   it('the visit is gone and it was the last one: says so, with no empty list', async () => {

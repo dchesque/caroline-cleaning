@@ -4,11 +4,13 @@
 import { REPLIES } from '@/lib/ai/replies'
 import { logger } from '@/lib/logger'
 import { fireServerConversion } from '@/lib/tracking/server'
+import { notifyAdmins } from '@/lib/services/evolutionService'
 import { buildMockLlm, buildMockServices, confirmPhoneWithCode, makeContext, SMS_CODE, startConversation } from './helpers'
 import type { CarolState, SessionContext } from '../types'
 
 jest.mock('@/lib/utils', () => ({ ...jest.requireActual('@/lib/utils'), todayNY: () => '2026-12-07' })) // a Monday
 jest.mock('@/lib/ai/coverage', () => ({ getServiceAreaCities: async () => ({ nc: ['Charlotte'], sc: ['Fort Mill'] }) }))
+jest.mock('@/lib/services/evolutionService', () => ({ notifyAdmins: jest.fn(async () => undefined) }))
 jest.mock('@/lib/tracking/server', () => ({
   fireServerConversion: jest.fn((input: { eventName: string; userData?: unknown; customData?: unknown }) => ({
     eventId: 'evt-1', eventName: input.eventName, userData: input.userData, customData: input.customData,
@@ -16,6 +18,8 @@ jest.mock('@/lib/tracking/server', () => ({
 }))
 
 const conversion = fireServerConversion as jest.Mock
+const alert = notifyAdmins as jest.Mock
+beforeEach(() => alert.mockClear())
 const OLD_ADDRESS = '1 Old Rd, Fort Mill, SC 29708'
 const NEW_ADDRESS = '55 Oak St, Fort Mill, SC 29708'
 const VISIT = { id: 'appt-1', date: '2026-12-14', time: '14:00', end_time: '16:00', status: 'agendado', service_type: 'visit' }
@@ -101,15 +105,15 @@ describe('a lead who already has a visit booked', () => {
   it('pet and allergy info given before the code is written to the account once the code opens it', async () => {
     const c = chat(makeContext({ state: 'COLLECT_PHONE', pending_lead_info: { pets: 'one cat', allergy: 'bleach' } }))
     c.services.findCustomerByPhone.mockResolvedValue(lead([VISIT]))
-    c.services.updateLead.mockResolvedValue({ status: 'updated', client_id: 'client-001', updated_fields: ['tem_pets', 'pets_detalhes'] })
+    c.services.appendPetDetails.mockResolvedValue({ status: 'updated', client_id: 'client-001', updated_fields: ['tem_pets', 'pets_detalhes'] })
     c.services.appendLeadNote.mockResolvedValue({ status: 'updated', client_id: 'client-001', updated_fields: ['notas'] })
 
     await c.say('704-555-9876')
     await c.say('yes')
-    expect(c.services.updateLead).not.toHaveBeenCalled() // nothing is written to an account that is not open
+    expect(c.services.appendPetDetails).not.toHaveBeenCalled() // nothing is written to an account that is not open
     expect(c.services.appendLeadNote).not.toHaveBeenCalled()
     await c.say(SMS_CODE)
-    expect(c.services.updateLead).toHaveBeenCalledWith('client-001', { tem_pets: 'true', pets_detalhes: 'one cat' })
+    expect(c.services.appendPetDetails).toHaveBeenCalledWith('client-001', 'one cat')
     expect(c.services.appendLeadNote).toHaveBeenCalledWith('client-001', 'Allergy: bleach')
     expect(c.context()).toMatchObject({ cliente_id: 'client-001', pending_lead_info: null, pets_info: 'one cat', allergy_info: 'bleach' })
   })
@@ -133,6 +137,11 @@ describe('call back', () => {
       client_id: 'client-001', phone: '7045559876', preferred_time: 'any time',
     }))
     expect(context()).toMatchObject({ state: 'DONE', _callback_retries: 0 })
+    // The owners are told who to call; "any time" is ours, so no time goes in the alert
+    expect(alert).toHaveBeenCalledTimes(1)
+    expect(alert).toHaveBeenCalledWith('callbackRequested', {
+      name: 'Jane Doe', phone: '7045559876', time: null, said: 'whenever you can / I really do not know',
+    })
   })
 
   it('a time on the second try is the time scheduled', async () => {
@@ -141,6 +150,44 @@ describe('call back', () => {
     await say('not sure')
     expect(await say('3pm')).toBe('Done, Jane! Someone from our team will call you around 3:00 PM.')
     expect(services.scheduleCallback).toHaveBeenCalledWith(expect.objectContaining({ preferred_time: '15:00' }))
+  })
+
+  // Only one HH:MM is stored as the time: the day, and anything else written, reach the person who calls in the note
+  it('what the customer wrote goes with the call back: the day is not lost', async () => {
+    const { services, say, context } = chat(customer({ state: 'SCHEDULE_CALLBACK' }))
+    expect(await say(' Friday at 3pm ')).toBe('Done, Jane! Someone from our team will call you around 3:00 PM.')
+    expect(services.scheduleCallback).toHaveBeenCalledWith(expect.objectContaining({
+      preferred_time: '15:00', notes: 'Callback requested via chat. Customer wrote: "Friday at 3pm"',
+    }))
+    expect(alert).toHaveBeenCalledWith('callbackRequested', { name: 'Jane Doe', phone: '7045559876', time: '15:00', said: 'Friday at 3pm' })
+    expect(context().callback_said).toBeNull()
+  })
+
+  it('an answer with no number in it is not sent to the model: Carol never promises an hour the customer did not write', async () => {
+    // a model that always finds 9 AM
+    const { services, llm, say } = chat(customer({ state: 'ASK_CALLBACK_TIME' }), { callback_time: { time: '09:00' } })
+    await say('sure, call me on friday') // the offer accepted, with a day in it
+    expect(await say('tomorrow morning')).toBe(REPLIES.ask_callback_time_again({}))
+    expect(await say('in the morning is best')).toBe('Done, Jane! Someone from our team will call you back.')
+    expect(llm.extract).not.toHaveBeenCalled()
+    expect(services.scheduleCallback).toHaveBeenCalledWith(expect.objectContaining({
+      preferred_time: 'any time',
+      notes: 'Callback requested via chat. Customer wrote: "sure, call me on friday / tomorrow morning / in the morning is best"',
+    }))
+  })
+
+  it('what was written for a call back that was refused does not go with a later one', async () => {
+    const refused = chat(customer({ state: 'SCHEDULE_CALLBACK' }))
+    await refused.say('maybe friday')
+    expect(refused.context().callback_said).toBe('maybe friday')
+    await refused.say('no thanks')
+    expect(refused.context().callback_said).toBeNull()
+
+    // and a new offer starts clean, whatever an older session left behind
+    const { services, say } = chat(customer({ state: 'ASK_CALLBACK_TIME', callback_said: 'maybe friday' }))
+    await say('yes')
+    await say('2pm')
+    expect(services.scheduleCallback).toHaveBeenCalledWith(expect.objectContaining({ notes: 'Callback requested via chat. Customer wrote: "2pm"' }))
   })
 
   it('the tries of an earlier call back do not count for the next one', async () => {
@@ -492,6 +539,8 @@ describe('call back', () => {
       client_id: null, phone: '7045551234', preferred_time: '15:00',
     }))
     expect(conversion.mock.calls.filter(([c]) => c.eventName === 'Contact')).toHaveLength(1)
+    expect(alert).toHaveBeenCalledTimes(1) // not while it waited for the phone: once, when it was recorded
+    expect(alert).toHaveBeenCalledWith('callbackRequested', { name: null, phone: '7045551234', time: '15:00', said: '3pm' })
     // A call back needs the number only: no account was looked up, no code texted, the session identifies nobody
     expect(services.findCustomerByPhone).not.toHaveBeenCalled()
     expect(services.sendVerificationCode).not.toHaveBeenCalled()
@@ -543,6 +592,7 @@ describe('call back', () => {
     expect(await say('yes')).toBe(REPLIES.callback_error({}))
     expect(context()).toMatchObject({ state: 'DETECT_INTENT', pending_callback: null })
     expect(conversion).not.toHaveBeenCalled()
+    expect(alert).not.toHaveBeenCalled() // nothing recorded, nothing announced
   })
 })
 
@@ -640,9 +690,9 @@ describe('allergy info', () => {
 
     const PETS = 'two dogs, Rex bites strangers'
     const pets = chat(customer({ state: 'SAVE_PET_INFO' }), { pet_info: { pets: 'Two friendly dogs' } })
-    pets.services.updateLead.mockResolvedValue({ status: 'updated', client_id: 'client-001', updated_fields: ['tem_pets', 'pets_detalhes'] })
+    pets.services.appendPetDetails.mockResolvedValue({ status: 'updated', client_id: 'client-001', updated_fields: ['tem_pets', 'pets_detalhes'] })
     await pets.say(PETS)
-    expect(pets.services.updateLead).toHaveBeenCalledWith('client-001', { tem_pets: 'true', pets_detalhes: PETS })
+    expect(pets.services.appendPetDetails).toHaveBeenCalledWith('client-001', PETS)
     expect(pets.context().pets_info).toBe(PETS)
     expect(pets.llm.extract).not.toHaveBeenCalled()
   })
@@ -725,6 +775,9 @@ describe('an address that was never saved does not stay in the session', () => {
     expect(lead.address ?? null).toBeNull() // createAppointment refuses a client with no address on file
     expect(lead.notes).toContain(UNCOVERED) // the team still sees where the request came from
     expect(context()).toMatchObject({ state: 'DONE', cliente_endereco: null, cliente_zip: null })
+    // The owners are told of the waitlist lead once, and that it is outside the area
+    expect(alert).toHaveBeenCalledTimes(1)
+    expect(alert).toHaveBeenCalledWith('newLead', expect.objectContaining({ name: 'John Smith', phone: '7045551234', source: expect.stringMatching(/fora da área/) }))
   })
 
   it('the area check fails: the address is asked again and not kept', async () => {
@@ -866,7 +919,7 @@ describe('pet and allergy info before there is a client row', () => {
     expect(await say('bleach')).toBe(REPLIES.info_noted({}))
 
     expect(context().pending_lead_info).toEqual({ pets: 'two dogs, friendly', allergy: 'bleach' })
-    expect(services.updateLead).not.toHaveBeenCalled()
+    expect(services.appendPetDetails).not.toHaveBeenCalled()
     expect(services.appendLeadNote).not.toHaveBeenCalled()
   })
 
@@ -874,11 +927,11 @@ describe('pet and allergy info before there is a client row', () => {
     const { services, llm, say, context } = chat(newLead({ pending_lead_info: { pets: 'two dogs, friendly', allergy: 'bleach' } }))
     addresses(llm, { [NEW_ADDRESS]: [NEW_ADDRESS, '29708'] })
     services.createLead.mockResolvedValue({ status: 'created', client_id: 'lead-1', client_name: 'John Smith', message: '' })
-    services.updateLead.mockResolvedValue({ status: 'updated', client_id: 'lead-1', updated_fields: ['tem_pets', 'pets_detalhes'] })
+    services.appendPetDetails.mockResolvedValue({ status: 'updated', client_id: 'lead-1', updated_fields: ['tem_pets', 'pets_detalhes'] })
     services.appendLeadNote.mockResolvedValue({ status: 'updated', client_id: 'lead-1', updated_fields: ['notas'] })
 
     expect(await say(NEW_ADDRESS)).toBe(REPLIES.ask_service_type({}))
-    expect(services.updateLead).toHaveBeenCalledWith('lead-1', { tem_pets: 'true', pets_detalhes: 'two dogs, friendly' })
+    expect(services.appendPetDetails).toHaveBeenCalledWith('lead-1', 'two dogs, friendly')
     expect(services.appendLeadNote).toHaveBeenCalledWith('lead-1', 'Allergy: bleach')
     expect(context()).toMatchObject({ cliente_id: 'lead-1', pending_lead_info: null, pets_info: 'two dogs, friendly', allergy_info: 'bleach' })
   })
@@ -887,7 +940,7 @@ describe('pet and allergy info before there is a client row', () => {
     const { services, llm, say, context } = chat(newLead({ pending_lead_info: { pets: 'a cat', allergy: 'bleach' } }))
     addresses(llm, { [NEW_ADDRESS]: [NEW_ADDRESS, '29708'] })
     services.createLead.mockResolvedValue({ status: 'created', client_id: 'lead-1', client_name: 'John Smith', message: '' })
-    services.updateLead.mockRejectedValue(new Error('network'))
+    services.appendPetDetails.mockRejectedValue(new Error('network'))
     services.appendLeadNote.mockResolvedValue({ status: 'updated', client_id: 'lead-1', updated_fields: ['notas'] })
 
     expect(await say(NEW_ADDRESS)).toBe(REPLIES.ask_service_type({}))
@@ -899,14 +952,14 @@ describe('pet and allergy info before there is a client row', () => {
     addresses(llm, { [UNCOVERED]: [UNCOVERED, '28801'] })
     services.checkZipCoverage.mockResolvedValue({ covered: false, area_name: null, additional_fee: 0 })
     services.createLead.mockResolvedValue({ status: 'created', client_id: 'lead-9', client_name: 'John Smith', message: '' })
-    services.updateLead.mockResolvedValue({ status: 'updated', client_id: 'lead-9', updated_fields: ['tem_pets', 'pets_detalhes'] })
+    services.appendPetDetails.mockResolvedValue({ status: 'updated', client_id: 'lead-9', updated_fields: ['tem_pets', 'pets_detalhes'] })
 
     await say(UNCOVERED)
     expect(context().cliente_id).toBe('lead-9')
     llm.classifyIntent.mockResolvedValue('pet_info')
     await say('by the way I have pets')
     expect(await say('one cat')).toBe(REPLIES.pet_info_saved({}))
-    expect(services.updateLead).toHaveBeenCalledWith('lead-9', { tem_pets: 'true', pets_detalhes: 'one cat' })
+    expect(services.appendPetDetails).toHaveBeenCalledWith('lead-9', 'one cat')
   })
 
   it('a waitlist request for a number that already has an account does not open that account', async () => {
@@ -925,10 +978,10 @@ describe('pet and allergy info before there is a client row', () => {
     addresses(llm, { [UNCOVERED]: [UNCOVERED, '28801'] })
     services.checkZipCoverage.mockResolvedValue({ covered: false, area_name: null, additional_fee: 0 })
     services.createLead.mockResolvedValue({ status: 'created', client_id: 'lead-9', client_name: 'John Smith', message: '' })
-    services.updateLead.mockResolvedValue({ status: 'updated', client_id: 'lead-9', updated_fields: ['tem_pets', 'pets_detalhes'] })
+    services.appendPetDetails.mockResolvedValue({ status: 'updated', client_id: 'lead-9', updated_fields: ['tem_pets', 'pets_detalhes'] })
 
     await say(UNCOVERED)
-    expect(services.updateLead).toHaveBeenCalledWith('lead-9', { tem_pets: 'true', pets_detalhes: 'one cat' })
+    expect(services.appendPetDetails).toHaveBeenCalledWith('lead-9', 'one cat')
     expect(context()).toMatchObject({ cliente_id: 'lead-9', pending_lead_info: null, pets_info: 'one cat' })
   })
 })

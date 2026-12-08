@@ -355,20 +355,21 @@ export function parseDate(text: string, today: string): string | null {
   return null
 }
 
-export type DateProblem = 'format' | 'today' | 'past' | 'sunday' | 'too_far' | 'weekday'
+export type DateProblem = 'format' | 'today' | 'past' | 'closed' | 'too_far' | 'weekday'
 
-/** Why a date cannot be booked, or null when it can. */
+/** Why a date cannot be booked, or null when it can. `closed`: the weekdays (0 = Sunday) the company does not work. */
 export function dateProblem(
   value: string | null | undefined,
   today: string,
   userText: string,
+  closed: number[] = [0],
 ): DateProblem | null {
   if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return 'format'
   const [y, m, d] = value.split('-').map(Number)
   if (!realDate(y, m, d)) return 'format'
   if (value === today) return 'today'
   if (value < today) return 'past'
-  if (weekdayOf(value) === 0) return 'sunday'
+  if (closed.includes(weekdayOf(value))) return 'closed'
   if (value > addDays(today, MAX_DAYS_AHEAD)) return 'too_far'
   const named = weekdaysIn(userText)
   if (named.length > 0 && !named.includes(weekdayOf(value))) return 'weekday'
@@ -380,8 +381,9 @@ export function validDate(
   value: string | null | undefined,
   today: string,
   userText: string,
+  closed?: number[],
 ): string | null {
-  return dateProblem(value, today, userText) === null ? (value as string) : null
+  return dateProblem(value, today, userText, closed) === null ? (value as string) : null
 }
 
 // ═══ TIMES ═══
@@ -507,14 +509,6 @@ export function parseServiceType(text: string): ServiceType | null {
   // "visit" is the loosest word: it loses to any specific service in the same message
   if (found.size === 0 && /\bestimate\b|\bvisit\b|\bevaluation\b/.test(t)) found.add('visit')
   return found.size === 1 ? [...found][0] : null
-}
-
-export function parseChannel(text: string): 'sms' | 'whatsapp' | null {
-  const t = norm(text)
-  const whatsapp = /\bwhats\s?app\b|\bwhats\b|\bwpp\b|\bzap\b/.test(t)
-  const sms = /\bsms\b|\btext(s|ing)?\b|\btexto\b/.test(t)
-  if (whatsapp === sms) return null
-  return whatsapp ? 'whatsapp' : 'sms'
 }
 
 /** '9:00' / '09:00' / '09:00:00' -> '09:00'; anything else (model output like '2pm') -> null. */

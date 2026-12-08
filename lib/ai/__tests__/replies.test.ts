@@ -28,11 +28,9 @@ describe('duration wording', () => {
 })
 
 describe('details', () => {
-  it('callback_scheduled: a time, or the customer words, never a bad time', () => {
+  it('callback_scheduled: a clock time, or none; never a bad time', () => {
     expect(REPLIES.callback_scheduled({ name: null, time: '14:00' })).toBe('Done! Someone from our team will call you around 2:00 PM.')
-    expect(REPLIES.callback_scheduled({ name: null, time: '25:00' })).not.toMatch(/around/)
-    expect(REPLIES.callback_scheduled({ name: null, time: 'after lunch' })).toContain('"after lunch"')
-    // No time was given: none is quoted back as what the customer said
+    expect(REPLIES.callback_scheduled({ name: null, time: '25:00' })).toBe('Done! Someone from our team will call you back.')
     expect(REPLIES.callback_scheduled({ name: 'John Smith', time: ANY_TIME })).toBe('Done, John! Someone from our team will call you back.')
   })
   it('zip_not_covered caps the list at 8', () => {
@@ -81,7 +79,7 @@ Which day works for you?`)
 
   it('done_booking', () => {
     expect(REPLIES.done_booking({ name: 'John Smith', date: '2026-12-14', time: '14:00' })).toBe(
-      "You're all set, John! Your cleaning is booked for Monday, December 14 at 2:00 PM. We'll send you a reminder before the visit.")
+      "You're all set, John! Your visit is booked for Monday, December 14 at 2:00 PM. We'll text you a reminder before the visit.")
   })
 
   it('time_not_available', () => {
@@ -147,7 +145,7 @@ const SAMPLE: { [K in ReplyKey]: Parameters<(typeof REPLIES)[K]>[0] } = {
   confirm_address: { address: '123 Main St, Fort Mill, SC 29708' },
   ask_service_type: {},
   ask_addons: { addons: [{ name: 'Inside oven', description: 'Deep oven clean' }, { name: 'Inside fridge', description: null }], service_type: 'deep' },
-  ask_date: {}, invalid_date: {}, date_is_sunday: {}, date_in_past: {},
+  ask_date: {}, invalid_date: {}, date_closed: { date: '2026-12-13' }, date_in_past: {},
   date_same_day: {}, date_too_far: { days: 90 }, date_weekday_mismatch: { date: '2026-12-10' },
   ask_time: { date: '2026-12-14', slots: ['10:00', '14:00'] },
   invalid_time: { slots: ['10:00', '14:00'] },
@@ -159,7 +157,7 @@ const SAMPLE: { [K in ReplyKey]: Parameters<(typeof REPLIES)[K]>[0] } = {
     name: 'John Smith', phone: '7045551234', address: '123 Main St, Fort Mill, SC 29708',
     service: 'regular', date: '2026-12-14', time: '14:00', duration: 120,
   },
-  booking_correction: {}, booking_cancelled_by_user: {}, ask_preference: {}, ask_preference_again: {},
+  booking_correction: {}, summary_change_address: {}, booking_cancelled_by_user: {},
   done_booking: { name: 'John Smith', ...VISIT },
   no_upcoming_appointments: { name: 'John Smith' },
   show_appointments: { appointments: [{ ...VISIT, service: 'regular' }] },
@@ -201,7 +199,6 @@ describe('every reply', () => {
       zip_many_cities: REPLIES.zip_not_covered({ name: 'John', cities: Array.from({ length: 10 }, (_, i) => `City${i + 1} NC`) }),
       summary_odd_duration: REPLIES.confirm_summary({ ...(SAMPLE.confirm_summary), duration: 140 }),
       summary_no_duration: REPLIES.confirm_summary({ ...(SAMPLE.confirm_summary), duration: 0 }),
-      callback_free_text: REPLIES.callback_scheduled({ name: null, time: 'after lunch' }),
       info_updated_three: REPLIES.info_updated({
         saved: [{ label: 'name', value: 'Jane Roe' }, { label: 'address', value: '9 Oak Ave, Charlotte, NC 28202' }, { label: 'email', value: 'jane@example.com' }],
       }),

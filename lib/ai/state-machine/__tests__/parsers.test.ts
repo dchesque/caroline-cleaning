@@ -1,6 +1,6 @@
 import {
   parseYesNo, parseDate, mentionedWeekday, validDate, parseTime, parseIndex,
-  parseServiceType, parseChannel, parseClockTime, normalizeClock, dateProblem, parseDecline, timeIsUnclear, isNegated,
+  parseServiceType, parseClockTime, normalizeClock, dateProblem, parseDecline, timeIsUnclear, isNegated,
   parseConfirmation, type ConfirmationKind,
 } from '../parsers'
 
@@ -90,7 +90,7 @@ describe('parseTime / parseIndex', () => {
   })
 })
 
-describe('parseServiceType / parseChannel', () => {
+describe('parseServiceType', () => {
   it('service', () => {
     expect(parseServiceType('I need a deep clean before guests')).toBe('deep')
     expect(parseServiceType('moving out next week')).toBe('move_in_out')
@@ -100,11 +100,6 @@ describe('parseServiceType / parseChannel', () => {
     expect(parseServiceType('regular visit')).toBe('regular')
     expect(parseServiceType('deep or regular')).toBeNull()
     expect(parseServiceType('hello')).toBeNull()
-  })
-  it('channel', () => {
-    expect(parseChannel('WhatsApp please')).toBe('whatsapp')
-    expect(parseChannel('text me')).toBe('sms')
-    expect(parseChannel('sms or whatsapp')).toBeNull()
   })
 })
 
@@ -179,7 +174,9 @@ describe('parseDate: one cue, the whole message', () => {
   it('dateProblem says why', () => {
     expect(dateProblem('2026-12-07', T, 'today')).toBe('today')
     expect(dateProblem('2026-12-01', T, '')).toBe('past')
-    expect(dateProblem('2026-12-13', T, '')).toBe('sunday')
+    expect(dateProblem('2026-12-13', T, '')).toBe('closed') // a Sunday, when the settings name no closed day
+    expect(dateProblem('2026-12-12', T, '', [0, 6])).toBe('closed') // a Saturday the company does not work
+    expect(dateProblem('2026-12-13', T, '', [6])).toBeNull() // Sunday open in the settings
     expect(dateProblem('2027-06-01', T, '')).toBe('too_far')
     expect(dateProblem('2026-12-10', T, 'friday')).toBe('weekday')
     expect(dateProblem('2026-12-11', T, 'friday')).toBeNull()

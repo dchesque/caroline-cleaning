@@ -45,8 +45,8 @@ export type CarolState =
   | 'COLLECT_TIME'
   | 'CREATE_BOOKING'
   | 'CONFIRM_SUMMARY'
+  // No longer asked: kept for sessions the old "SMS or WhatsApp?" question left there
   | 'COLLECT_PREFERENCE'
-  | 'UPDATE_PREFERENCE'
   // Cancel flow
   | 'SHOW_APPOINTMENTS'
   | 'SELECT_APPOINTMENT'

@@ -7,9 +7,18 @@ import { isNegated, parseClockTime, parseDecline, parseYesNo } from '../parsers'
 import { ANY_TIME } from '../../replies'
 import { handleDetectIntent } from './customer'
 import { fireServerConversion } from '@/lib/tracking/server'
+import { notifyAdmins } from '@/lib/services/evolutionService'
 
 /** Answers with no time in them before the call back is scheduled without one. */
 const MAX_TIME_TRIES = 2
+
+/**
+ * What the customer wrote about when to call, for the person who calls. Only one HH:MM is kept as the time, so the
+ * day ("Friday at 3pm") and anything that is not a clock time ("tomorrow morning") reach that person only here.
+ */
+const SAID_MAX = 300
+const saidSoFar = (context: SessionContext, message: string): string =>
+  [context.callback_said, message.trim()].filter(Boolean).join(' / ').slice(0, SAID_MAX)
 
 // A refusal of the call back itself, and nothing else in the message: "never mind", "no need, thanks", "I'm good", "no, don't call me"
 const NO_CALL = /^(?:no[\s,]+)?(?:never ?mind|forget it|no need|(?:i.?m|i am) (?:good|fine|ok|okay|all set)|(?:please )?(?:don.?t|do not) call(?: me)?(?: back)?)(?:[\s,]+(?:thanks|thank you|please))?[\s.!]*$/i
@@ -40,7 +49,7 @@ function accepts(message: string): boolean {
 const declined = async (llm: CarolLLM): Promise<HandlerResult> => ({
   nextState: 'DETECT_INTENT',
   response: await llm.generate('anything_else', {}),
-  contextUpdates: { _callback_retries: 0, pending_callback: null },
+  contextUpdates: { _callback_retries: 0, pending_callback: null, callback_said: null },
 })
 
 /**
@@ -50,6 +59,8 @@ const declined = async (llm: CarolLLM): Promise<HandlerResult> => ({
  * answer to the offer ("I just want to book for friday"), so it is read as a new request.
  */
 export const handleAskCallbackTime: StateHandler = async (message, context, services, llm) => {
+  // A call back starts here: nothing written for an earlier one goes with it
+  let said: string | null = null
   if (message.trim() && parseYesNo(message) !== 'yes') {
     // A no is read before any time: "no thanks, I'll call you at 2pm" is not a call back for 2 PM
     if (declines(message) || STARTS_WITH_NO.test(message)) return declined(llm)
@@ -66,18 +77,20 @@ export const handleAskCallbackTime: StateHandler = async (message, context, serv
         }
       }
       // The tries of an earlier call back do not count for this one
-      return handleScheduleCallback(message, { ...context, _callback_retries: 0 }, services, llm)
+      return handleScheduleCallback(message, { ...context, _callback_retries: 0, callback_said: null }, services, llm)
     }
     if (!accepts(message)) {
       if (isNegated(message)) return declined(llm)
       return handleDetectIntent(message, context, services, llm)
     }
+    // An acceptance with more words ("sure, on Friday morning") may already say when
+    said = saidSoFar({ ...context, callback_said: null }, message)
   }
 
   return {
     nextState: 'SCHEDULE_CALLBACK',
     response: await llm.generate('ask_callback_time', {}),
-    contextUpdates: { _callback_retries: 0 },
+    contextUpdates: { _callback_retries: 0, callback_said: said },
   }
 }
 
@@ -93,9 +106,11 @@ export const handleScheduleCallback: StateHandler = async (message, context, ser
 
   // "3pm" / "15:00" by code; the model only for what code cannot read, and its HH:MM is schema-checked
   // The time is a hint for a person ("3 or so", "between 2pm and 4pm"), so no unclear-guard here.
-  // A refusal or a negation with no number in it has no time to find ("not in the morning" is not 9 AM): the model is not asked.
+  // A message with no number in it has no hour to find ("tomorrow morning", "not in the morning" are not 9 AM):
+  // the model is not asked, so Carol never promises an hour the customer did not write. The words go in the note.
   let preferredTime = parseClockTime(message)
-    ?? ((refuses || negated) && !HAS_DIGIT.test(message) ? null : (await llm.extract('callback_time', message))?.time ?? null)
+    ?? (HAS_DIGIT.test(message) ? (await llm.extract('callback_time', message))?.time ?? null : null)
+  const said = saidSoFar(context, message)
 
   if (!preferredTime) {
     if (refuses) return declined(llm) // not a counted try: a refusal is never recorded as "any time"
@@ -106,14 +121,14 @@ export const handleScheduleCallback: StateHandler = async (message, context, ser
       return {
         nextState: 'SCHEDULE_CALLBACK',
         response: await llm.generate('ask_callback_time_again', {}),
-        contextUpdates: { _callback_retries: retries },
+        contextUpdates: { _callback_retries: retries, callback_said: said },
       }
     }
     // Still no time: the customer asked for the call, so it is scheduled and the team picks the time. Never a loop.
     preferredTime = ANY_TIME
   }
 
-  return recordCallback(context, services, llm, preferredTime)
+  return recordCallback(context, services, llm, preferredTime, said)
 }
 
 /**
@@ -125,12 +140,13 @@ export async function recordCallback(
   services: CarolServices,
   llm: CarolLLM,
   preferredTime: string,
+  said = '',
 ): Promise<HandlerResult> {
   if (!context.cliente_telefone) {
     return {
       nextState: 'COLLECT_PHONE',
       response: await llm.generate('callback_need_phone', {}),
-      contextUpdates: { pending_callback: { preferred_time: preferredTime }, _callback_retries: 0, retry_count: 0 },
+      contextUpdates: { pending_callback: { preferred_time: preferredTime, said }, callback_said: null, _callback_retries: 0, retry_count: 0 },
     }
   }
 
@@ -138,7 +154,7 @@ export async function recordCallback(
   const failed = async (): Promise<HandlerResult> => ({
     nextState: 'DETECT_INTENT',
     response: await llm.generate('callback_error', {}),
-    contextUpdates: { pending_callback: null },
+    contextUpdates: { pending_callback: null, callback_said: null },
   })
 
   let result
@@ -147,12 +163,19 @@ export async function recordCallback(
       client_id: context.cliente_id,
       phone: context.cliente_telefone,
       preferred_time: preferredTime,
-      notes: 'Callback requested via chat.',
+      notes: `Callback requested via chat.${said ? ` Customer wrote: "${said}"` : ''}`,
     })
   } catch {
     return failed()
   }
   if (result.status !== 'scheduled') return failed()
+
+  // The reply promises a call: the owners get who to call and when, once per call back recorded.
+  // ANY_TIME is ours, not a time the customer gave. Never awaited, never throws.
+  void notifyAdmins('callbackRequested', {
+    name: context.cliente_nome, phone: context.cliente_telefone, time: preferredTime === ANY_TIME ? null : preferredTime,
+    ...(said ? { said } : {}),
+  })
 
   const response = await llm.generate('callback_scheduled', {
     name: context.cliente_nome,
@@ -180,6 +203,7 @@ export async function recordCallback(
     contextUpdates: {
       _callback_retries: 0,
       pending_callback: null,
+      callback_said: null,
       pending_conversion: {
         eventId: conversion.eventId,
         eventName: conversion.eventName,

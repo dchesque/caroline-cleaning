@@ -131,7 +131,9 @@ export const REPLIES = {
   ask_date: (_: NoData) => 'What date works best for you?',
   invalid_date: (_: NoData) =>
     "I couldn't understand that date. Could you try again, like \"next Friday\" or 12/14?",
-  date_is_sunday: (_: NoData) => "We don't work on Sundays. Could you pick another date?",
+  // The weekday of a date on a day the settings (operating_days) leave out
+  date_closed: (d: { date: string }) =>
+    `We don't work on ${formatDateLong(d.date).split(',')[0]}s. Could you pick another date?`,
   date_in_past: (_: NoData) => 'That date has already passed. Could you pick a future date?',
   date_same_day: (_: NoData) =>
     "I can't book a visit for today. Could you pick a date from tomorrow on?",
@@ -160,10 +162,12 @@ export const REPLIES = {
     "I'm sorry, I can't find any open times right now. Would you like to try a different date?",
   confirm_summary: (d: {
     name: string | null; phone: string; address: string; service: string
-    date: string; time: string; duration: number
+    date: string; time: string; duration: number; addons?: string[]
   }) =>
     `Here's what I have${comma(d.name)}:\n` +
     `• Service: ${serviceName(d.service)}${duration(d.duration) ? ` (about ${duration(d.duration)})` : ''}\n` +
+    // The model picked them from the customer's words: shown so a wrong one can be refused before it is written
+    (d.addons?.length ? `• Add-ons: ${d.addons.join(', ')}\n` : '') +
     `• Date: ${formatDateLong(d.date)}\n` +
     `• Time: ${formatTime12(d.time)}\n` +
     `• Address: ${d.address}\n` +
@@ -171,13 +175,13 @@ export const REPLIES = {
     'Should I book it? (yes / no / change something)',
   booking_correction: (_: NoData) =>
     "No problem, let's pick a new date. What day works for you?",
+  summary_change_address: (_: NoData) =>
+    'No problem. What is the right address, including the ZIP code?',
   booking_cancelled_by_user: (_: NoData) =>
     "No problem, I won't book it. Would you like to pick another date, or is there anything else I can help with?",
-  ask_preference: (_: NoData) =>
-    'Would you like your confirmation by SMS or WhatsApp?',
-  ask_preference_again: (_: NoData) => "Sorry, I didn't get that. SMS or WhatsApp?",
+  // Said in the same reply that books. The only message that follows is the reminder text (the reminders cron)
   done_booking: (d: Named & Visit) =>
-    `You're all set${comma(d.name)}! Your cleaning is booked for ${formatDateLong(d.date)} at ${formatTime12(d.time)}. We'll send you a reminder before the visit.`,
+    `You're all set${comma(d.name)}! Your visit is booked for ${formatDateLong(d.date)} at ${formatTime12(d.time)}. We'll text you a reminder before the visit.`,
 
   // ── Cancel and reschedule ──
   no_upcoming_appointments: (d: Named) =>
@@ -218,10 +222,9 @@ export const REPLIES = {
   callback_error: (_: NoData) =>
     'Sorry, I could not schedule the call back. Could you try again in a moment?',
   callback_scheduled: (d: Named & { time: string }) => {
+    // The time is HH:MM or ANY_TIME; what the customer wrote goes in the call-back note, not in this reply
     const clock = formatTime12(d.time)
-    // ANY_TIME is ours, not the customer's words: it is not quoted back
-    const when = clock ? `around ${clock}` : d.time === ANY_TIME ? 'back' : `back (you said: "${d.time}")`
-    return `Done${comma(d.name)}! Someone from our team will call you ${when}.`
+    return `Done${comma(d.name)}! Someone from our team will call you ${clock ? `around ${clock}` : 'back'}.`
   },
 
   // ── Extra info ──
