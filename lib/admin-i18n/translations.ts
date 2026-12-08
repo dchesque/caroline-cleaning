@@ -1274,6 +1274,8 @@ export const translations = {
                     notifications: 'Notificações'
                 }
             },
+            loadError: 'Não foi possível carregar as configurações. Nada foi alterado.',
+            reloadSettings: 'Recarregar configurações',
         },
         account: {
             title: 'Minha Conta',
@@ -2814,6 +2816,8 @@ export const translations = {
                     notifications: 'Notifications'
                 }
             },
+            loadError: 'Could not load the settings. Nothing was changed.',
+            reloadSettings: 'Reload settings',
         },
         account: {
             title: 'My Account',

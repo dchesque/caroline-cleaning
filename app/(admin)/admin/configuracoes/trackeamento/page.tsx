@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useEffect, useMemo, useCallback } from 'react'
 import { useRouter } from 'next/navigation'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -41,6 +41,7 @@ import {
     Check,
 } from 'lucide-react'
 import { toast } from 'sonner'
+import { SettingsLoadError } from '@/components/admin/settings-load-error'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
 import { getBusinessSettingsByGrupo, saveBusinessSettings, DEFAULT_SETTINGS } from '@/lib/business-config'
 import { ConfigLinkCard } from '@/components/admin/config-link-card'
@@ -137,21 +138,31 @@ export default function TrackeamentoPage() {
         security: { accessTokenWarn: string }
     }
     const router = useRouter()
-    const [isLoading, setIsLoading] = useState(false)
+    const [isLoading, setIsLoading] = useState(true)
+    const [loadFailed, setLoadFailed] = useState(false)
     const [isSaving, setIsSaving] = useState(false)
     const [config, setConfig] = useState<any>(DEFAULT_SETTINGS)
     const [showToken, setShowToken] = useState(false)
     const [copiedDomain, setCopiedDomain] = useState(false)
 
-    useEffect(() => {
-        const loadConfig = async () => {
-            setIsLoading(true)
+    const loadConfig = useCallback(async () => {
+        setIsLoading(true)
+        try {
             const data = await getBusinessSettingsByGrupo('trackeamento')
             setConfig((prev: any) => ({ ...prev, ...data }))
+            setLoadFailed(false)
+        } catch (error) {
+            console.error('Error loading settings:', error)
+            setLoadFailed(true)
+            toast.error(settingsT.loadError)
+        } finally {
             setIsLoading(false)
         }
-        loadConfig()
     }, [])
+
+    useEffect(() => {
+        loadConfig()
+    }, [loadConfig])
 
     const handleSave = async () => {
         setIsSaving(true)
@@ -224,6 +235,10 @@ export default function TrackeamentoPage() {
                 <Loader2 className="w-8 h-8 animate-spin text-brandy-rose-500" />
             </div>
         )
+    }
+
+    if (loadFailed) {
+        return <SettingsLoadError message={settingsT.loadError} retryLabel={settingsT.reloadSettings} onRetry={loadConfig} />
     }
 
     return (

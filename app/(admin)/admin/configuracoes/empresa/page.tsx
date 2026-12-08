@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { useRouter } from 'next/navigation'
 import { createClient } from '@/lib/supabase/client'
 import { Button } from '@/components/ui/button'
@@ -25,6 +25,7 @@ import {
     Map
 } from 'lucide-react'
 import { toast } from 'sonner'
+import { SettingsLoadError } from '@/components/admin/settings-load-error'
 import { cn } from '@/lib/utils'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
 import { getBusinessSettingsByGrupo, saveBusinessSettings, DEFAULT_SETTINGS } from '@/lib/business-config'
@@ -35,7 +36,8 @@ export default function EmpresaConfigPage() {
     const { t } = useAdminI18n()
     const settingsT = t('settings')
     const router = useRouter()
-    const [isLoading, setIsLoading] = useState(false)
+    const [isLoading, setIsLoading] = useState(true)
+    const [loadFailed, setLoadFailed] = useState(false)
     const [isSaving, setIsSaving] = useState(false)
     const [isUploading, setIsUploading] = useState(false)
     const [config, setConfig] = useState<any>(DEFAULT_SETTINGS)
@@ -43,15 +45,24 @@ export default function EmpresaConfigPage() {
     const supabase = createClient()
     const inputClasses = "bg-white border-gray-200 shadow-sm focus:border-brandy-rose-400 focus:ring-brandy-rose-400"
 
-    useEffect(() => {
-        const loadConfig = async () => {
-            setIsLoading(true)
+    const loadConfig = useCallback(async () => {
+        setIsLoading(true)
+        try {
             const data = await getBusinessSettingsByGrupo('empresa')
             setConfig((prev: any) => ({ ...prev, ...data }))
+            setLoadFailed(false)
+        } catch (error) {
+            console.error('Error loading settings:', error)
+            setLoadFailed(true)
+            toast.error(settingsT.loadError)
+        } finally {
             setIsLoading(false)
         }
-        loadConfig()
     }, [])
+
+    useEffect(() => {
+        loadConfig()
+    }, [loadConfig])
 
     const handleSave = async () => {
         setIsSaving(true)
@@ -103,6 +114,10 @@ export default function EmpresaConfigPage() {
                 <Loader2 className="w-8 h-8 animate-spin text-brandy-rose-500" />
             </div>
         )
+    }
+
+    if (loadFailed) {
+        return <SettingsLoadError message={settingsT.loadError} retryLabel={settingsT.reloadSettings} onRetry={loadConfig} />
     }
 
     return (

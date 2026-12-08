@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { useRouter } from 'next/navigation'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -24,6 +24,7 @@ import {
     ShieldCheck
 } from 'lucide-react'
 import { toast } from 'sonner'
+import { SettingsLoadError } from '@/components/admin/settings-load-error'
 import { cn } from '@/lib/utils'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
 import { getBusinessSettingsByGrupo, saveBusinessSettings, DEFAULT_SETTINGS } from '@/lib/business-config'
@@ -33,19 +34,29 @@ export default function SistemaConfigPage() {
     const { t } = useAdminI18n()
     const settingsT = t('settings')
     const router = useRouter()
-    const [isLoading, setIsLoading] = useState(false)
+    const [isLoading, setIsLoading] = useState(true)
+    const [loadFailed, setLoadFailed] = useState(false)
     const [isSaving, setIsSaving] = useState(false)
     const [config, setConfig] = useState<any>(DEFAULT_SETTINGS)
 
-    useEffect(() => {
-        const loadConfig = async () => {
-            setIsLoading(true)
+    const loadConfig = useCallback(async () => {
+        setIsLoading(true)
+        try {
             const data = await getBusinessSettingsByGrupo('sistema')
             setConfig((prev: any) => ({ ...prev, ...data }))
+            setLoadFailed(false)
+        } catch (error) {
+            console.error('Error loading settings:', error)
+            setLoadFailed(true)
+            toast.error(settingsT.loadError)
+        } finally {
             setIsLoading(false)
         }
-        loadConfig()
     }, [])
+
+    useEffect(() => {
+        loadConfig()
+    }, [loadConfig])
 
     const handleSave = async () => {
         setIsSaving(true)
@@ -84,6 +95,10 @@ export default function SistemaConfigPage() {
                 <Loader2 className="w-8 h-8 animate-spin text-brandy-rose-500" />
             </div>
         )
+    }
+
+    if (loadFailed) {
+        return <SettingsLoadError message={settingsT.loadError} retryLabel={settingsT.reloadSettings} onRetry={loadConfig} />
     }
 
     return (
