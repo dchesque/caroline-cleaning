@@ -3,8 +3,9 @@
 import { useState, useEffect } from 'react'
 import { Card, CardContent } from '@/components/ui/card'
 import { Calendar, Users, DollarSign, Star, Loader2, AlertCircle } from 'lucide-react'
-import { startOfDay, endOfDay, startOfWeek, endOfWeek } from 'date-fns'
+import { startOfWeek, endOfWeek } from 'date-fns'
 import { createClient } from '@/lib/supabase/client'
+import { todayNY } from '@/lib/utils'
 import { fetchRevenueTotal } from '@/lib/date-range'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
 
@@ -35,8 +36,7 @@ export function StatsCards() {
         async function fetchStats() {
             try {
                 const today = new Date()
-                const dayStart = startOfDay(today).toISOString()
-                const dayEnd = endOfDay(today).toISOString()
+                const companyDay = todayNY() // `data` is a DATE: the company's day, not the browser's
 
                 // Run all queries in parallel
                 const [
@@ -49,13 +49,11 @@ export function StatsCards() {
                     supabase
                         .from('agendamentos')
                         .select('*', { count: 'exact', head: true })
-                        .gte('data', dayStart)
-                        .lte('data', dayEnd),
+                        .eq('data', companyDay),
                     supabase
                         .from('agendamentos')
                         .select('*', { count: 'exact', head: true })
-                        .gte('data', dayStart)
-                        .lte('data', dayEnd)
+                        .eq('data', companyDay)
                         .eq('status', 'confirmado'),
                     supabase
                         .from('clientes')

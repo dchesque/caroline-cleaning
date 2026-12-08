@@ -41,16 +41,17 @@ jest.mock('@/lib/supabase/server', () => ({
           tpl = v; return q
         },
         filter: (_c: string, _o: string, v: string) => { id = v; return q },
-        maybeSingle: async () =>
+        limit: async () =>
           failLookup
             ? { data: null, error: { message: 'boom' } }
-            : { data: notificacoes.find((n) => n.template === tpl && String(n.dados.appointment_id) === id) ?? null, error: null },
+            : { data: notificacoes.filter((n) => n.template === tpl && String(n.dados.appointment_id) === id), error: null },
         insert: (row: any) => {
           const r = { ...row, id: ++seq }
           const ins: any = {
             select: () => ins,
             single: async () => {
-              if (failInsert) return { data: null, error: { message: 'boom' } }
+              // destinatario is NOT NULL in the table
+              if (failInsert || !row.destinatario) return { data: null, error: { message: 'boom' } }
               notificacoes.push(r)
               return { data: { id: r.id }, error: null }
             },
@@ -126,6 +127,22 @@ describe('cron reminders route', () => {
     expect(notificacoes.map((n) => n.template).sort()).toEqual(['owner_reminder', 'visit_reminder'])
     await call()
     expect(mockSendSMS).toHaveBeenCalledTimes(2)
+  })
+  it('two claim rows for the same visit: counted as already sent, nothing goes out', async () => {
+    visits = [visit()]
+    const row = (template: string) => ({ id: ++seq, template, dados: { appointment_id: 1 } })
+    notificacoes = [row('owner_reminder'), row('owner_reminder'), row('visit_reminder'), row('visit_reminder')]
+    const body = await (await call()).json()
+    expect(mockSendSMS).not.toHaveBeenCalled()
+    expect(body.stats).toMatchObject({ skipped: 2, lookup_failed: 0 })
+  })
+  it('owner phone not set: the owner reminder is skipped without a failed claim; the customer is still reminded', async () => {
+    delete process.env.OWNER_PHONE_NUMBER
+    visits = [visit()]
+    const body = await (await call()).json()
+    expect(body.stats).toMatchObject({ sent_to_owner: 0, sent_to_client: 1, claim_failed: 0 })
+    expect(mockSendSMS).toHaveBeenCalledTimes(1)
+    expect(notificacoes.map((n) => n.template)).toEqual(['visit_reminder'])
   })
   it('insert fails: no SMS is sent and it is counted', async () => {
     visits = [visit()]

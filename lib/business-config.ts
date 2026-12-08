@@ -558,6 +558,10 @@ const CONFIG_METADATA: Record<string, { grupo: string; categoria: string }> = {
 
 const REVERSE_KEY_MAP: Record<string, string> = Object.entries(KEY_MAP).reduce((acc, [k, v]) => ({ ...acc, [v]: k }), {});
 
+// A row stored under an app-key name that is saved under another chave (e.g. 'booking_buffer_minutes', whose
+// real row is 'buffer_deslocamento') is an orphan: read as that key it would override the real row by row order.
+const isOrphanRow = (chave: string) => !!KEY_MAP[chave] && KEY_MAP[chave] !== chave;
+
 /** Converts a stored value to the type of its default; anything else comes back as it came. */
 export function parseValue(value: unknown, defaultValue: unknown): unknown {
     if (typeof value !== 'string') return value;
@@ -580,6 +584,7 @@ export function mapDbToSettings(rows: any[]): BusinessSettings {
     const settings: any = { ...DEFAULT_SETTINGS };
 
     rows.forEach(row => {
+        if (isOrphanRow(row.chave)) return;
         const key = REVERSE_KEY_MAP[row.chave] || row.chave;
         const parsedValue = parseValue(row.valor, (DEFAULT_SETTINGS as any)[key]);
         settings[key] = parsedValue;
@@ -622,6 +627,7 @@ export async function getBusinessSettingsByGrupo(grupo: string): Promise<Partial
 
     const settings: any = {};
     data.forEach(row => {
+        if (isOrphanRow(row.chave)) return;
         const key = REVERSE_KEY_MAP[row.chave] || row.chave;
         settings[key] = parseValue(row.valor, (DEFAULT_SETTINGS as any)[key]);
     });

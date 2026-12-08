@@ -63,21 +63,22 @@ export async function GET(request: NextRequest) {
             appt: { id: unknown },
             template: 'owner_reminder' | 'visit_reminder',
             canal: 'whatsapp' | 'sms',
-            destinatario: string | undefined,
+            destinatario: string,
             send: () => Promise<{ success?: boolean }>
         ): Promise<boolean> => {
+            // limit(1), not maybeSingle(): two rows for one visit must read as "already sent", not as an error
             const { data: existing, error: lookupError } = await supabase
                 .from('notificacoes')
                 .select('id')
                 .eq('template', template)
                 .filter('dados->>appointment_id', 'eq', String(appt.id))
-                .maybeSingle();
+                .limit(1);
             if (lookupError) {
                 stats.lookup_failed++;
                 logger.error('[cron/reminders] Duplicate lookup failed', { appointmentId: appt.id, template, error: lookupError.message });
                 return false;
             }
-            if (existing) {
+            if (existing?.[0]) {
                 stats.skipped++;
                 return false;
             }
@@ -121,11 +122,15 @@ export async function GET(request: NextRequest) {
             return false;
         };
 
+        // Without it the claim insert would fail on NOT NULL at every run: skip the owner, still remind the customers.
+        const ownerPhone = process.env.OWNER_PHONE_NUMBER;
+        if (!ownerPhone) logger.warn('[cron/reminders] OWNER_PHONE_NUMBER not set: owner reminders skipped');
+
         for (const appt of appointments) {
             const time = appt.horario_inicio.substring(0, 5);
 
             // 3. Proprietário (WhatsApp)
-            if (await deliver(appt, 'owner_reminder', 'whatsapp', process.env.OWNER_PHONE_NUMBER, () =>
+            if (ownerPhone && await deliver(appt, 'owner_reminder', 'whatsapp', ownerPhone, () =>
                 notifyOwner('owner_reminder', {
                     name: appt.clientes?.nome,
                     service: appt.tipo,

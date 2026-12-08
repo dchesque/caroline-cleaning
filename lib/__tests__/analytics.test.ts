@@ -11,10 +11,14 @@ function fakeClient(tables: Record<string, Result>) {
     from: (table: string) => {
       const log: Call[] = []
       ;(calls[table] = calls[table] ?? []).push(log)
+      let start = 0 // like the server, a range past the last row is an empty page
       const chain: any = new Proxy({}, {
         get: (_t, prop: string) => {
-          if (prop === 'then') return (res: (r: Result) => unknown) => res(tables[table])
-          return (...args: unknown[]) => { log.push([prop, ...args]); return chain }
+          if (prop === 'then') return (res: (r: Result) => unknown) => {
+            const result = tables[table]
+            return res(Array.isArray(result.data) ? { ...result, data: result.data.slice(start) } : result)
+          }
+          return (...args: unknown[]) => { if (prop === 'range') start = args[0] as number; log.push([prop, ...args]); return chain }
         },
       })
       return chain
@@ -95,15 +99,26 @@ describe('sumByDay', () => {
 })
 
 describe('fetchAll', () => {
-  it('reads pages of 1000 until a short page', async () => {
-    const sizes = [1000, 1000, 200]
+  it('reads pages of 1000 until an empty page', async () => {
+    const sizes = [1000, 1000, 200, 0]
     const ranges: Array<[number, number]> = []
     const rows = await fetchAll<number>(async (from, to) => {
       ranges.push([from, to])
       return { data: Array(sizes[ranges.length - 1]).fill(1), error: null }
     })
     expect(rows).toHaveLength(2200)
-    expect(ranges).toEqual([[0, 999], [1000, 1999], [2000, 2999]])
+    expect(ranges).toEqual([[0, 999], [1000, 1999], [2000, 2999], [2200, 3199]])
+  })
+
+  it('a short page is not the end: the server may cap rows below the page size', async () => {
+    const sizes = [400, 400, 150, 0]
+    const ranges: Array<[number, number]> = []
+    const rows = await fetchAll<number>(async (from, to) => {
+      ranges.push([from, to])
+      return { data: Array(sizes[ranges.length - 1]).fill(1), error: null }
+    })
+    expect(rows).toHaveLength(950)
+    expect(ranges).toEqual([[0, 999], [400, 1399], [800, 1799], [950, 1949]])
   })
 
   it('throws on the first error', async () => {

@@ -37,6 +37,7 @@ import {
 } from 'lucide-react'
 import { format, startOfMonth, endOfMonth, parseISO } from 'date-fns'
 import { toast } from 'sonner'
+import { todayNY } from '@/lib/utils'
 import { TransactionForm } from '@/components/financeiro/transaction-form'
 
 const STATUS_COLORS: Record<string, string> = {
@@ -97,7 +98,7 @@ export function TabFinanceiro({ clientId }: TabFinanceiroProps) {
 
         // Se for pago, define a data de pagamento
         if (newStatus === 'pago') {
-            updates.data_pagamento = format(new Date(), 'yyyy-MM-dd')
+            updates.data_pagamento = todayNY()
         }
         // Se for revertido de pago para outra coisa, limpa a data
         else {

@@ -113,8 +113,8 @@ export default function PaginaInicialConfigPage() {
         setIsSaving(true)
         savingRef.current = true
         try {
-            // removed fields keep their stored values: leave them out of what is saved
-            const { ai_avatar, testimonials_subtitle, ...toSave } = config
+            // fields with no input on this screen keep their stored values: leave them out of what is saved
+            const { ai_avatar, testimonials_subtitle, chat_position, hero_image, services_cta_text, ...toSave } = config
             await saveBusinessSettings(toSave, 'pagina_inicial')
             // saved: previous files (and uploads that were replaced) are no longer used
             const previous = { ...savedImagesRef.current }

@@ -37,6 +37,12 @@ describe('mapDbToSettings', () => {
     it('keeps a numeric-looking phone as a string', () => {
         expect(mapDbToSettings([{ chave: 'empresa_telefone', valor: '8037921351' }]).business_phone).toBe('8037921351')
     })
+    it('ignores the orphan row stored under an aliased app-key name, whatever the row order', () => {
+        const real = { chave: 'buffer_deslocamento', valor: '45' }
+        const orphan = { chave: 'booking_buffer_minutes', valor: '30' }
+        expect(mapDbToSettings([real, orphan]).booking_buffer_minutes).toBe(45)
+        expect(mapDbToSettings([orphan, real]).booking_buffer_minutes).toBe(45)
+    })
 })
 
 describe('getBusinessSettingsByGrupo', () => {
@@ -49,7 +55,7 @@ describe('getBusinessSettingsByGrupo', () => {
         await expect(getBusinessSettingsByGrupo('empresa')).resolves.toEqual({})
     })
     it('parses rows with the default type', async () => {
-        mockEq.mockResolvedValueOnce({ data: [{ chave: 'horario_inicio', valor: '"09:00"' }, { chave: 'booking_buffer_minutes', valor: '20' }], error: null })
+        mockEq.mockResolvedValueOnce({ data: [{ chave: 'horario_inicio', valor: '"09:00"' }, { chave: 'buffer_deslocamento', valor: '20' }, { chave: 'booking_buffer_minutes', valor: '30' }], error: null })
         const r = await getBusinessSettingsByGrupo('sistema')
         expect(r.operating_start).toBe('09:00')
         expect(r.booking_buffer_minutes).toBe(20)
