@@ -387,11 +387,15 @@ export async function TabInfo({ client }: TabInfoProps) {
                                 <div className="mt-4">
                                     <p className="text-sm font-medium mb-2">Serviços Adicionais:</p>
                                     <div className="flex flex-wrap gap-2">
-                                        {addonsSelecionados.map((codigo: string) => (
-                                            <Badge key={codigo} className="bg-[#C48B7F]">
-                                                {addonsMap[codigo] || codigo}
-                                            </Badge>
-                                        ))}
+                                        {/* a quantity of 2 is stored as the same code twice: one badge with its count */}
+                                        {[...new Set<string>(addonsSelecionados)].map((codigo) => {
+                                            const quantity = addonsSelecionados.filter((c: string) => c === codigo).length
+                                            return (
+                                                <Badge key={codigo} className="bg-[#C48B7F]">
+                                                    {addonsMap[codigo] || codigo}{quantity > 1 ? ` ×${quantity}` : ''}
+                                                </Badge>
+                                            )
+                                        })}
                                     </div>
                                 </div>
                             )}
