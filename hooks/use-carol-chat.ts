@@ -21,6 +21,13 @@ interface UseCarolChatReturn {
 }
 
 const CAROL_SESSION_KEY = 'chat_session_carol'
+const SEND_FAILED = 'Something went wrong. Please try again.'
+
+/** A refused request: the route's own sentence, or the fixed one when the body is not JSON (a proxy's 502 page). */
+export async function refusalTextForTest(response: { json: () => Promise<unknown> }): Promise<string> {
+    const body = await response.json().catch(() => null) as { error?: unknown } | null
+    return typeof body?.error === 'string' && body.error ? body.error : SEND_FAILED
+}
 
 export function useCarolChat(): UseCarolChatReturn {
     const [messages, setMessages] = useState<ChatMessage[]>([])
@@ -88,6 +95,8 @@ export function useCarolChat(): UseCarolChatReturn {
 
         setMessages(prev => [...prev, userMessage])
 
+        // What the customer reads if this fails: never the text of a network or parser error
+        let failure = SEND_FAILED
         try {
             // Chamar API
             const response = await fetch('/api/chat', {
@@ -101,8 +110,8 @@ export function useCarolChat(): UseCarolChatReturn {
             })
 
             if (!response.ok) {
-                const errorData = await response.json()
-                throw new Error(errorData.error || 'Failed to send message')
+                failure = await refusalTextForTest(response)
+                throw new Error(`chat request refused: ${response.status}`)
             }
 
             const data: ChatResponse = await response.json()
@@ -150,7 +159,7 @@ export function useCarolChat(): UseCarolChatReturn {
                     : m
             ))
 
-            setError(err instanceof Error ? err.message : 'Failed to send message')
+            setError(failure)
         } finally {
             setIsLoading(false)
         }
