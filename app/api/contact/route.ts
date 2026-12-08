@@ -30,6 +30,34 @@ export async function POST(request: NextRequest) {
         const userAgent = request.headers.get('user-agent') || null
         const ipAddress = ip !== 'unknown' ? hashData(ip).substring(0, 16) : null
 
+        // Same phone with a lead still open (not handled yet): add the message to that lead.
+        // No second card, alert or Lead conversion for the same person. A failed lookup saves a new lead.
+        const { data: open } = await supabase
+            .from('contact_leads')
+            .select('id, mensagem')
+            .eq('telefone', telefone)
+            .eq('status', 'novo')
+            .is('deleted_at', null)
+            .order('created_at', { ascending: false })
+            .limit(1)
+            .maybeSingle()
+        if (open) {
+            const added = mensagem?.trim()
+            if (added && !open.mensagem?.includes(added)) {
+                const { error: updateError } = await supabase
+                    .from('contact_leads')
+                    .update({ mensagem: [open.mensagem, added].filter(Boolean).join('\n') })
+                    .eq('id', open.id)
+                if (updateError) logger.error('Error updating contact', { error: updateError.message })
+            }
+            return NextResponse.json({
+                success: true,
+                message: 'Message received! We will get back to you shortly.',
+                id: open.id,
+                conversion: null,
+            })
+        }
+
         const { data, error } = await supabase
             .from('contact_leads')
             .insert({
