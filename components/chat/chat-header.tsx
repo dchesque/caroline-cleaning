@@ -27,11 +27,11 @@ export function ChatHeader({ onClose, onMinimize }: ChatHeaderProps) {
             </div>
             <div className="flex items-center gap-1">
                 {onMinimize && (
-                    <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground" onClick={onMinimize}>
+                    <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground" onClick={onMinimize} aria-label="Minimize chat">
                         <Minimize2 className="w-4 h-4" />
                     </Button>
                 )}
-                <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground" onClick={onClose}>
+                <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground" onClick={onClose} aria-label="Close chat">
                     <X className="w-4 h-4" />
                 </Button>
             </div>

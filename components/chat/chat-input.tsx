@@ -42,6 +42,7 @@ export function ChatInput({ onSend, isLoading }: ChatInputProps) {
                 />
                 <Button
                     type="submit"
+                    aria-label="Send message"
                     size="icon"
                     disabled={!input.trim() || isLoading}
                     className="h-11 w-11 shrink-0 bg-brandy-rose-500 hover:bg-brandy-rose-600 text-white rounded-md transition-all"

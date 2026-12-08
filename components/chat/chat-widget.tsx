@@ -168,6 +168,7 @@ export function ChatWidget({ mode = 'full' }: { mode?: ChatMode } = {}) {
                 <Button
                     size="icon"
                     onClick={() => handleToggleChat()}
+                    aria-label="Open chat"
                     className={cn(
                         "h-14 w-14 rounded-full shadow-lg bg-brandy-rose-500 hover:bg-brandy-rose-600 text-white transition-transform duration-300",
                         isOpen ? "rotate-90 scale-0 opacity-0" : "rotate-0 scale-100 opacity-100"

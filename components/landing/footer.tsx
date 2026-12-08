@@ -42,17 +42,17 @@ export async function Footer() {
                         </p>
                         <div className="flex gap-4">
                             {config.social_facebook && (
-                                <a href={config.social_facebook} className="hover:text-white transition-colors" target="_blank" rel="noopener noreferrer">
+                                <a href={config.social_facebook} aria-label="Facebook" className="hover:text-white transition-colors" target="_blank" rel="noopener noreferrer">
                                     <Facebook className="w-5 h-5" />
                                 </a>
                             )}
                             {config.social_instagram && (
-                                <a href={config.social_instagram} className="hover:text-white transition-colors" target="_blank" rel="noopener noreferrer">
+                                <a href={config.social_instagram} aria-label="Instagram" className="hover:text-white transition-colors" target="_blank" rel="noopener noreferrer">
                                     <Instagram className="w-5 h-5" />
                                 </a>
                             )}
                             {config.social_twitter && (
-                                <a href={config.social_twitter} className="hover:text-white transition-colors" target="_blank" rel="noopener noreferrer">
+                                <a href={config.social_twitter} aria-label="Twitter" className="hover:text-white transition-colors" target="_blank" rel="noopener noreferrer">
                                     <Twitter className="w-5 h-5" />
                                 </a>
                             )}

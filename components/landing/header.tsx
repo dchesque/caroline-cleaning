@@ -156,6 +156,7 @@ export function Header() {
                     {/* Mobile Menu Button */}
                     <button
                         className="lg:hidden p-2 text-foreground"
+                        aria-label={isMobileMenuOpen ? "Close menu" : "Open menu"}
                         onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
                     >
                         {isMobileMenuOpen ? (
