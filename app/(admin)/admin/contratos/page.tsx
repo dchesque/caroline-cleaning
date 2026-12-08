@@ -31,7 +31,6 @@ import {
     Clock,
     XCircle,
     Eye,
-    Download,
     MoreHorizontal,
     Send
 } from 'lucide-react'
@@ -63,7 +62,6 @@ interface ContractRow {
     valor_acordado: number
     desconto_percentual?: number | null
     frequencia: string
-    documento_url?: string | null
     clientes?: { nome?: string } | null
 }
 
@@ -317,12 +315,6 @@ export default function ContratosPage() {
                                                                     <Send className="w-4 h-4 mr-2 text-brandy-rose-600" />
                                                                     Enviar p/ Assinar
                                                                 </Link>
-                                                            </DropdownMenuItem>
-                                                        )}
-                                                        {contract.documento_url && (
-                                                            <DropdownMenuItem>
-                                                                <Download className="w-4 h-4 mr-2" />
-                                                                {contractsT.table.downloadPdf || 'Download PDF'}
                                                             </DropdownMenuItem>
                                                         )}
                                                     </DropdownMenuContent>

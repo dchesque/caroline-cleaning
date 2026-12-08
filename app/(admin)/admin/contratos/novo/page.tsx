@@ -182,7 +182,7 @@ Property Address: ${selectedCliente ? (selectedCliente.endereco_completo || '___
         }
     }, [searchTerm, supabase])
 
-    const handleSave = async (enviar: boolean = false) => {
+    const handleSave = async () => {
         if (!selectedCliente) {
             toast.error('Selecione um cliente')
             return
@@ -220,7 +220,7 @@ Property Address: ${selectedCliente ? (selectedCliente.endereco_completo || '___
                     data_inicio: formData.data_inicio,
                     data_fim: formData.data_fim || null,
                     renovacao_automatica: formData.renovacao_automatica,
-                    status: enviar ? 'enviado' : 'pendente',
+                    status: 'pendente',
                     documento_corpo: contractBody, // Salva o texto do contrato
                 })
                 .select()
@@ -298,7 +298,7 @@ Property Address: ${selectedCliente ? (selectedCliente.endereco_completo || '___
                 }
             }
 
-            toast.success(enviar ? 'Contrato criado e enviado!' : 'Contrato salvo como rascunho!')
+            toast.success('Contrato salvo como rascunho!')
             router.push(`/admin/contratos/${contrato.id}`)
 
         } catch (error) {
@@ -595,7 +595,7 @@ Property Address: ${selectedCliente ? (selectedCliente.endereco_completo || '___
                     <div className="space-y-4 pt-4 border-t">
                         <Button
                             className="w-full gap-2 h-12 text-base"
-                            onClick={() => handleSave(false)}
+                            onClick={() => handleSave()}
                             disabled={isSaving || !selectedCliente}
                         >
                             {isSaving ? <Loader2 className="w-5 h-5 mr-2 animate-spin" /> : <Save className="w-5 h-5 mr-2" />}

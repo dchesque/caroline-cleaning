@@ -76,7 +76,6 @@ const TIPO_LABELS: Record<string, string> = {
 
 interface TabAgendamentosProps {
     clientId: string
-    clientName?: string
 }
 
 // valor_final is a generated column; fall back to the form's formula for rows that lack it
