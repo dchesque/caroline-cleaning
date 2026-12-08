@@ -78,6 +78,11 @@ function LeadDetailModalBody({ lead, open, onOpenChange, onLeadUpdated, onConver
 
   if (!lead) return null
 
+  // The chat asks for the street address; it is on the clientes row (select '*'), not in the row type
+  const address = lead.source === 'chat'
+    ? (lead.original_record as { endereco_completo?: string | null }).endereco_completo
+    : null
+
   const getStatusLabel = (status: string) => {
     return leadsT.status?.[status as keyof typeof leadsT.status] || status
   }
@@ -240,10 +245,16 @@ function LeadDetailModalBody({ lead, open, onOpenChange, onLeadUpdated, onConver
                   {formatPhone(lead.telefone)}
                 </a>
               </div>
-              {lead.cidade && (
+              {address && (
                 <div className="flex items-center gap-2 text-sm">
                   <MapPin className="w-4 h-4 text-muted-foreground" />
-                  {lead.cidade}
+                  {address}
+                </div>
+              )}
+              {lead.location_display !== '—' && (
+                <div className="flex items-center gap-2 text-sm">
+                  <MapPin className="w-4 h-4 text-muted-foreground" />
+                  {lead.location_display}
                 </div>
               )}
             </div>
