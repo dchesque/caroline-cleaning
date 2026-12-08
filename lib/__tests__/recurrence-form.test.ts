@@ -225,3 +225,27 @@ describe('isServiceTypeRefused', () => {
     expect(isServiceTypeRefused(null)).toBe(false)
   })
 })
+
+describe('recurrenceChange: duracao_minutos', () => {
+  const minutes = { regular: 180, deep: 300 }
+  const deep = { ...base, diasServicos: [{ dia: 'monday', servico: 'deep' }] }
+
+  it('a new row carries the duration of its service (the generator reads rec.duracao_minutos || 180)', () => {
+    expect(recurrenceChange(null, deep, '2026-12-07', minutes)).toMatchObject({ tipo_servico: 'deep', duracao_minutos: 300 })
+  })
+  it('with two services, the longer one: the single duration of the row never ends a visit early', () => {
+    const days = [{ dia: 'monday', servico: 'regular' }, { dia: 'friday', servico: 'deep' }]
+    expect(recurrenceChange(null, { ...base, diasServicos: days }, '2026-12-07', minutes)).toMatchObject({ duracao_minutos: 300 })
+  })
+  it('a stored row gets the new duration when the service changes', () => {
+    expect(recurrenceChange(base, deep, '2026-12-07', minutes)).toMatchObject({ tipo_servico: 'deep', duracao_minutos: 300 })
+  })
+  it('a stored row keeps its duration when only the weekday, time or price changes', () => {
+    const moved = { ...base, horario: '14:30', valor: '175', diasServicos: [{ dia: 'wednesday', servico: 'regular' }] }
+    expect(recurrenceChange(base, moved, '2026-12-07', minutes)).not.toHaveProperty('duracao_minutos')
+  })
+  it('a service with no known duration writes none (the column default stays)', () => {
+    expect(recurrenceChange(null, { ...base, diasServicos: [{ dia: 'monday', servico: 'new_code' }] }, '2026-12-07', minutes)).not.toHaveProperty('duracao_minutos')
+    expect(recurrenceChange(null, deep, '2026-12-07')).not.toHaveProperty('duracao_minutos')
+  })
+})

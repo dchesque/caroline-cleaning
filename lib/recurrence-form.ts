@@ -75,9 +75,22 @@ const daysKey = (days: DayService[]) => JSON.stringify(days.map((d) => [d.dia, d
  *   (the column default is CURRENT_DATE, which is UTC);
  * - stored row and one-time: `{ ativo: false }` (visits already generated stay);
  * - stored row and a recurrence: only the columns whose form value differs from what was loaded; null when none.
+ *
+ * `serviceMinutes` (service code -> `servicos_tipos.duracao_base_minutos`) gives `duracao_minutos`, which the visit
+ * generator reads: written for a new row, and for a stored row only when its services change (a duration set
+ * elsewhere, e.g. with add-on minutes by the Agenda form, is not overwritten by a weekday or price change).
  */
-export function recurrenceChange(stored: RecurrenceForm | null, form: RecurrenceForm, today: string = todayNY()): Record<string, unknown> | null {
+export function recurrenceChange(
+  stored: RecurrenceForm | null,
+  form: RecurrenceForm,
+  today: string = todayNY(),
+  serviceMinutes: Record<string, number> = {},
+): Record<string, unknown> | null {
   if (form.frequencia === 'one_time') return stored ? { ativo: false } : null
+
+  // The row has one duration for every weekday: the longest of its services, so no visit ends early. 0 = not known.
+  const minutes = (days: DayService[]) => Math.max(0, ...days.map((d) => serviceMinutes[d.servico] || 0))
+  const duration = minutes(form.diasServicos)
 
   const dayColumns = {
     dia_preferido: form.diasServicos[0]?.dia || 'monday',
@@ -88,7 +101,7 @@ export function recurrenceChange(stored: RecurrenceForm | null, form: Recurrence
   const horario = `${form.horario}:00`
   const valor = parseCurrency(form.valor)
   if (!stored) {
-    return { frequencia: form.frequencia, horario, valor, ...dayColumns, addons_selecionados: form.addonsSelecionados, ativo: true, data_inicio: today }
+    return { frequencia: form.frequencia, horario, valor, ...dayColumns, ...(duration ? { duracao_minutos: duration } : {}), addons_selecionados: form.addonsSelecionados, ativo: true, data_inicio: today }
   }
 
   const out: Record<string, unknown> = {}
@@ -96,6 +109,7 @@ export function recurrenceChange(stored: RecurrenceForm | null, form: Recurrence
   if (stored.horario !== form.horario) out.horario = horario
   if (parseCurrency(stored.valor) !== valor) out.valor = valor
   if (daysKey(stored.diasServicos) !== daysKey(form.diasServicos)) Object.assign(out, dayColumns)
+  if (duration && duration !== minutes(stored.diasServicos)) out.duracao_minutos = duration
   if (JSON.stringify(stored.addonsSelecionados) !== JSON.stringify(form.addonsSelecionados)) out.addons_selecionados = form.addonsSelecionados
   return Object.keys(out).length > 0 ? out : null
 }

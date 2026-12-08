@@ -37,6 +37,7 @@ interface ServicoTipo {
     codigo: string
     nome: string
     ativo: boolean
+    duracao_base_minutos: number | null
 }
 
 interface Addon {
@@ -145,7 +146,7 @@ export function ClientModal({ open, onOpenChange, onSuccess }: ClientModalProps)
 
             try {
                 const [servicosRes, addonsRes] = await Promise.all([
-                    supabase.from('servicos_tipos').select('id, codigo, nome, ativo').eq('ativo', true).order('ordem'),
+                    supabase.from('servicos_tipos').select('id, codigo, nome, ativo, duracao_base_minutos').eq('ativo', true).order('ordem'),
                     supabase.from('addons').select('id, codigo, nome, preco, ativo').eq('ativo', true).order('ordem')
                 ])
 
@@ -354,7 +355,8 @@ export function ClientModal({ open, onOpenChange, onSuccess }: ClientModalProps)
             // Se for One Time, talvez não precise de reccorencia, mas o sistema pode depender dela.
             // Vamos seguir a lógica: se One Time, não cria recorrência ativa.
 
-            const recurrence = recurrenceChange(null, formData) // null for a one-time customer
+            // null for a one-time customer; the duration comes from the service chosen (Services screen)
+            const recurrence = recurrenceChange(null, formData, undefined, Object.fromEntries(servicosDisponiveis.map((s) => [s.codigo, s.duracao_base_minutos ?? 0])))
             if (recurrence) {
                 const { error: recurrenceError } = await supabase
                     .from('recorrencias')

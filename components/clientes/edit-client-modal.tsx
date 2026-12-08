@@ -44,6 +44,7 @@ interface ServicoTipo {
     codigo: string
     nome: string
     ativo: boolean
+    duracao_base_minutos: number | null
 }
 
 interface Addon {
@@ -150,7 +151,7 @@ export function EditClientModal({ open, onOpenChange, clientId, onSuccess }: Edi
             try {
                 // 1. Load Metadata
                 const [servicosRes, addonsRes] = await Promise.all([
-                    supabase.from('servicos_tipos').select('id, codigo, nome, ativo').eq('ativo', true).order('ordem'),
+                    supabase.from('servicos_tipos').select('id, codigo, nome, ativo, duracao_base_minutos').eq('ativo', true).order('ordem'),
                     supabase.from('addons').select('id, codigo, nome, preco, ativo').eq('ativo', true).order('ordem')
                 ])
 
@@ -311,7 +312,7 @@ export function EditClientModal({ open, onOpenChange, clientId, onSuccess }: Edi
             }
         }
         // The recurrence write: only what changed; null means no write; one-time deactivates the stored row.
-        const change = untouched ? null : recurrenceChange(loadedRecurrence?.form ?? null, formData)
+        const change = untouched ? null : recurrenceChange(loadedRecurrence?.form ?? null, formData, undefined, Object.fromEntries(servicosDisponiveis.map((s) => [s.codigo, s.duracao_base_minutos ?? 0])))
         setIsSaving(true)
         try {
             // Read first: a failed read or a recurrence that changed since the modal opened stops everything, so no second active row is made.
