@@ -1,4 +1,4 @@
-import { readRecurrenceActivation, recurrenceActivation, recurrenceChange, recurrenceFormFromRow, recurrenceInputError, type RecurrenceForm } from '../recurrence-form'
+import { readInactiveRecurrences, recurrenceActivation, recurrenceChange, recurrenceFormFromRow, recurrenceInputError, type RecurrenceForm } from '../recurrence-form'
 
 const base: RecurrenceForm = {
   frequencia: 'weekly',
@@ -98,19 +98,73 @@ describe('recurrenceFormFromRow', () => {
 })
 
 describe('recurrenceActivation', () => {
-  it.each([
-    // inactive row, visit ahead, outcome
-    [null, false, 'insert'],
-    [null, true, 'insert'],
-    [undefined, false, 'insert'],
-    ['rec-1', true, 'reuse'],
-    ['rec-1', false, 'reuse_reset'],
-  ] as const)('inactive row %s, visit ahead %s: %s', (inactiveId, hasFutureVisit, outcome) => {
-    expect(recurrenceActivation(inactiveId, hasFutureVisit)).toBe(outcome)
+  const older = { id: 'rec-old', ultimo_agendamento: '2027-01-04' }
+  const newest = { id: 'rec-new', ultimo_agendamento: '2027-01-11' }
+  // what each screen gives a new row
+  const modalRow = recurrenceChange(null, base, '2026-12-07')!
+  const contractRow = { frequencia: 'biweekly', dia_preferido: 'thursday', horario: '09:00', tipo_servico: 'deep', valor: 180, data_inicio: '2027-02-01', ativo: true }
+  const agendaRow = { ...contractRow, duracao_minutos: 240, data_inicio: '2026-12-17', ultimo_agendamento: '2026-12-17' }
+
+  describe('insert: no inactive row has a live visit ahead, so the new row is written as the screen gives it', () => {
+    it.each([
+      ['no inactive row at all', [], []],
+      ['an inactive row whose visits ahead were all cancelled or deleted', [newest], []],
+      ['two inactive rows, neither with a live visit ahead', [newest, older], []],
+      ['a live visit of a row that is not one of the inactive ones', [newest], ['rec-other']],
+    ] as const)('%s', (_name, inactive, liveAhead) => {
+      for (const row of [modalRow, contractRow, agendaRow]) {
+        expect(recurrenceActivation([...inactive], [...liveAhead], row)).toEqual({ kind: 'insert', columns: row })
+      }
+    })
+  })
+
+  describe('reuse: which row', () => {
+    it.each([
+      ['the newest inactive row when it has a live visit ahead', [newest, older], ['rec-new'], newest],
+      ['the newest one when both have', [newest, older], ['rec-old', 'rec-new'], newest],
+      ['an older row when only it has: a new row would double its visits', [newest, older], ['rec-old'], older],
+    ] as const)('%s', (_name, inactive, liveAhead, row) => {
+      expect(recurrenceActivation([...inactive], [...liveAhead], contractRow)).toMatchObject({ kind: 'reuse', row })
+    })
+  })
+
+  describe('reuse: the columns of the update', () => {
+    const reuse = (row: Record<string, unknown>, stored = newest) => {
+      const write = recurrenceActivation([stored], [stored.id], row)
+      if (write.kind !== 'reuse') throw new Error('expected a reuse')
+      return write.columns
+    }
+
+    it('contract page: its values, the single weekday, no data_inicio, no ultimo_agendamento', () => {
+      expect(reuse(contractRow)).toEqual({
+        frequencia: 'biweekly', dia_preferido: 'thursday', horario: '09:00', tipo_servico: 'deep', valor: 180, ativo: true,
+        dias_semana: ['thursday'], servicos_por_dia: [], addons_selecionados: [],
+      })
+    })
+    it('edit-client modal: its own weekdays, per-day services and add-ons are kept; no data_inicio', () => {
+      const days = [{ dia: 'tuesday', servico: 'deep' }, { dia: 'friday', servico: 'regular' }]
+      const row = recurrenceChange(null, { ...base, diasServicos: days, addonsSelecionados: ['oven'] }, '2026-12-07')!
+      const { data_inicio: _notSent, ...sent } = row
+      expect(reuse(row)).toEqual(sent)
+      expect(reuse(row)).toMatchObject({ dias_semana: ['tuesday', 'friday'], servicos_por_dia: days, addons_selecionados: ['oven'], ativo: true })
+    })
+    it.each([
+      // booked visit, the row's ultimo_agendamento, what the update sends
+      ['2026-12-17', '2027-01-11', undefined], // earlier than what was generated: kept
+      ['2027-01-11', '2027-01-11', undefined], // the same day: kept
+      ['2027-01-18', '2027-01-11', '2027-01-18'], // later: moves forward to the booked visit
+      ['2026-12-17', null, '2026-12-17'], // never written (a run that died): the booked visit
+    ] as const)('Agenda form: visit booked on %s, row generated up to %s: ultimo_agendamento sent = %s', (booked, stored, sent) => {
+      const columns = reuse({ ...agendaRow, ultimo_agendamento: booked }, { id: 'rec-new', ultimo_agendamento: stored })
+      expect(columns.ultimo_agendamento).toBe(sent)
+      expect('ultimo_agendamento' in columns).toBe(sent !== undefined)
+      expect(columns).not.toHaveProperty('data_inicio')
+      expect(columns).toMatchObject({ duracao_minutos: 240, dias_semana: ['thursday'], ativo: true })
+    })
   })
 })
 
-describe('readRecurrenceActivation', () => {
+describe('readInactiveRecurrences', () => {
   type Result = { data: unknown; error: unknown }
   // Every chain method is recorded and returns the chain; awaiting it gives the table's result.
   const fake = (tables: Record<string, Result>) => {
@@ -129,32 +183,31 @@ describe('readRecurrenceActivation', () => {
     } as any
     return { client, calls }
   }
-  const row = { id: 'rec-1', data_inicio: '2026-03-02', ultimo_agendamento: '2027-01-11' }
+  const rows = [{ id: 'rec-new', ultimo_agendamento: '2027-01-11' }, { id: 'rec-old', ultimo_agendamento: null }]
 
-  it('no inactive row: insert, and the visits are not read', async () => {
+  it('no inactive row: the visits are not read', async () => {
     const { client, calls } = fake({ recorrencias: { data: [], error: null } })
-    expect(await readRecurrenceActivation(client, 'c1', '2026-12-07')).toEqual({ error: null, plan: 'insert', row: null })
+    expect(await readInactiveRecurrences(client, 'c1', '2026-12-07')).toEqual({ error: null, inactive: [], liveAhead: [] })
     expect(calls.agendamentos).toBeUndefined()
   })
-  it('newest inactive row with a visit ahead: reuse', async () => {
-    const { client, calls } = fake({ recorrencias: { data: [row], error: null }, agendamentos: { data: [{ id: 'v1' }], error: null } })
-    expect(await readRecurrenceActivation(client, 'c1', '2026-12-07')).toEqual({ error: null, plan: 'reuse', row })
+  it('reads the inactive rows newest first and the live visits ahead of them', async () => {
+    const { client, calls } = fake({
+      recorrencias: { data: rows, error: null },
+      agendamentos: { data: [{ recorrencia_id: 'rec-old' }, { recorrencia_id: 'rec-old' }], error: null },
+    })
+    expect(await readInactiveRecurrences(client, 'c1', '2026-12-07')).toEqual({ error: null, inactive: rows, liveAhead: ['rec-old'] })
     expect(calls.recorrencias).toEqual(expect.arrayContaining([
       ['eq', 'cliente_id', 'c1'], ['eq', 'ativo', false], ['order', 'created_at', { ascending: false }],
     ]))
-    // ahead = after the company's today, same recurrence, not cancelled
+    // live ahead = after the company's today, not cancelled and not rescheduled
     expect(calls.agendamentos).toEqual(expect.arrayContaining([
-      ['eq', 'recorrencia_id', 'rec-1'], ['gt', 'data', '2026-12-07'], ['neq', 'status', 'cancelado'],
+      ['in', 'recorrencia_id', ['rec-new', 'rec-old']], ['gt', 'data', '2026-12-07'], ['not', 'status', 'in', '(cancelado,reagendado)'],
     ]))
   })
-  it('inactive row with no visit ahead: reuse_reset', async () => {
-    const { client } = fake({ recorrencias: { data: [row], error: null }, agendamentos: { data: [], error: null } })
-    expect(await readRecurrenceActivation(client, 'c1', '2026-12-07')).toEqual({ error: null, plan: 'reuse_reset', row })
-  })
-  it('a failed read is an error, never "no row"', async () => {
+  it('a failed read is an error, never "nothing found"', async () => {
     const boom = { code: 'XX000', message: 'boom' }
-    expect(await readRecurrenceActivation(fake({ recorrencias: { data: null, error: boom } }).client, 'c1')).toEqual({ error: boom })
-    const visitsFail = fake({ recorrencias: { data: [row], error: null }, agendamentos: { data: null, error: boom } })
-    expect(await readRecurrenceActivation(visitsFail.client, 'c1')).toEqual({ error: boom })
+    expect(await readInactiveRecurrences(fake({ recorrencias: { data: null, error: boom } }).client, 'c1')).toEqual({ error: boom })
+    const visitsFail = fake({ recorrencias: { data: rows, error: null }, agendamentos: { data: null, error: boom } })
+    expect(await readInactiveRecurrences(visitsFail.client, 'c1')).toEqual({ error: boom })
   })
 })

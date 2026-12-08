@@ -100,56 +100,84 @@ export function recurrenceChange(stored: RecurrenceForm | null, form: Recurrence
   return Object.keys(out).length > 0 ? out : null
 }
 
-/** How a recurrence is turned ON for a customer who has no ACTIVE one. */
-export type RecurrenceActivation = 'insert' | 'reuse' | 'reuse_reset'
-
-/**
- * One rule for every screen that turns a recurrence on (contract page, Agenda form, edit-client modal):
- * - the customer has no inactive row: 'insert' a new one;
- * - the newest inactive row still has a visit ahead: 'reuse' it (update, `ativo: true`) and keep its `data_inicio` and
- *   `ultimo_agendamento`, so nothing is generated a second time beside the visits it already has;
- * - it has no visit ahead: 'reuse_reset', the same update with `ultimo_agendamento` cleared, or the generator would
- *   create nothing until the old value is reached (up to 60 days).
- * A second row is never inserted beside an old one: its future visits would double the series and the reminders.
- */
-export function recurrenceActivation(inactiveId: string | null | undefined, hasFutureVisit: boolean): RecurrenceActivation {
-  if (!inactiveId) return 'insert'
-  return hasFutureVisit ? 'reuse' : 'reuse_reset'
-}
-
+/** An inactive `recorrencias` row of the customer. */
 export interface InactiveRecurrence {
   id: string
-  data_inicio: string
   ultimo_agendamento: string | null
 }
 
+/** The write that turns a recurrence ON for a customer who has no ACTIVE one. `columns` never holds `cliente_id`. */
+export type RecurrenceWrite =
+  | { kind: 'insert'; columns: Record<string, unknown> }
+  | { kind: 'reuse'; row: InactiveRecurrence; columns: Record<string, unknown> }
+
 /**
- * The two reads behind `recurrenceActivation`: the customer's newest inactive recurrence and whether it has a visit
- * after today (New York) that is not cancelled. A failed read comes back as `error`, never as "no row".
+ * One rule for every screen that turns a recurrence on (contract page, Agenda form, edit-client modal).
+ *
+ * `inactive`: the customer's inactive rows, newest first. `liveAhead`: the ids of those that still have a live
+ * visit ahead (after today in New York, not cancelled or rescheduled). `newRow`: every column the screen gives
+ * a new row, `data_inicio` included, and `ultimo_agendamento` when the screen has just booked a visit itself
+ * (the Agenda form: the series starts after that visit).
+ *
+ * - No inactive row with a live visit ahead: 'insert' `newRow` as it is. Visits that were cancelled stay with
+ *   their old row, and the generator skips a date only for the row that already holds a visit on it, so a new
+ *   row gets its visits from tomorrow, with no gap.
+ * - Otherwise 'reuse' the newest such row (an UPDATE): a second row beside its live visits would double the
+ *   series and the reminders. The update carries `newRow` with these differences:
+ *   - `data_inicio` is never sent: the row keeps its own, which the weeks of its live visits are counted from;
+ *   - `ultimo_agendamento` is sent only when later than the row's own: what was generated is never generated again;
+ *   - `dias_semana`, `servicos_por_dia` and `addons_selecionados` are reset to the single weekday of `newRow`
+ *     when the screen sends none, or the generator would keep the weekdays the row had before.
  */
-export async function readRecurrenceActivation(
+export function recurrenceActivation(
+  inactive: InactiveRecurrence[],
+  liveAhead: string[],
+  newRow: Record<string, unknown>,
+): RecurrenceWrite {
+  const row = inactive.find((r) => liveAhead.includes(r.id))
+  if (!row) return { kind: 'insert', columns: newRow }
+
+  const { data_inicio: _keptFromTheRow, ultimo_agendamento: booked, ...values } = newRow
+  const movesForward = typeof booked === 'string' && booked > (row.ultimo_agendamento ?? '')
+  return {
+    kind: 'reuse',
+    row,
+    columns: {
+      dias_semana: [values.dia_preferido],
+      servicos_por_dia: [],
+      addons_selecionados: [],
+      ...values,
+      ativo: true,
+      ...(movesForward ? { ultimo_agendamento: booked } : {}),
+    },
+  }
+}
+
+/**
+ * The two reads behind `recurrenceActivation`: the customer's inactive recurrences (newest first) and which of
+ * them have a live visit ahead. A failed read comes back as `error`, never as "nothing found".
+ */
+export async function readInactiveRecurrences(
   supabase: SupabaseClient,
   clienteId: string,
   today: string = todayNY(),
-): Promise<{ error: PostgrestError } | { error: null; plan: RecurrenceActivation; row: InactiveRecurrence | null }> {
+): Promise<{ error: PostgrestError } | { error: null; inactive: InactiveRecurrence[]; liveAhead: string[] }> {
   const { data: rows, error } = await supabase
     .from('recorrencias')
-    .select('id, data_inicio, ultimo_agendamento')
+    .select('id, ultimo_agendamento')
     .eq('cliente_id', clienteId)
     .eq('ativo', false)
     .order('created_at', { ascending: false })
-    .limit(1)
   if (error) return { error }
-  const row = (rows?.[0] ?? null) as InactiveRecurrence | null
-  if (!row) return { error: null, plan: 'insert', row: null }
+  const inactive = (rows ?? []) as InactiveRecurrence[]
+  if (inactive.length === 0) return { error: null, inactive, liveAhead: [] }
 
   const { data: ahead, error: aheadError } = await supabase
     .from('agendamentos')
-    .select('id')
-    .eq('recorrencia_id', row.id)
+    .select('recorrencia_id')
+    .in('recorrencia_id', inactive.map((r) => r.id))
     .gt('data', today)
-    .neq('status', 'cancelado')
-    .limit(1)
+    .not('status', 'in', '(cancelado,reagendado)')
   if (aheadError) return { error: aheadError }
-  return { error: null, plan: recurrenceActivation(row.id, !!ahead?.length), row }
+  return { error: null, inactive, liveAhead: [...new Set((ahead ?? []).map((v) => v.recorrencia_id as string))] }
 }
