@@ -161,8 +161,9 @@ export async function POST(req: NextRequest) {
 
     } catch (error) {
         // Issue 15: Log detailed error server-side, return generic message to client
+        // The error class only: its message can quote a row (a name, a phone, an address)
         logger.error('Chat processing failed', {
-            error: error instanceof Error ? error.message : error,
+            error: error instanceof Error ? error.constructor.name : 'unknown',
             timestamp: new Date().toISOString()
         })
 

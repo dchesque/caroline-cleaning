@@ -63,6 +63,18 @@ describe('POST /api/chat', () => {
     }))
   })
 
+  it('a turn that throws is logged by its error class, never by a message that may quote a row', async () => {
+    const { logger } = jest.requireMock('@/lib/logger') as { logger: { error: jest.Mock } }
+    class PostgrestError extends Error {}
+    chat.mockRejectedValue(new PostgrestError('Failing row contains (John Smith, 7045551234, 9 Oak Ave)'))
+
+    const res = await post({ message: 'hi', sessionId: 's1' })
+    expect(res.status).toBe(500)
+    expect(logger.error).toHaveBeenCalledWith('Chat processing failed', expect.objectContaining({ error: 'PostgrestError' }))
+    expect(JSON.stringify(logger.error.mock.calls)).not.toMatch(/John|7045551234|Oak Ave/)
+    expect(JSON.stringify(await res.json())).not.toMatch(/John|7045551234|Oak Ave/)
+  })
+
   it.each([
     ['a NUL in the message', { message: 'my code is 123456\u0000', sessionId: 's1' }],
     ['a NUL in the user agent', { message: 'hi', sessionId: 's1', browserContext: { userAgent: 'Mozilla\u0000' } }],

@@ -92,3 +92,54 @@ describe('call records', () => {
     expect(b).toHaveLength(1)
   })
 })
+
+describe('logs carry lengths and error names: never what the model wrote, never an error message', () => {
+  const { logger } = jest.requireMock('@/lib/logger') as { logger: Record<'warn' | 'error', jest.Mock> }
+  const logged = () => JSON.stringify([...logger.warn.mock.calls, ...logger.error.mock.calls])
+  const PRIVATE = /John|Smith|704|Oak Ave|secret/
+  class Timeout extends Error {}
+
+  beforeEach(() => { logger.warn.mockClear(); logger.error.mockClear() })
+
+  it.each([
+    ['extract: the reply is not JSON', () => new CarolLLM().extract('name', 'x'), answer('John Smith, 704-555-1234')],
+    ['extract: the reply does not fit the schema', () => new CarolLLM().extract('time', 'x'), answer('["John Smith", "9 Oak Ave"]')],
+    ['classifyIntent (exact): the reply is not one of the options', () => new CarolLLM().classifyIntent('x', ['yes', 'no'], { exact: true }), answer('John Smith says yes')],
+    ['classifyIntent: a fuzzy match', () => new CarolLLM().classifyIntent('x', ['yes', 'no']), answer('yes, John Smith 704-555-1234')],
+    ['classifyIntent: the reply is none of the options', () => new CarolLLM().classifyIntent('x', ['yes', 'no']), answer('John Smith 704-555-1234')],
+  ])('%s', async (_what, run, reply) => {
+    create.mockResolvedValueOnce(reply)
+    await run()
+    expect(logger.warn.mock.calls.length + logger.error.mock.calls.length).toBe(1)
+    expect(logged()).not.toMatch(PRIVATE)
+    expect(logged()).toMatch(/replyLength/)
+  })
+
+  it.each([
+    ['extract', () => new CarolLLM().extract('name', 'x')],
+    ['classifyIntent', () => new CarolLLM().classifyIntent('x', ['yes', 'no'])],
+    ['generateFaq', () => new CarolLLM().generateFaq('x', facts)],
+  ])('%s: a failed call is logged by its error class', async (_what, run) => {
+    create.mockRejectedValueOnce(new Timeout('secret: John Smith 704-555-1234'))
+    await run()
+    expect(logger.error).toHaveBeenCalledTimes(1)
+    expect(logged()).toContain('Timeout')
+    expect(logged()).not.toMatch(PRIVATE)
+  })
+})
+
+describe('the time prompt', () => {
+  const system = () => create.mock.calls[0][0].messages[0].content as string
+
+  it('lists the open times of the day when the step has them', async () => {
+    create.mockResolvedValueOnce(answer('{"time":"14:00"}'))
+    expect(await new CarolLLM().extract('time', 'early afternoon is best', { slots: ['10:00', '14:00'] })).toEqual({ time: '14:00' })
+    expect(system()).toContain('10:00, 14:00')
+  })
+
+  it('names no open time when none was given', async () => {
+    create.mockResolvedValueOnce(answer('{"time":"14:00"}'))
+    await new CarolLLM().extract('time', '2 in the afternoon')
+    expect(system()).not.toMatch(/open times/i)
+  })
+})

@@ -297,6 +297,21 @@ describe('new customer books a visit', () => {
     expect(services.createAppointment).not.toHaveBeenCalled()
   })
 
+  it('a time the code cannot read goes to the model together with the open times of the day', async () => {
+    const { llm, say, context } = setup()
+    await say('hi')
+    await say('704-555-1234')
+    await say('yes')
+    await say('John Smith')
+    await say(ADDRESS)
+    await say('regular cleaning')
+    await say('december 14')
+    ;(llm.extract as jest.Mock).mockImplementation(async (kind: string) => (kind === 'time' ? { time: '14:00' } : null))
+    await say('early afternoon is best')
+    expect(llm.extract).toHaveBeenCalledWith('time', 'early afternoon is best', { slots: ['10:00', '14:00', '16:00'] })
+    expect(context()).toMatchObject({ state: 'CONFIRM_SUMMARY', selected_time: '14:00' })
+  })
+
   it('a time that is not open is asked again, with the open times', async () => {
     const { services, say, context } = setup()
     await say('hi')

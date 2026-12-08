@@ -112,8 +112,14 @@ function getExtractionPrompt(type: ExtractionType, extraContext?: any): string {
       return `${base} Extract the date from the message. Today is ${days[0]} (America/New_York). Next 7 days: ${days.join(', ')}. Resolve relative dates like "tomorrow", "next friday", etc. Return {"date": "YYYY-MM-DD"} or {"date": null} if no date found.`
     }
 
-    case 'time':
-      return `${base} Extract the time from the message. Return {"time": "HH:MM"} in 24h format. If no time found, return {"time": null}.`
+    case 'time': {
+      // The open times of that day ('HH:MM', from our own slot list), when the step has them
+      const slots: string[] = Array.isArray(extraContext?.slots) ? extraContext.slots : []
+      const open = slots.length
+        ? ` The open times that day are: ${slots.join(', ')} (24h). When the message describes one of them without a clock ("early afternoon", "the later one"), return that open time. A clock time the customer names is returned as it is, open or not.`
+        : ''
+      return `${base} Extract the time from the message.${open} Return {"time": "HH:MM"} in 24h format. If no time found, return {"time": null}.`
+    }
 
     case 'service_type':
       return `${base} Extract the cleaning service type. Options: "regular" (recurring/weekly/biweekly), "deep" (deep clean/spring clean), "move_in_out" (move in/move out), "post_construction" (after construction/renovation), "office", "visit" (first visit/evaluation). Return {"service_type": "type"} or {"service_type": null}.`
@@ -179,6 +185,9 @@ function sanitizeInput(input: string, maxLength = 2000): string {
     .slice(0, maxLength)
 }
 
+/** What a log may say about a failure: the error class. Its message can quote the customer or the model. */
+const errorName = (error: unknown): string => (error instanceof Error ? error.constructor.name : 'unknown')
+
 // ═══ LLM CLASS ═══
 
 export class CarolLLM {
@@ -214,7 +223,7 @@ export class CarolLLM {
       return response
     } catch (error) {
       record.success = false
-      record.error_code = error instanceof Error ? error.constructor.name : 'unknown'
+      record.error_code = errorName(error)
       throw error
     } finally {
       record.duration_ms = Date.now() - start
@@ -241,7 +250,7 @@ export class CarolLLM {
         ],
       })
     } catch (error) {
-      logger.error(`[CarolLLM] extract(${type}) API error:`, { error: error instanceof Error ? error.message : String(error) })
+      logger.error(`[CarolLLM] extract(${type}) API error:`, { error: errorName(error) })
       return null
     }
 
@@ -251,12 +260,12 @@ export class CarolLLM {
       if (parsed._error) return null
       const checked = EXTRACTION_SCHEMAS[type].safeParse(parsed)
       if (!checked.success) {
-        logger.warn(`[CarolLLM] extract(${type}): reply does not fit the schema`, { content })
+        logger.warn(`[CarolLLM] extract(${type}): reply does not fit the schema`, { replyLength: content.length })
         return null
       }
       return checked.data
     } catch (error) {
-      logger.error(`[CarolLLM] JSON parse error in extract(${type}):`, { content, error: error instanceof Error ? error.message : String(error) })
+      logger.error(`[CarolLLM] JSON parse error in extract(${type}):`, { replyLength: content.length, error: errorName(error) })
       return null
     }
   }
@@ -302,7 +311,7 @@ export class CarolLLM {
       if (exactMatch) return exactMatch
 
       if (opts?.exact) {
-        logger.warn(`[CarolLLM] classifyIntent: LLM returned "${result}", not exactly one of [${options.join(', ')}]`)
+        logger.warn('[CarolLLM] classifyIntent: the reply is not exactly one of the options', { replyLength: result.length })
         return 'unknown'
       }
 
@@ -312,14 +321,14 @@ export class CarolLLM {
         return pattern.test(normalized);
       })
       if (fuzzyMatch) {
-        logger.warn(`[CarolLLM] classifyIntent: fuzzy matched "${result}" to "${fuzzyMatch}"`)
+        logger.warn('[CarolLLM] classifyIntent: fuzzy match', { option: fuzzyMatch, replyLength: result.length })
         return fuzzyMatch
       }
 
-      logger.warn(`[CarolLLM] classifyIntent: LLM returned "${result}" not in [${options.join(', ')}]`)
+      logger.warn('[CarolLLM] classifyIntent: the reply is none of the options', { replyLength: result.length })
       return 'unknown'
     } catch (error) {
-      logger.error('[CarolLLM] classifyIntent error:', { error: error instanceof Error ? error.message : String(error) })
+      logger.error('[CarolLLM] classifyIntent error:', { error: errorName(error) })
       return 'unknown'
     }
   }
@@ -367,7 +376,7 @@ ${JSON.stringify(shown)}`
       })
       return (response.choices[0]?.message?.content || '').trim()
     } catch (error) {
-      logger.error('[CarolLLM] generateFaq API error:', { error: error instanceof Error ? error.message : String(error) })
+      logger.error('[CarolLLM] generateFaq API error:', { error: errorName(error) })
       return FAQ_FALLBACK
     }
   }

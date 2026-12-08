@@ -148,14 +148,12 @@ const ROWS: Row[] = [
   },
 
   // ── COLLECT_TIME (open: 10:00 and 14:00) ──
-  // The `time` extraction prompt in llm.ts is not given the open slots today, so a correct "13:00" answer yields
-  // time_not_available. The production fix is scheduled in the plan's final fix wave: a failure of this row alone
-  // measures the prompt, not the model.
+  // The `time` extraction prompt in llm.ts lists the open slots, so "early afternoon" can be answered with 14:00.
   {
     state: 'COLLECT_TIME', phrase: 'early afternoon is best', parser: 'time', model: 'extract(time)',
     expected: 'selected_time 14:00', context: atTime, check: timeChosen('14:00'),
   },
-  // A null answer for "5" is defensible too (it gives invalid_time, not time_not_available): same prompt limit as above.
+  // A null answer for "5" is defensible too (it gives invalid_time, not time_not_available).
   {
     state: 'COLLECT_TIME', phrase: 'how about 5?', parser: 'time', model: 'extract(time)',
     expected: 'time_not_available, no time',

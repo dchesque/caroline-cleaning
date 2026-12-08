@@ -389,7 +389,8 @@ export const handleCollectTime: StateHandler = async (message, context, _service
   let asked: string | null = null
   // "not 2pm", "2pm or 10am": no time is read from it, by code or by the model
   if (!time && !timeIsUnclear(message)) {
-    const hhmm = normalizeClock(parseClockTime(message) ?? (await llm.extract('time', message))?.time ?? null)
+    // The model sees the open times, so "early afternoon" can be read as one of them
+    const hhmm = normalizeClock(parseClockTime(message) ?? (await llm.extract('time', message, { slots }))?.time ?? null)
     // A time from the model only counts when it is one of the open slots
     if (hhmm && slots.includes(hhmm)) time = hhmm
     else asked = hhmm
