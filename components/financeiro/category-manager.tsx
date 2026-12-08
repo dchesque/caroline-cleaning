@@ -107,6 +107,15 @@ export function CategoryManager() {
                     .update(formData)
                     .eq('id', editingCategory.id)
                 if (error) throw error
+                // `financeiro.categoria` holds the name as text: carry a rename to the old rows of the same type
+                if (formData.nome !== editingCategory.nome) {
+                    const { error: renameError } = await supabase
+                        .from('financeiro')
+                        .update({ categoria: formData.nome })
+                        .eq('categoria', editingCategory.nome)
+                        .eq('tipo', editingCategory.tipo)
+                    if (renameError) throw renameError
+                }
                 toast.success(categoriesT.toast.updated)
             } else {
                 const { error } = await supabase

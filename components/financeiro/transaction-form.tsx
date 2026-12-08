@@ -27,6 +27,21 @@ import { CategoryQuickForm } from './category-quick-form'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
 import type { FinanceTransaction, FinanceCategory } from './types'
 
+/** WhatsApp alert to the owners that a payment came in. Fire-and-forget: it never blocks or fails the save. */
+export function notifyPaymentReceived(data: {
+    name?: string | null
+    amount: number
+    method?: string | null
+    description?: string | null
+    date?: string
+}) {
+    fetch('/api/notify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ event: 'paymentReceived', data: { ...data, name: data.name || 'Avulso' } }),
+    }).catch(() => {})
+}
+
 interface TransactionFormProps {
     type: 'receita' | 'custo'
     transaction?: FinanceTransaction | null
@@ -158,27 +173,18 @@ export function TransactionForm({
                     .insert(payload)
 
                 if (error) throw error
-
-                // Notify admins when a paid revenue is logged (fire-and-forget)
-                if (type === 'receita' && formData.status === 'pago') {
-                    const clientName = clientes.find(c => c.id === formData.cliente_id)?.nome
-                    fetch('/api/notify', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({
-                            event: 'paymentReceived',
-                            data: {
-                                name: clientName || 'Avulso',
-                                amount: valor,
-                                method: formData.forma_pagamento,
-                                description: formData.descricao,
-                                date: formData.data,
-                            },
-                        }),
-                    }).catch(() => {})
-                }
-
                 toast.success(type === 'receita' ? txT.revenueCreated : txT.expenseCreated)
+            }
+
+            // Tell the owners when a revenue becomes paid: created paid, or edited into paid
+            if (type === 'receita' && formData.status === 'pago' && transaction?.status !== 'pago') {
+                notifyPaymentReceived({
+                    name: clientes.find(c => c.id === formData.cliente_id)?.nome,
+                    amount: valor,
+                    method: formData.forma_pagamento,
+                    description: formData.descricao,
+                    date: formData.data,
+                })
             }
 
             onSuccess()

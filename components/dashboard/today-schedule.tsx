@@ -27,6 +27,7 @@ export function TodaySchedule() {
                         cliente:clientes(nome, endereco_completo, cidade, estado, zip_code)
                     `)
                     .eq('data', todayNY())
+                    .not('status', 'in', '(cancelado,reagendado)') // those visits are not happening today
                     .order('horario_inicio', { ascending: true })
 
                 if (queryError) throw queryError

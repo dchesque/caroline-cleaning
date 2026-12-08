@@ -1,6 +1,8 @@
 import { createClient } from '@/lib/supabase/server'
 import { getDateRange, fetchRevenueTotal } from '@/lib/date-range'
 import { FinanceiroContent } from '@/components/financeiro/financeiro-content'
+import { fetchAll } from '@/lib/supabase/fetch-all'
+import { sumValor, sumExpenses } from '@/components/financeiro/totals'
 
 export default async function FinanceiroPage() {
     const supabase = await createClient()
@@ -14,27 +16,36 @@ export default async function FinanceiroPage() {
     ])
     if (cur.error || prev.error) throw new Error(`Failed to load revenue: ${cur.error ?? prev.error}`)
 
-    // Current month expenses
-    const { data: currentExpenses } = await supabase
-        .from('financeiro')
-        .select('valor')
-        .eq('tipo', 'custo')
-        .eq('status', 'pago')
-        .gte('data', current.start)
-        .lte('data', current.end)
-
-    // Pending payments
-    const { data: pending } = await supabase
-        .from('financeiro')
-        .select('valor')
-        .eq('tipo', 'receita')
-        .eq('status', 'pendente')
+    // Paged (one request stops at 1,000 rows); a failed read throws, like the revenue above, instead of showing $0.
+    const [currentExpenses, pending] = await Promise.all([
+        // Current month costs; sumExpenses decides which ones count, the same as Despesas and Relatórios
+        fetchAll<{ valor: number; status: string }>((from, to) =>
+            supabase
+                .from('financeiro')
+                .select('valor, status')
+                .eq('tipo', 'custo')
+                .gte('data', current.start)
+                .lte('data', current.end)
+                .order('id')
+                .range(from, to),
+        ),
+        // Pending payments, of any date
+        fetchAll<{ valor: number }>((from, to) =>
+            supabase
+                .from('financeiro')
+                .select('valor')
+                .eq('tipo', 'receita')
+                .eq('status', 'pendente')
+                .order('id')
+                .range(from, to),
+        ),
+    ])
 
     const totalCurrentRevenue = cur.total
     const totalLastRevenue = prev.total
-    const totalExpenses = currentExpenses?.reduce((acc, r) => acc + r.valor, 0) || 0
-    const totalPending = pending?.reduce((acc, r) => acc + r.valor, 0) || 0
-    const profit = totalCurrentRevenue - totalExpenses
+    const totalExpenses = sumExpenses(currentExpenses).total
+    const totalPending = sumValor(pending)
+    const profit = sumValor([{ valor: totalCurrentRevenue }, { valor: -totalExpenses }])
 
     const revenueChange = totalLastRevenue > 0
         ? ((totalCurrentRevenue - totalLastRevenue) / totalLastRevenue * 100).toFixed(1)

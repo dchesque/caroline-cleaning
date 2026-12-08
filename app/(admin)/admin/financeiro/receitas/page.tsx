@@ -11,7 +11,7 @@ import {
     TableHeader,
     TableRow,
 } from '@/components/ui/table'
-import { TransactionForm } from '@/components/financeiro/transaction-form'
+import { TransactionForm, notifyPaymentReceived } from '@/components/financeiro/transaction-form'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
 import { Badge } from '@/components/ui/badge'
 import { TrendingUp, DollarSign, Clock, Edit2, Plus, Search, Download, Filter, Loader2, MoreHorizontal, CheckCircle2, Trash2, Calendar as CalendarIcon } from 'lucide-react'
@@ -32,6 +32,9 @@ import {
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { getDateRange, type Period } from '@/lib/date-range'
+import { exportToExcel } from '@/lib/export-utils'
+import { sumRevenue } from '@/components/financeiro/totals'
+import { fetchAll } from '@/lib/supabase/fetch-all'
 import Link from 'next/link'
 
 interface Transaction {
@@ -40,8 +43,9 @@ interface Transaction {
     valor: number
     data: string
     categoria: string
-    status: 'pago' | 'pendente'
+    status: string
     forma_pagamento?: string
+    clientes?: { nome?: string | null } | null
 }
 
 const PERIOD_MAP: Record<string, Period> = {
@@ -56,6 +60,13 @@ export default function ReceitasPage() {
     const { t, locale } = useAdminI18n()
     const common = t('common')
     const revT = t('finance_revenues')
+    const txT = t('finance_transaction')
+    const statusLabel: Record<string, string> = {
+        pago: txT.statusPaid,
+        pendente: txT.statusPending,
+        cancelado: txT.statusCancelled,
+        reembolsado: txT.statusRefunded,
+    }
     const supabase = createClient()
 
     const [transactions, setTransactions] = useState<Transaction[]>([])
@@ -77,29 +88,26 @@ export default function ReceitasPage() {
         try {
             const { start, end } = getDateRange(PERIOD_MAP[period] ?? 'month')
 
-            let query = supabase
-                .from('financeiro')
-                .select('*')
-                .eq('tipo', 'receita')
-                .gte('data', start)
-                .lte('data', end)
-                .order('data', { ascending: false })
+            // Paged: one request stops at 1,000 rows, and a year can have more.
+            const data = await fetchAll<Transaction>((from, to) => {
+                let query = supabase
+                    .from('financeiro')
+                    .select('*, clientes(nome)')
+                    .eq('tipo', 'receita')
+                    .gte('data', start)
+                    .lte('data', end)
 
-            if (filtroStatus !== 'all') {
-                query = query.eq('status', filtroStatus)
-            }
-            if (filtroCategoria !== 'all') {
-                query = query.eq('categoria', filtroCategoria)
-            }
+                if (filtroStatus !== 'all') {
+                    query = query.eq('status', filtroStatus)
+                }
+                if (filtroCategoria !== 'all') {
+                    query = query.eq('categoria', filtroCategoria)
+                }
+                return query.order('data', { ascending: false }).order('id').range(from, to)
+            })
 
-            const { data, error } = await query
-
-            if (error) throw error
-
-            if (data) {
-                setTransactions(data)
-                calculateStats(data)
-            }
+            setTransactions(data)
+            calculateStats(data)
         } catch (error) {
             console.error(error)
             toast.error(revT.toast.loadError)
@@ -113,22 +121,30 @@ export default function ReceitasPage() {
     }, [fetchTransactions])
 
     const calculateStats = (data: Transaction[]) => {
-        const totalPeriod = data.reduce((acc, curr) => acc + curr.valor, 0)
-        const totalPaid = data.filter(t => t.status === 'pago').reduce((acc, curr) => acc + curr.valor, 0)
-        const totalPending = data.filter(t => t.status === 'pendente').reduce((acc, curr) => acc + curr.valor, 0)
-        const average = data.length > 0 ? totalPeriod / data.length : 0
-
-        setStats({ totalPeriod, totalPaid, totalPending, average })
+        const { total, paid, pending, average } = sumRevenue(data)
+        setStats({ totalPeriod: total, totalPaid: paid, totalPending: pending, average })
     }
 
-    const handleMarkAsPaid = async (id: string) => {
+    const handleMarkAsPaid = async (transaction: Transaction) => {
         try {
-            const { error } = await supabase
+            // Only a pending row becomes paid; `data` is empty when someone already changed it
+            const { data, error } = await supabase
                 .from('financeiro')
                 .update({ status: 'pago' })
-                .eq('id', id)
+                .eq('id', transaction.id)
+                .eq('status', 'pendente')
+                .select('id')
 
             if (error) throw error
+            if (data?.length) {
+                notifyPaymentReceived({
+                    name: transaction.clientes?.nome,
+                    amount: Number(transaction.valor),
+                    method: transaction.forma_pagamento,
+                    description: transaction.descricao,
+                    date: transaction.data,
+                })
+            }
             toast.success(revT.toast.operationSuccess)
             fetchTransactions()
         } catch (error) {
@@ -155,24 +171,15 @@ export default function ReceitasPage() {
     }
 
     const handleExportCSV = () => {
-        if (transactions.length === 0) return
-        const headers = ['Data', 'Descrição', 'Categoria', 'Valor', 'Status', 'Forma Pagamento']
-        const rows = transactions.map(t => [
-            t.data,
-            t.descricao || '',
-            t.categoria,
-            t.valor.toString(),
-            t.status,
-            t.forma_pagamento || ''
-        ])
-        const csv = [headers.join(','), ...rows.map(r => r.map(c => `"${c}"`).join(','))].join('\n')
-        const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' })
-        const url = URL.createObjectURL(blob)
-        const a = document.createElement('a')
-        a.href = url
-        a.download = `${revT.export.filename}_${period}.csv`
-        a.click()
-        URL.revokeObjectURL(url)
+        // exportToExcel escapes quotes and formula-leading cells; `valor` stays a number
+        exportToExcel(transactions.map(t => ({
+            'Data': t.data,
+            'Descrição': t.descricao || '',
+            'Categoria': t.categoria,
+            'Valor': t.valor,
+            'Status': t.status,
+            'Forma Pagamento': t.forma_pagamento || '',
+        })), `${revT.export.filename}_${period}`)
     }
 
     const categories = useMemo(() => {
@@ -283,6 +290,8 @@ export default function ReceitasPage() {
                                             <SelectItem value="all">{revT.filters.allStatuses}</SelectItem>
                                             <SelectItem value="pago">{revT.filters.received}</SelectItem>
                                             <SelectItem value="pendente">{revT.filters.pending}</SelectItem>
+                                            <SelectItem value="cancelado">{txT.statusCancelled}</SelectItem>
+                                            <SelectItem value="reembolsado">{txT.statusRefunded}</SelectItem>
                                         </SelectContent>
                                     </Select>
                                 </div>
@@ -361,7 +370,7 @@ export default function ReceitasPage() {
                                             <TableCell>
                                                 <div className="flex justify-center">
                                                     <Badge variant={transaction.status === 'pago' ? 'default' : 'secondary'}>
-                                                        {transaction.status === 'pago' ? revT.table.paid : revT.table.unpaid}
+                                                        {statusLabel[transaction.status] ?? transaction.status}
                                                     </Badge>
                                                 </div>
                                             </TableCell>
@@ -373,8 +382,8 @@ export default function ReceitasPage() {
                                                         </Button>
                                                     </DropdownMenuTrigger>
                                                     <DropdownMenuContent align="end" className="w-[160px]">
-                                                        {transaction.status !== 'pago' && (
-                                                            <DropdownMenuItem onClick={() => handleMarkAsPaid(transaction.id)}>
+                                                        {transaction.status === 'pendente' && (
+                                                            <DropdownMenuItem onClick={() => handleMarkAsPaid(transaction)}>
                                                                 <CheckCircle2 className="w-4 h-4 mr-2 text-green-600" />
                                                                 {revT.table.markAsPaid}
                                                             </DropdownMenuItem>

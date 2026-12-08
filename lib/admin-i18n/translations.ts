@@ -133,6 +133,9 @@ export const translations = {
                 overduePaymentsDesc: (count: number, total: string) => `${count} fatura(s) pendente(s) — ${total}`,
                 pendingCallbacks: 'Callbacks pendentes',
                 pendingCallbacksDesc: (count: number) => `${count} cliente(s) aguardando retorno`,
+                callbackAskedOn: (date: string) => `pedido em ${date}`,
+                callbackDone: 'Marcar como feito',
+                callbackError: 'Não foi possível marcar como feito',
                 failedNotifications: 'Notificações falharam',
                 failedNotificationsDesc: (count: number) => `${count} notificação(ões) com falha no envio`,
                 lowRating: 'Avaliação baixa recente',
@@ -141,6 +144,7 @@ export const translations = {
             subtitles: {
                 confirmed: 'confirmados',
                 thisWeek: 'Esta semana',
+                awaitingContact: 'Aguardando contato',
                 vsLastMonth: 'vs mês anterior',
                 last90Days: 'Últimos 90 dias',
             }
@@ -1580,6 +1584,9 @@ export const translations = {
                 overduePaymentsDesc: (count: number, total: string) => `${count} pending invoice(s) — ${total}`,
                 pendingCallbacks: 'Pending callbacks',
                 pendingCallbacksDesc: (count: number) => `${count} client(s) waiting for callback`,
+                callbackAskedOn: (date: string) => `asked on ${date}`,
+                callbackDone: 'Mark as done',
+                callbackError: 'Could not mark as done',
                 failedNotifications: 'Failed notifications',
                 failedNotificationsDesc: (count: number) => `${count} notification(s) failed to send`,
                 lowRating: 'Recent low rating',
@@ -1588,6 +1595,7 @@ export const translations = {
             subtitles: {
                 confirmed: 'confirmed',
                 thisWeek: 'This week',
+                awaitingContact: 'Awaiting contact',
                 vsLastMonth: 'vs last month',
                 last90Days: 'Last 90 days',
             }

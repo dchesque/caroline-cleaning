@@ -34,9 +34,13 @@ import {
     PieChart,
     Pie
 } from 'recharts'
-import { formatCurrency, todayNY } from '@/lib/utils'
+import { formatCurrency } from '@/lib/utils'
 import { getDateRange, type Period } from '@/lib/date-range'
-import { format, startOfMonth, endOfMonth, eachMonthOfInterval, parseISO } from 'date-fns'
+import { exportToExcel } from '@/lib/export-utils'
+import { format, eachMonthOfInterval, parseISO } from 'date-fns'
+import { LoadError } from '@/components/analytics/load-error'
+import { fetchAll } from '@/lib/supabase/fetch-all'
+import { reportTotals, monthlyTotals, expensesByCategory } from '@/components/financeiro/totals'
 import { ptBR, enUS } from 'date-fns/locale'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
 import type { FinanceTransaction } from '@/components/financeiro/types'
@@ -55,104 +59,63 @@ export default function RelatoriosPage() {
     const { t, locale } = useAdminI18n()
     const reportsT = t('finance_reports')
     const common = t('common')
+    const loadErrorText = t('finance_revenues').toast.loadError
     const currentLocale = locale === 'pt-BR' ? ptBR : enUS
 
     const [loading, setLoading] = useState(true)
+    const [loadError, setLoadError] = useState(false)
+    const [reloadKey, setReloadKey] = useState(0)
     const [period, setPeriod] = useState('this_year')
-    const [transactions, setTransactions] = useState<FinanceTransaction[]>([])
+    // The rows of the whole selected period (the same days Resumo, Receitas and Despesas read): cards, charts and CSV all read this one list.
+    const [filteredTransactions, setTransactions] = useState<FinanceTransaction[]>([])
     const supabase = createClient()
 
+    // `data` is a DATE column: the range is YYYY-MM-DD strings.
+    const { start, end } = getDateRange(PERIOD_MAP[period] ?? 'year')
+
     useEffect(() => {
-        const fetchData = async () => {
-            setLoading(true)
-            const { data } = await supabase
+        let cancelled = false
+        setLoading(true)
+        setLoadError(false)
+        // Paged: one request stops at 1,000 rows.
+        fetchAll<FinanceTransaction>((from, to) =>
+            supabase
                 .from('financeiro')
                 .select('*')
+                .gte('data', start)
+                .lte('data', end)
                 .order('data', { ascending: true })
+                .order('id')
+                .range(from, to),
+        )
+            .then(rows => { if (!cancelled) setTransactions(rows) })
+            .catch(() => { if (!cancelled) setLoadError(true) })
+            .finally(() => { if (!cancelled) setLoading(false) })
+        return () => { cancelled = true }
+    }, [supabase, start, end, reloadKey])
 
-            if (data) setTransactions(data)
-            setLoading(false)
-        }
-        fetchData()
-    }, [supabase])
-
-    // Filter transactions by selected period
-    const filteredTransactions = useMemo(() => {
-        const { start, end } = getDateRange(PERIOD_MAP[period] ?? 'year')
-        const today = todayNY()
-
-        // `data` is a DATE column: compare the YYYY-MM-DD strings. Future-dated rows stay out, as before.
-        return transactions.filter(t => t.data >= start && t.data <= end && t.data <= today)
-    }, [transactions, period])
-
-    // Process data for charts - using filtered transactions for stats but full range for chart
     const chartData = useMemo(() => {
-        if (!transactions.length) return []
+        const months = eachMonthOfInterval({ start: parseISO(start), end: parseISO(end) })
+        return monthlyTotals(filteredTransactions, months.map(m => format(m, 'yyyy-MM'))).map((m, i) => ({
+            name: format(months[i], 'MMM/yy', { locale: currentLocale }),
+            revenue: m.revenue,
+            expenses: m.expenses,
+            profit: m.profit,
+        }))
+    }, [filteredTransactions, currentLocale, start, end])
 
-        // Same window as the totals: the selected range's months, up to today.
-        const { start, end } = getDateRange(PERIOD_MAP[period] ?? 'year')
-        const today = todayNY()
-        const interval = eachMonthOfInterval({
-            start: parseISO(start),
-            end: parseISO(end < today ? end : today)
-        })
-
-        return interval.map(month => {
-            const mStart = startOfMonth(month)
-            const mEnd = endOfMonth(month)
-
-            const monthTrans = transactions.filter(t => {
-                const d = parseISO(t.data)
-                return d >= mStart && d <= mEnd
-            })
-
-            const revenue = monthTrans
-                .filter(t => t.tipo === 'receita' && t.status === 'pago')
-                .reduce((acc, curr) => acc + curr.valor, 0)
-
-            const expenses = monthTrans
-                .filter(t => t.tipo === 'custo')
-                .reduce((acc, curr) => acc + curr.valor, 0)
-
-            return {
-                name: format(month, 'MMM/yy', { locale: currentLocale }),
-                revenue,
-                expenses,
-                profit: revenue - expenses
-            }
-        })
-    }, [transactions, currentLocale, period])
-
-    const categoryData = useMemo(() => {
-        const expenses = filteredTransactions.filter(t => t.tipo === 'custo')
-        const groups = new Map()
-
-        expenses.forEach(t => {
-            const val = groups.get(t.categoria) || 0
-            groups.set(t.categoria, val + t.valor)
-        })
-
-        return Array.from(groups.entries())
-            .map(([name, value]) => ({ name, value }))
-            .sort((a, b) => b.value - a.value)
-    }, [filteredTransactions])
+    const categoryData = useMemo(
+        () => expensesByCategory(filteredTransactions),
+        [filteredTransactions],
+    )
 
     const stats = useMemo(() => {
-        const revenue = filteredTransactions
-            .filter(t => t.tipo === 'receita' && t.status === 'pago')
-            .reduce((acc, curr) => acc + curr.valor, 0)
-
-        const expenses = filteredTransactions
-            .filter(t => t.tipo === 'custo')
-            .reduce((acc, curr) => acc + curr.valor, 0)
-
-        return {
-            totalRevenue: revenue,
-            totalExpenses: expenses,
-            netProfit: revenue - expenses,
-            margin: revenue > 0 ? ((revenue - expenses) / revenue) * 100 : 0
-        }
+        const { revenue, expenses, profit, margin } = reportTotals(filteredTransactions)
+        return { totalRevenue: revenue, totalExpenses: expenses, netProfit: profit, margin }
     }, [filteredTransactions])
+
+    // In place of the cards: a failed read must not pass as a report of $0
+    if (loadError) return <LoadError message={loadErrorText} onRetry={() => setReloadKey(k => k + 1)} />
 
     if (loading) {
         return (
@@ -185,19 +148,15 @@ export default function RelatoriosPage() {
                         </SelectContent>
                     </Select>
                     <Button variant="outline" onClick={() => {
-                        if (!filteredTransactions.length) return
-                        const headers = ['Data', 'Tipo', 'Categoria', 'Descrição', 'Valor', 'Status']
-                        const rows = filteredTransactions.map(t => [
-                            t.data, t.tipo, t.categoria, t.descricao || '', t.valor.toString(), t.status || ''
-                        ])
-                        const csv = [headers.join(','), ...rows.map(r => r.map(c => `"${c}"`).join(','))].join('\n')
-                        const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' })
-                        const url = URL.createObjectURL(blob)
-                        const a = document.createElement('a')
-                        a.href = url
-                        a.download = `relatorio_financeiro_${period}.csv`
-                        a.click()
-                        URL.revokeObjectURL(url)
+                        // exportToExcel escapes quotes and formula-leading cells; `valor` stays a number
+                        exportToExcel(filteredTransactions.map(t => ({
+                            'Data': t.data,
+                            'Tipo': t.tipo ?? '',
+                            'Categoria': t.categoria,
+                            'Descrição': t.descricao || '',
+                            'Valor': t.valor,
+                            'Status': t.status || '',
+                        })), `relatorio_financeiro_${period}`)
                     }}>
                         <Download className="w-4 h-4 mr-2" />
                         {common.exportCSV || 'Exportar CSV'}
