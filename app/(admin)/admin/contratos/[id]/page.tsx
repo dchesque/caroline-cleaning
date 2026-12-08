@@ -26,7 +26,7 @@ const STATUS_CONTRACT = {
     enviado: { label: 'Aguardando Assinatura', variant: 'warning' },
     assinado: { label: 'Assinado', variant: 'success' },
     cancelado: { label: 'Cancelado', variant: 'destructive' },
-}
+} as const
 
 interface PageProps {
     params: Promise<{ id: string }>
@@ -66,7 +66,7 @@ export default async function ContratoDetalhePage({ params }: PageProps) {
     const recurrences = recorrencias ?? []
 
     const statusConfig = STATUS_CONTRACT[contract.status as keyof typeof STATUS_CONTRACT]
-    const getLabel = (array: any[], value: string) => array.find(i => i.value === value)?.label || value
+    const getLabel = (array: { value: string; label: string }[], value: string) => array.find(i => i.value === value)?.label || value
     const recurrence = recurrences[0]
 
     return (
@@ -84,7 +84,7 @@ export default async function ContratoDetalhePage({ params }: PageProps) {
                             <h1 className="font-heading text-h2 text-foreground">
                                 Contrato #{contract.numero}
                             </h1>
-                            <Badge variant={statusConfig?.variant as any || 'secondary'}>
+                            <Badge variant={statusConfig?.variant || 'secondary'}>
                                 {statusConfig?.label || contract.status}
                             </Badge>
                         </div>
@@ -330,7 +330,7 @@ export default async function ContratoDetalhePage({ params }: PageProps) {
                                 </CardTitle>
                             </CardHeader>
                             <CardContent>
-                                {recurrences.map((rec: any) => (
+                                {recurrences.map((rec) => (
                                     <div key={rec.id} className="flex items-center justify-between">
                                         <span className="text-body-sm">
                                             {getLabel(FREQUENCIES, rec.frequencia)} - {getLabel(WEEKDAYS, rec.dia_preferido)}

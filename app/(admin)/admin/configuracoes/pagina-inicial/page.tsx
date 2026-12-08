@@ -40,7 +40,7 @@ import { toast } from 'sonner'
 import { SettingsLoadError } from '@/components/admin/settings-load-error'
 import { cn } from '@/lib/utils'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
-import { getBusinessSettingsByGrupo, saveBusinessSettings, DEFAULT_SETTINGS } from '@/lib/business-config'
+import { getBusinessSettingsByGrupo, saveBusinessSettings, DEFAULT_SETTINGS, type BusinessSettings } from '@/lib/business-config'
 import { revalidateLandingPage } from '@/lib/actions/revalidate'
 import { imageExtFromMime, pendingToRemove, removeStoredImage } from '@/lib/storage-upload'
 
@@ -55,7 +55,7 @@ export default function PaginaInicialConfigPage() {
     const [loadFailed, setLoadFailed] = useState(false)
     const [isSaving, setIsSaving] = useState(false)
     const [isUploading, setIsUploading] = useState<string | null>(null)
-    const [config, setConfig] = useState<any>(DEFAULT_SETTINGS)
+    const [config, setConfig] = useState<BusinessSettings>(DEFAULT_SETTINGS)
 
     const supabase = createClient()
     // image URLs stored in the database, and files uploaded in this edit that are not saved yet
@@ -77,12 +77,12 @@ export default function PaginaInicialConfigPage() {
             ])
             
             // Merge in order of priority: Default < Empresa < Pagina Inicial
-            setConfig((prev: any) => ({ 
+            setConfig((prev) => ({ 
                 ...prev, 
                 ...empresaData, 
                 ...lpData 
             }))
-            const stored: any = { ...empresaData, ...lpData }
+            const stored: Partial<BusinessSettings> = { ...empresaData, ...lpData }
             for (const field of IMAGE_FIELDS) savedImagesRef.current[field] = stored[field] ?? ''
             setLoadFailed(false)
         } catch (error) {
@@ -180,7 +180,7 @@ export default function PaginaInicialConfigPage() {
             for (const url of pendingToRemove([previous], [publicUrl], savingRef.current)) {
                 await removeStoredImage(supabase, BUCKET, url)
             }
-            setConfig((prev: any) => ({ ...prev, [field]: publicUrl }))
+            setConfig((prev) => ({ ...prev, [field]: publicUrl }))
             toast.success('Image uploaded successfully')
         } catch (error) {
             console.error(`Error uploading ${field}:`, error)
@@ -466,7 +466,7 @@ export default function PaginaInicialConfigPage() {
                                     <select
                                         id="ba-display-mode"
                                         value={config.before_after_display_mode ?? 'slider'}
-                                        onChange={(e) => setConfig({ ...config, before_after_display_mode: e.target.value })}
+                                        onChange={(e) => setConfig({ ...config, before_after_display_mode: e.target.value as BusinessSettings['before_after_display_mode'] })}
                                         className={cn(inputClasses, 'h-10 rounded-md px-3 w-full')}
                                     >
                                         <option value="slider">Drag slider (current)</option>
@@ -961,7 +961,7 @@ export default function PaginaInicialConfigPage() {
                                 </div>
                                 <div className="space-y-3">
                                     <Label>FAQ Items</Label>
-                                    {(config.faq_items || []).map((faq: any, index: number) => (
+                                    {(config.faq_items || []).map((faq, index: number) => (
                                         <div key={index} className="p-4 bg-gray-50 rounded-lg space-y-3">
                                             <div className="flex items-start justify-between gap-2">
                                                 <span className="text-xs font-medium text-muted-foreground bg-white px-2 py-1 rounded">Q{index + 1}</span>

@@ -1,7 +1,7 @@
 // components/analytics/conversion-funnel.tsx
 'use client'
 
-interface FunnelStep {
+export interface FunnelStep {
     label: string
     value: number
     percentage: number

@@ -48,13 +48,19 @@ const COLORS = ['#BE9982', '#22c55e', '#f59e0b', '#3b82f6', '#ef4444']
 
 const PERIOD_MAP: Record<string, Period> = { '7': 'last_7', '30': 'last_30', '90': 'last_90' }
 
+interface CarolData {
+    stats: Partial<Record<'totalMessages' | 'carolMessages' | 'uniqueSessions' | 'leadsGenerated' | 'appointmentsBooked' | 'avgMessagesPerSession' | 'conversionRate', number>>
+    intentDistribution: { name: string; value: number }[]
+    dailyActivity: { date: string; mensagens: number; sessoes: number }[]
+}
+
 export default function CarolPerformancePage() {
     const { t } = useAdminI18n()
     const analytics = t('analytics_carol')
     const common = t('common')
 
     const [period, setPeriod] = useState('30')
-    const [data, setData] = useState<any>({
+    const [data, setData] = useState<CarolData>({
         stats: {},
         intentDistribution: [],
         dailyActivity: [],
@@ -354,7 +360,7 @@ export default function CarolPerformancePage() {
                                     fill="#8884d8"
                                     dataKey="value"
                                 >
-                                    {data.intentDistribution.map((entry: any, index: number) => (
+                                    {data.intentDistribution.map((entry, index: number) => (
                                         <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
                                     ))}
                                 </Pie>

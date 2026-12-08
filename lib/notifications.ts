@@ -17,7 +17,7 @@ interface NotificationData {
     date?: string;
     time?: string;
     service?: string;
-    [key: string]: any;
+    [key: string]: unknown;
 }
 
 /** 'YYYY-MM-DD' -> 'Monday, December 14', from the string parts (no local-zone Date). */

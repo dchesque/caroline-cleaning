@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { ChevronDown, ChevronRight } from 'lucide-react'
 
 interface Props {
-  data: Record<string, any>
+  data: Record<string, unknown>
   title?: string
 }
 

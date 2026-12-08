@@ -51,7 +51,7 @@ import { useAdminI18n } from '@/lib/admin-i18n/context'
 import { formatPhoneUS, normalizePhone } from '@/lib/formatters'
 import { archiveClient } from '@/lib/archive-client'
 
-interface Client {
+export interface Client {
     id: string
     nome: string
     telefone: string

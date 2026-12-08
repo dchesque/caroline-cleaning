@@ -65,7 +65,7 @@ export async function PUT(request: NextRequest) {
             'notification_types'
         ]
 
-        const updates: Record<string, any> = {}
+        const updates: Record<string, unknown> = {}
         for (const field of allowedFields) {
             if (body[field] !== undefined) {
                 updates[field] = body[field]

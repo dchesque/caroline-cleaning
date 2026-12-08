@@ -2,12 +2,13 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createAdminClient, requireAdmin } from '@/lib/supabase/server'
 import { timingSafeEqual } from 'crypto'
 import { logger } from '@/lib/logger'
+import type { NotificationType } from '@/lib/notifications'
 
 interface NotificationPayload {
     channel: 'whatsapp' | 'email' | 'sms'
     recipient: string
     template: string
-    data: Record<string, any>
+    data: Record<string, unknown>
 }
 
 function verifyInternalToken(authHeader: string): boolean {
@@ -66,10 +67,10 @@ export async function POST(request: NextRequest) {
         const smsChannel = (channel === 'whatsapp' ? 'whatsapp' : 'sms') as 'sms' | 'whatsapp'
         const result = await notify(
             recipient,
-            template as any,
+            template as NotificationType,
             data,
             smsChannel
-        ) as any // Cast temporário para simplificar acesso aos campos do resultado
+        ) as { success: boolean; message?: string; messageSid?: string; error?: string }
 
         if (result.success) {
             await supabase

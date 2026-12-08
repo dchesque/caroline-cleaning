@@ -50,6 +50,20 @@ const STATUS_CONTRACT = {
     assinado: { label: 'Assinado', variant: 'success', icon: CheckCircle },
     cancelado: { label: 'Cancelado', variant: 'destructive', icon: XCircle },
     expirado: { label: 'Expirado', variant: 'outline', icon: XCircle },
+} as const
+
+interface ContractRow {
+    id: string
+    numero: string
+    status: string
+    cliente_id: string
+    created_at: string
+    data_inicio: string
+    data_fim?: string | null
+    valor_acordado: number
+    frequencia: string
+    documento_url?: string | null
+    clientes?: { nome?: string } | null
 }
 
 export default function ContratosPage() {
@@ -57,7 +71,7 @@ export default function ContratosPage() {
     const contractsT = t('contracts')
     const common = t('common')
 
-    const [contracts, setContracts] = useState<any[]>([])
+    const [contracts, setContracts] = useState<ContractRow[]>([])
     const [isLoading, setIsLoading] = useState(true)
     const [search, setSearch] = useState('')
     const [statusFilter, setStatusFilter] = useState('all')
@@ -273,7 +287,7 @@ export default function ContratosPage() {
                                                 )}
                                             </TableCell>
                                             <TableCell>
-                                                <Badge variant={statusConfig?.variant as any} className="gap-1">
+                                                <Badge variant={statusConfig?.variant} className="gap-1">
                                                     {StatusIcon && <StatusIcon className="w-3 h-3" />}
                                                     {statusConfig?.label}
                                                 </Badge>

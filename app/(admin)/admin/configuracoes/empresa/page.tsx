@@ -28,7 +28,7 @@ import { toast } from 'sonner'
 import { SettingsLoadError } from '@/components/admin/settings-load-error'
 import { cn } from '@/lib/utils'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
-import { getBusinessSettingsByGrupo, saveBusinessSettings, DEFAULT_SETTINGS } from '@/lib/business-config'
+import { getBusinessSettingsByGrupo, saveBusinessSettings, DEFAULT_SETTINGS, type BusinessSettings } from '@/lib/business-config'
 import { revalidateLandingPage } from '@/lib/actions/revalidate'
 import { ConfigLinkCard } from '@/components/admin/config-link-card'
 import { imageExtFromMime, pendingToRemove, removeStoredImage } from '@/lib/storage-upload'
@@ -43,7 +43,7 @@ export default function EmpresaConfigPage() {
     const [loadFailed, setLoadFailed] = useState(false)
     const [isSaving, setIsSaving] = useState(false)
     const [isUploading, setIsUploading] = useState(false)
-    const [config, setConfig] = useState<any>(DEFAULT_SETTINGS)
+    const [config, setConfig] = useState<BusinessSettings>(DEFAULT_SETTINGS)
 
     const supabase = createClient()
     // logo URL stored in the database, and the file uploaded in this edit that is not saved yet
@@ -58,7 +58,7 @@ export default function EmpresaConfigPage() {
         setIsLoading(true)
         try {
             const data = await getBusinessSettingsByGrupo('empresa')
-            setConfig((prev: any) => ({ ...prev, ...data }))
+            setConfig((prev) => ({ ...prev, ...data }))
             savedLogoRef.current = data.business_logo ?? ''
             setLoadFailed(false)
         } catch (error) {
@@ -150,7 +150,7 @@ export default function EmpresaConfigPage() {
             for (const url of pendingToRemove([previous], [publicUrl], savingRef.current)) {
                 await removeStoredImage(supabase, BUCKET, url)
             }
-            setConfig((prev: any) => ({ ...prev, business_logo: publicUrl }))
+            setConfig((prev) => ({ ...prev, business_logo: publicUrl }))
             toast.success('Logo uploaded successfully')
         } catch (error) {
             console.error('Error uploading logo:', error)

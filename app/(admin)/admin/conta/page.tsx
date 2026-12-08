@@ -491,7 +491,7 @@ export default function ContaPage() {
                                     {Object.entries(profile.notification_types).map(([key, value]) => (
                                         <div key={key} className="flex items-center justify-between">
                                             <span className="text-sm text-gray-700">
-                                                {(accountT.preferences.notificationTypes as any)[key]}
+                                                {(accountT.preferences.notificationTypes as Record<string, string>)[key]}
                                             </span>
                                             <Switch
                                                 checked={value}

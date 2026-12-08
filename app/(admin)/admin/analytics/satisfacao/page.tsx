@@ -35,12 +35,28 @@ const PERIOD_MAP: Record<string, Period> = {
     year: 'year',
 }
 
+type FeedbackRow = {
+    id: string
+    rating: number
+    comentario?: string | null
+    created_at: string
+    clientes?: { nome?: string | null } | null
+    agendamentos?: { tipo?: string | null } | null
+}
+
+type SatisfacaoData = {
+    kpis: { avgRating: number | string; totalAssessments: number; fiveStarsPercent: number | string }
+    distribution: { rating: number; count: number; percentage: number }[]
+    evolution: { date: string; avg: number }[]
+    recentFeedback: FeedbackRow[]
+}
+
 export default function SatisfacaoPage() {
     const [period, setPeriod] = useState('30d')
     const [isLoading, setIsLoading] = useState(true)
     const [loadError, setLoadError] = useState<string | null>(null)
     const [reloadKey, setReloadKey] = useState(0)
-    const [data, setData] = useState<any>({
+    const [data, setData] = useState<SatisfacaoData>({
         kpis: {
             avgRating: 0,
             totalAssessments: 0,
@@ -233,7 +249,7 @@ export default function SatisfacaoPage() {
                 </CardHeader>
                 <CardContent>
                     <div className="space-y-6">
-                        {data.recentFeedback.map((fb: any) => (
+                        {data.recentFeedback.map((fb) => (
                             <div key={fb.id} className="flex gap-4 pb-6 border-b border-pampas last:border-0 last:pb-0">
                                 <div className="w-12 h-12 rounded-full bg-brandy-rose-100 flex items-center justify-center text-brandy-rose-600 font-bold shrink-0">
                                     {fb.clientes?.nome?.substring(0, 2).toUpperCase() || 'AN'}

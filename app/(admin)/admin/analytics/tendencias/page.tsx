@@ -6,7 +6,7 @@ import Link from 'next/link'
 import { createClient } from '@/lib/supabase/client'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
-import { ArrowLeft, AlertTriangle, Calendar, Zap, Loader2 } from 'lucide-react'
+import { ArrowLeft, AlertTriangle, Calendar, Zap, Loader2, type LucideIcon } from 'lucide-react'
 import { KPICard } from '@/components/analytics/kpi-card'
 import { PeriodSelector } from '@/components/analytics/period-selector'
 import { toast } from 'sonner'
@@ -34,12 +34,20 @@ const PERIOD_MAP: Record<string, Period> = {
     year: 'year',
 }
 
+type TendenciasData = {
+    kpis: { atRisk?: number; bestDay: string }
+    revenueByDay: { name: string; value: number }[]
+    serviceTypes: { name: string; value: number }[]
+    clientsAtRisk: { id: string; nome: string; ultimo_servico?: string | null; dias_inativo: number }[]
+    insights: { text: string; icon: LucideIcon }[]
+}
+
 export default function TendenciasPage() {
     const [period, setPeriod] = useState('30d')
     const [isLoading, setIsLoading] = useState(true)
     const [loadError, setLoadError] = useState<string | null>(null)
     const [reloadKey, setReloadKey] = useState(0)
-    const [data, setData] = useState<any>({
+    const [data, setData] = useState<TendenciasData>({
         kpis: {
             bestDay: '',
         },
@@ -229,7 +237,7 @@ export default function TendenciasPage() {
                     </CardHeader>
                     <CardContent>
                         <div className="space-y-4">
-                            {data.insights.map((insight: any, i: number) => (
+                            {data.insights.map((insight, i: number) => (
                                 <div key={i} className="flex gap-3">
                                     <div className="p-2 bg-white rounded-lg border border-primary/10 shrink-0">
                                         <insight.icon className="w-4 h-4 text-primary" />
@@ -259,7 +267,7 @@ export default function TendenciasPage() {
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    {data.clientsAtRisk.map((client: any, i: number) => (
+                                    {data.clientsAtRisk.map((client, i: number) => (
                                         <tr key={i} className="border-b border-pampas last:border-0 hover:bg-pampas/30">
                                             <td className="py-3 font-medium">{client.nome}</td>
                                             <td className="py-3 text-muted-foreground">

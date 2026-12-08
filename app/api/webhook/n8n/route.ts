@@ -13,10 +13,12 @@ type IncomingEventType =
     | 'client.update'           // Atualizar dados de cliente
     | 'appointment.update'      // Atualizar agendamento
 
+type AdminClient = ReturnType<typeof createAdminClient>
+
 interface IncomingWebhookPayload {
     event: IncomingEventType
     timestamp: string
-    data: Record<string, any>
+    data: Record<string, unknown>
 }
 
 // ============================================
@@ -92,8 +94,8 @@ export async function POST(request: NextRequest) {
 // HANDLERS
 // ============================================
 
-async function handleChatResponse(supabase: any, data: any) {
-    const { session_id, message, metadata } = data
+async function handleChatResponse(supabase: AdminClient, data: Record<string, unknown>) {
+    const { session_id, message, metadata } = data as { session_id?: string; message?: string; metadata?: Record<string, unknown> }
 
     if (!session_id || !message) {
         return NextResponse.json(
@@ -139,7 +141,7 @@ async function handleChatResponse(supabase: any, data: any) {
     })
 }
 
-async function handleDashboardNotification(supabase: any, data: any) {
+async function handleDashboardNotification(supabase: AdminClient, data: Record<string, unknown>) {
     const { type, title, message } = data
 
     // Salvar notificação (se você tiver uma tabela de notificações)
@@ -152,8 +154,8 @@ async function handleDashboardNotification(supabase: any, data: any) {
 const ALLOWED_CLIENT_FIELDS = ['nome', 'email', 'telefone', 'endereco_completo', 'notas']
 const ALLOWED_APPOINTMENT_FIELDS = ['status', 'data', 'horario_inicio', 'notas', 'tipo']
 
-async function handleClientUpdate(supabase: any, data: any) {
-    const { client_id, updates } = data
+async function handleClientUpdate(supabase: AdminClient, data: Record<string, unknown>) {
+    const { client_id, updates } = data as { client_id?: string; updates?: Record<string, unknown> }
 
     if (!client_id || !updates) {
         return NextResponse.json(
@@ -163,7 +165,7 @@ async function handleClientUpdate(supabase: any, data: any) {
     }
 
     // Only allow known fields to be updated
-    const sanitizedUpdates: Record<string, any> = {}
+    const sanitizedUpdates: Record<string, unknown> = {}
     for (const key of Object.keys(updates)) {
         if (ALLOWED_CLIENT_FIELDS.includes(key)) {
             sanitizedUpdates[key] = updates[key]
@@ -194,8 +196,8 @@ async function handleClientUpdate(supabase: any, data: any) {
     return NextResponse.json({ success: true })
 }
 
-async function handleAppointmentUpdate(supabase: any, data: any) {
-    const { appointment_id, updates } = data
+async function handleAppointmentUpdate(supabase: AdminClient, data: Record<string, unknown>) {
+    const { appointment_id, updates } = data as { appointment_id?: string; updates?: Record<string, unknown> }
 
     if (!appointment_id || !updates) {
         return NextResponse.json(
@@ -205,7 +207,7 @@ async function handleAppointmentUpdate(supabase: any, data: any) {
     }
 
     // Only allow known fields to be updated
-    const sanitizedUpdates: Record<string, any> = {}
+    const sanitizedUpdates: Record<string, unknown> = {}
     for (const key of Object.keys(updates)) {
         if (ALLOWED_APPOINTMENT_FIELDS.includes(key)) {
             sanitizedUpdates[key] = updates[key]

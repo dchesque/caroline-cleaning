@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useEffect, useCallback } from 'react'
-import { ClientsTable } from '@/components/clientes/clients-table'
+import { ClientsTable, type Client } from '@/components/clientes/clients-table'
 import { ClientsFilters } from '@/components/clientes/clients-filters'
 import { ClientModal } from '@/components/clientes/client-modal'
 import { Button } from '@/components/ui/button'
@@ -15,7 +15,7 @@ export default function ClientesPage() {
     const clientsT = t('clients')
 
     const [isModalOpen, setIsModalOpen] = useState(false)
-    const [clients, setClients] = useState<any[]>([])
+    const [clients, setClients] = useState<Client[]>([])
     const [isLoading, setIsLoading] = useState(true)
     const [filters, setFilters] = useState({
         search: '',

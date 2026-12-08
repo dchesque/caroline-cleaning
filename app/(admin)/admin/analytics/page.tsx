@@ -25,7 +25,7 @@ import { toast } from 'sonner'
 import { getDateRange, toTimestampBounds, fetchRevenueTotal } from '@/lib/date-range'
 import { conversionRate, countLeadsAndConversions } from '@/lib/analytics'
 import { OverviewChart } from '@/components/analytics/overview-chart'
-import { ConversionFunnel } from '@/components/analytics/conversion-funnel'
+import { ConversionFunnel, type FunnelStep } from '@/components/analytics/conversion-funnel'
 import { RecentActivity } from '@/components/analytics/recent-activity'
 import { TopMetrics } from '@/components/analytics/top-metrics'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
@@ -35,7 +35,7 @@ interface AnalyticsData {
     clients: { new: number; change: number | null }
     appointments: { total: number; change: number | null }
     chat: { sessions: number; leads: number; conversions: number; conversionRate: number }
-    funnel: any[]
+    funnel: FunnelStep[]
 }
 
 export default function AnalyticsPage() {

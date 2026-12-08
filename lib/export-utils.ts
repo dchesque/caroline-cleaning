@@ -26,7 +26,7 @@ export function escapeCSV(value: unknown): string {
 }
 
 // Export to Excel (CSV format)
-export function exportToExcel(data: any[], filename: string) {
+export function exportToExcel(data: Record<string, unknown>[], filename: string) {
   if (!data || data.length === 0) return
 
   // Get headers from first object
@@ -61,8 +61,8 @@ export function exportToExcel(data: any[], filename: string) {
 export function exportToPDF(options: {
   title: string
   period?: string
-  summary?: any
-  data?: any[]
+  summary?: { total?: number; average?: number; count?: number }
+  data?: Record<string, unknown>[]
 }) {
   const { title, period, summary, data } = options
 
@@ -168,7 +168,7 @@ export function exportToPDF(options: {
               <tr>
                 ${Object.values(row).map(val => {
     if (typeof val === 'object' && val !== null) {
-      return `<td>${escapeHtml((val as any).nome || JSON.stringify(val))}</td>`
+      return `<td>${escapeHtml((val as { nome?: string }).nome || JSON.stringify(val))}</td>`
     }
     return `<td>${escapeHtml(val ?? '-')}</td>`
   }).join('')}

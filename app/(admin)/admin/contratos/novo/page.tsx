@@ -41,13 +41,24 @@ const FREQUENCIAS = [
     { value: 'one_time', label: 'Avulso' },
 ]
 
+interface ClienteOption {
+    id: string
+    nome: string
+    telefone?: string | null
+    email?: string | null
+    endereco_completo?: string | null
+    cidade?: string | null
+    estado?: string | null
+    zip_code?: string | null
+}
+
 export default function NovoContratoPage() {
     const router = useRouter()
     const [isLoading, setIsLoading] = useState(false)
     const [isSaving, setIsSaving] = useState(false)
-    const [clientes, setClientes] = useState<any[]>([])
+    const [clientes, setClientes] = useState<ClienteOption[]>([])
     const [searchTerm, setSearchTerm] = useState('')
-    const [selectedCliente, setSelectedCliente] = useState<any>(null)
+    const [selectedCliente, setSelectedCliente] = useState<ClienteOption | null>(null)
     const [formData, setFormData] = useState({
         tipo_servico: 'regular',
         frequencia: 'biweekly',
@@ -76,7 +87,7 @@ export default function NovoContratoPage() {
             ? (parseFloat(formData.valor_acordado) * (1 - (parseFloat(formData.desconto_percentual || '0') / 100))).toFixed(2)
             : '__________';
 
-        const getFullAddress = (client: any) => {
+        const getFullAddress = (client: ClienteOption | null) => {
             if (!client) return '___________________________';
             const parts = [];
             if (client.endereco_completo) parts.push(client.endereco_completo);

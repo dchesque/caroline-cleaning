@@ -37,8 +37,8 @@ export interface ErrorRecord {
 
 export interface ToolCallRecord {
   tool: string
-  args: Record<string, any>
-  result: Record<string, any> | null
+  args: Record<string, unknown>
+  result: Record<string, unknown> | null
   success: boolean
   duration_ms: number
 }
@@ -53,8 +53,8 @@ export interface LogInteractionParams {
   llmCalls: LLMCallRecord[]
   toolCalls: ToolCallRecord[]
   handlersExecuted: HandlerRecord[]
-  extractedData: Record<string, any>
-  contextSnapshot: Record<string, any>
+  extractedData: Record<string, unknown>
+  contextSnapshot: Record<string, unknown>
   errors: ErrorRecord[]
   responseTimeMs: number
 }
@@ -82,8 +82,8 @@ export interface LogEntry {
   llm_calls: LLMCallRecord[]
   tool_calls: ToolCallRecord[]
   handlers_executed: HandlerRecord[]
-  extracted_data: Record<string, any>
-  context_snapshot: Record<string, any>
+  extracted_data: Record<string, unknown>
+  context_snapshot: Record<string, unknown>
   errors: ErrorRecord[]
   response_time_ms: number
   created_at: string

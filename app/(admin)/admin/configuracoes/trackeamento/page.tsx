@@ -43,7 +43,7 @@ import {
 import { toast } from 'sonner'
 import { SettingsLoadError } from '@/components/admin/settings-load-error'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
-import { getBusinessSettingsByGrupo, saveBusinessSettings, DEFAULT_SETTINGS } from '@/lib/business-config'
+import { getBusinessSettingsByGrupo, saveBusinessSettings, DEFAULT_SETTINGS, type BusinessSettings } from '@/lib/business-config'
 import { revalidateLandingPage } from '@/lib/actions/revalidate'
 import { ConfigLinkCard } from '@/components/admin/config-link-card'
 
@@ -142,7 +142,7 @@ export default function TrackeamentoPage() {
     const [isLoading, setIsLoading] = useState(true)
     const [loadFailed, setLoadFailed] = useState(false)
     const [isSaving, setIsSaving] = useState(false)
-    const [config, setConfig] = useState<any>(DEFAULT_SETTINGS)
+    const [config, setConfig] = useState<BusinessSettings>(DEFAULT_SETTINGS)
     const [showToken, setShowToken] = useState(false)
     const [copiedDomain, setCopiedDomain] = useState(false)
 
@@ -150,7 +150,7 @@ export default function TrackeamentoPage() {
         setIsLoading(true)
         try {
             const data = await getBusinessSettingsByGrupo('trackeamento')
-            setConfig((prev: any) => ({ ...prev, ...data }))
+            setConfig((prev) => ({ ...prev, ...data }))
             setLoadFailed(false)
         } catch (error) {
             console.error('Error loading settings:', error)

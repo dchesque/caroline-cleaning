@@ -39,6 +39,7 @@ import { getDateRange, type Period } from '@/lib/date-range'
 import { format, startOfMonth, endOfMonth, eachMonthOfInterval, parseISO } from 'date-fns'
 import { ptBR, enUS } from 'date-fns/locale'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
+import type { FinanceTransaction } from '@/components/financeiro/types'
 
 const COLORS = ['#C17B7B', '#C48B7F', '#C4A35A', '#A18B72', '#8E8E8E', '#D9C5B2'];
 
@@ -58,7 +59,7 @@ export default function RelatoriosPage() {
 
     const [loading, setLoading] = useState(true)
     const [period, setPeriod] = useState('this_year')
-    const [transactions, setTransactions] = useState<any[]>([])
+    const [transactions, setTransactions] = useState<FinanceTransaction[]>([])
     const supabase = createClient()
 
     useEffect(() => {

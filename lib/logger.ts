@@ -5,7 +5,7 @@ interface LogEntry {
     level: LogLevel
     message: string
     timestamp: string
-    context?: Record<string, any>
+    context?: Record<string, unknown>
 }
 
 const SENSITIVE_KEY = /phone|telefone|email|address|endereco|nome|^name$|message|content/i
@@ -29,8 +29,8 @@ export function redact(value: unknown, depth = 0, seen = new WeakSet<object>()):
 class Logger {
     private isDev = process.env.NODE_ENV === 'development'
 
-    private log(level: LogLevel, message: string, rawContext?: Record<string, any>) {
-        const context = rawContext && (redact(rawContext) as Record<string, any>)
+    private log(level: LogLevel, message: string, rawContext?: Record<string, unknown>) {
+        const context = rawContext && (redact(rawContext) as Record<string, unknown>)
         const entry: LogEntry = {
             level,
             message,
@@ -60,19 +60,19 @@ class Logger {
         }
     }
 
-    debug(message: string, context?: Record<string, any>) {
+    debug(message: string, context?: Record<string, unknown>) {
         if (this.isDev) this.log('debug', message, context)
     }
 
-    info(message: string, context?: Record<string, any>) {
+    info(message: string, context?: Record<string, unknown>) {
         this.log('info', message, context)
     }
 
-    warn(message: string, context?: Record<string, any>) {
+    warn(message: string, context?: Record<string, unknown>) {
         this.log('warn', message, context)
     }
 
-    error(message: string, context?: Record<string, any>) {
+    error(message: string, context?: Record<string, unknown>) {
         this.log('error', message, context)
     }
 }

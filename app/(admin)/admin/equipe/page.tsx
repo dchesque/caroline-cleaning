@@ -784,9 +784,9 @@ export default function EquipePage() {
                                     <Label>{teamT.modal.role}</Label>
                                     <Select
                                         value={editingMembro.cargo}
-                                        onValueChange={(v: any) => setEditingMembro({
+                                        onValueChange={(v) => setEditingMembro({
                                             ...editingMembro,
-                                            cargo: v
+                                            cargo: v as Membro['cargo']
                                         })}
                                     >
                                         <SelectTrigger className="bg-white border-gray-200 shadow-sm">

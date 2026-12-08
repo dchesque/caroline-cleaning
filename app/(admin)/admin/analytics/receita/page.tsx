@@ -57,9 +57,26 @@ const PERIOD_MAP: Record<string, Period> = {
     year: 'last_12_months',
 }
 
+type RevenueRow = {
+    id: string
+    data: string
+    valor: number
+    categoria?: string | null
+    descricao?: string | null
+    clientes?: { nome?: string | null } | null
+    agendamentos?: { tipo?: string | null } | null
+}
+
+type ReceitaData = {
+    summary: { total: number; average: number; count: number }
+    byMonth: { month: string; value: number }[]
+    byService: { name: string; value: number }[]
+    transactions: RevenueRow[]
+}
+
 export default function ReceitaPage() {
     const [period, setPeriod] = useState('month')
-    const [data, setData] = useState<any>({
+    const [data, setData] = useState<ReceitaData>({
         summary: { total: 0, average: 0, count: 0 },
         byMonth: [],
         byService: [],
@@ -76,9 +93,9 @@ export default function ReceitaPage() {
             const { start: startStr, end: endStr } = getDateRange(PERIOD_MAP[period] ?? 'month')
 
             // Buscar todas as receitas do período (paginado: sem corte em 1.000 linhas)
-            let revenue: any[] | null = null
+            let revenue: RevenueRow[] | null = null
             try {
-                revenue = await fetchAll<any>((from, to) =>
+                revenue = await fetchAll<RevenueRow>((from, to) =>
                     supabase
                         .from('financeiro')
                         .select(`
@@ -294,7 +311,7 @@ export default function ReceitaPage() {
                                     fill="#8884d8"
                                     dataKey="value"
                                 >
-                                    {data.byService.map((entry: any, index: number) => (
+                                    {data.byService.map((entry, index: number) => (
                                         <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
                                     ))}
                                 </Pie>
@@ -324,7 +341,7 @@ export default function ReceitaPage() {
                                 </TableRow>
                             </TableHeader>
                             <TableBody>
-                                {data.transactions.slice(0, 20).map((t: any) => (
+                                {data.transactions.slice(0, 20).map((t) => (
                                     <TableRow key={t.id}>
                                         <TableCell>{formatDate(t.data, 'short')}</TableCell>
                                         <TableCell>{t.clientes?.nome || '-'}</TableCell>
@@ -341,7 +358,7 @@ export default function ReceitaPage() {
 
                     {/* Mobile View */}
                     <div className="md:hidden space-y-4">
-                        {data.transactions.slice(0, 20).map((t: any) => (
+                        {data.transactions.slice(0, 20).map((t) => (
                             <div key={t.id} className="p-4 bg-desert-storm rounded-lg space-y-2">
                                 <div className="flex justify-between items-start">
                                     <div>

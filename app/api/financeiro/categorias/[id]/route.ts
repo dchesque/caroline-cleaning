@@ -18,7 +18,7 @@ export async function PATCH(
 
         // Field allow-list to prevent mass assignment
         const allowedFields = ['nome', 'tipo', 'descricao', 'ativo', 'cor', 'icone'] as const
-        const sanitizedBody: Record<string, any> = {}
+        const sanitizedBody: Record<string, unknown> = {}
         for (const field of allowedFields) {
             if (field in body) {
                 sanitizedBody[field] = body[field]

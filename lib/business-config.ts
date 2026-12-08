@@ -169,7 +169,7 @@ export interface BusinessSettings {
     before_after_stat_region: string;
 
     // Legacy/Others (keep for compatibility)
-    [key: string]: any;
+    [key: string]: unknown;
 }
 
 export const DEFAULT_SETTINGS: BusinessSettings = {
@@ -588,13 +588,13 @@ export function parseValue(value: unknown, defaultValue: unknown): unknown {
     return text;
 }
 
-export function mapDbToSettings(rows: any[]): BusinessSettings {
-    const settings: any = { ...DEFAULT_SETTINGS };
+export function mapDbToSettings(rows: { chave: string; valor: unknown }[]): BusinessSettings {
+    const settings: Record<string, unknown> = { ...DEFAULT_SETTINGS };
 
     rows.forEach(row => {
         if (isOrphanRow(row.chave)) return;
         const key = REVERSE_KEY_MAP[row.chave] || row.chave;
-        const parsedValue = parseValue(row.valor, (DEFAULT_SETTINGS as any)[key]);
+        const parsedValue = parseValue(row.valor, DEFAULT_SETTINGS[key]);
         settings[key] = parsedValue;
 
         // Ensure compatibility between ai_name and chat_bot_name
@@ -618,20 +618,20 @@ export async function getBusinessSettingsByGrupo(grupo: string): Promise<Partial
     if (error) throw error;
     if (!data) return {};
 
-    const settings: any = {};
+    const settings: Record<string, unknown> = {};
     data.forEach(row => {
         if (isOrphanRow(row.chave)) return;
         const key = REVERSE_KEY_MAP[row.chave] || row.chave;
-        settings[key] = parseValue(row.valor, (DEFAULT_SETTINGS as any)[key]);
+        settings[key] = parseValue(row.valor, DEFAULT_SETTINGS[key]);
     });
-    return settings;
+    return settings as Partial<BusinessSettings>;
 }
 
 export async function saveBusinessSettings(settings: Partial<BusinessSettings>, grupoInput?: string) {
     const supabase = createClient();
 
     // Use a Map to ensure unique keys (last value wins)
-    const configMap = new Map<string, any>();
+    const configMap = new Map<string, Record<string, unknown>>();
 
     Object.entries(settings).forEach(([key, value]) => {
         // Only save if the key is defined in DEFAULT_SETTINGS to avoid saving junk

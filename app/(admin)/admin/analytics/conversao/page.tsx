@@ -9,7 +9,7 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/com
 import { ArrowLeft, Users, Target, UserMinus, Loader2 } from 'lucide-react'
 import { KPICard } from '@/components/analytics/kpi-card'
 import { PeriodSelector } from '@/components/analytics/period-selector'
-import { ConversionFunnel } from '@/components/analytics/conversion-funnel'
+import { ConversionFunnel, type FunnelStep } from '@/components/analytics/conversion-funnel'
 import {
     LineChart,
     Line,
@@ -41,12 +41,19 @@ const PERIOD_MAP: Record<string, Period> = {
     year: 'year',
 }
 
+interface ConversaoData {
+    kpis: { totalLeads: number; conversionRate: number; lostLeads: number }
+    funnel: FunnelStep[]
+    dailyConversions: { date: string; value: number }[]
+    bySource: { name: string; value: number }[]
+}
+
 export default function ConversaoPage() {
     const [period, setPeriod] = useState('30d')
     const [isLoading, setIsLoading] = useState(true)
     const [loadError, setLoadError] = useState<string | null>(null)
     const [reloadKey, setReloadKey] = useState(0)
-    const [data, setData] = useState<any>({
+    const [data, setData] = useState<ConversaoData>({
         kpis: {
             totalLeads: 0,
             conversionRate: 0,
@@ -109,7 +116,7 @@ export default function ConversaoPage() {
                 dailyMap.set(new Date(t).toISOString().slice(0, 10), 0)
             }
 
-            dailyData?.forEach((d: any) => {
+            dailyData?.forEach((d) => {
                 const date = todayNY(new Date(d.created_at))
                 if (dailyMap.has(date)) {
                     dailyMap.set(date, (dailyMap.get(date) || 0) + 1)
@@ -128,7 +135,7 @@ export default function ConversaoPage() {
                 .lt('created_at', to)
 
             const sourceMap = new Map()
-            sourceData?.forEach((d: any) => {
+            sourceData?.forEach((d) => {
                 const source = d.origem || 'Não informado'
                 sourceMap.set(source, (sourceMap.get(source) || 0) + 1)
             })
@@ -294,8 +301,8 @@ export default function ConversaoPage() {
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    {data.bySource.map((item: any, idx: number) => {
-                                        const total = data.bySource.reduce((acc: number, curr: any) => acc + curr.value, 0)
+                                    {data.bySource.map((item, idx: number) => {
+                                        const total = data.bySource.reduce((acc: number, curr) => acc + curr.value, 0)
                                         const percentage = total > 0 ? (item.value / total * 100) : 0
                                         return (
                                             <tr key={idx} className="border-b border-pampas last:border-0">
@@ -343,7 +350,7 @@ export default function ConversaoPage() {
                                             paddingAngle={5}
                                             dataKey="value"
                                         >
-                                            {data.bySource.map((entry: any, index: number) => (
+                                            {data.bySource.map((entry, index: number) => (
                                                 <Cell key={`cell-${index}`} fill={CHART_COLORS[index % CHART_COLORS.length]} />
                                             ))}
                                         </Pie>

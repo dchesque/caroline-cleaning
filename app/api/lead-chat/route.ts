@@ -82,7 +82,7 @@ export async function POST(req: NextRequest) {
         phone: result.context.phone,
         zip: result.context.zip,
       },
-      contextSnapshot: result.context as Record<string, any>,
+      contextSnapshot: { ...result.context },
       errors: [],
       responseTimeMs: duration,
     }).catch(() => {})
@@ -103,7 +103,7 @@ export async function POST(req: NextRequest) {
         phone: result.context.phone,
         zip: result.context.zip,
       },
-      contextSnapshot: result.context as Record<string, any>,
+      contextSnapshot: { ...result.context },
       errors: [],
       responseTimeMs: duration,
     }).catch(() => {})

@@ -19,7 +19,7 @@ import {
 import { toast } from 'sonner'
 import { SettingsLoadError } from '@/components/admin/settings-load-error'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
-import { getBusinessSettingsByGrupo, saveBusinessSettings, DEFAULT_SETTINGS } from '@/lib/business-config'
+import { getBusinessSettingsByGrupo, saveBusinessSettings, DEFAULT_SETTINGS, type BusinessSettings } from '@/lib/business-config'
 import { ConfigLinkCard } from '@/components/admin/config-link-card'
 
 export default function SistemaConfigPage() {
@@ -29,13 +29,13 @@ export default function SistemaConfigPage() {
     const [isLoading, setIsLoading] = useState(true)
     const [loadFailed, setLoadFailed] = useState(false)
     const [isSaving, setIsSaving] = useState(false)
-    const [config, setConfig] = useState<any>(DEFAULT_SETTINGS)
+    const [config, setConfig] = useState<BusinessSettings>(DEFAULT_SETTINGS)
 
     const loadConfig = useCallback(async () => {
         setIsLoading(true)
         try {
             const data = await getBusinessSettingsByGrupo('sistema')
-            setConfig((prev: any) => ({ ...prev, ...data }))
+            setConfig((prev) => ({ ...prev, ...data }))
             setLoadFailed(false)
         } catch (error) {
             console.error('Error loading settings:', error)
