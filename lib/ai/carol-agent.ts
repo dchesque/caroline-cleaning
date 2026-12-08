@@ -27,8 +27,8 @@ export interface ChatResponse {
     metrics?: {
         llmCalls: LLMCallRecord[]
         handlersExecuted: { handler: string; duration_ms: number }[]
-        extractedData: Record<string, any>
-        contextSnapshot: Record<string, any>
+        extractedData: Record<string, unknown>
+        contextSnapshot: Record<string, unknown>
         errors: { type: 'warning' | 'error'; message: string; state?: string }[]
     }
 }

@@ -1,6 +1,6 @@
 // lib/ai/state-machine/handlers/guardrail.ts
 
-import type { StateHandler, CarolState, HandlerResult } from '../types'
+import type { StateHandler, HandlerResult } from '../types'
 import { MAX_COLLECTION_RETRIES } from '../types'
 import { extractZipFromAddress } from '../validators'
 import { askAgain } from './ask-again'
@@ -125,7 +125,7 @@ function routeTo(intent: string, context: SessionContext, message: string): Hand
 export const handleGuardrail: StateHandler = async (_message, context, _services, llm) => {
   const response = await llm.generate('guardrail', {})
 
-  let returnState = context.previousState ?? 'DETECT_INTENT'
+  const returnState = context.previousState ?? 'DETECT_INTENT'
 
   // Prevent self-loop and ping-pong
   if (returnState === 'GUARDRAIL' || returnState === 'DETECT_INTENT') {
@@ -168,7 +168,7 @@ export const handleUpdateClientInfo: StateHandler = async (message, context, ser
   const extracted = await llm.extract('client_update', updateRequest)
   const found = extracted?.updates ?? {}
 
-  const updates: Record<string, any> = {}
+  const updates: Record<string, string> = {}
 
   if (found.name) updates.nome = found.name
   if (found.email) updates.email = found.email
@@ -247,7 +247,7 @@ export const handleUpdateClientInfo: StateHandler = async (message, context, ser
   }
 
   // Reflect changes in context
-  const contextUpdates: Record<string, any> = { update_request: null }
+  const contextUpdates: Partial<SessionContext> = { update_request: null }
   if (written.includes('nome')) contextUpdates.cliente_nome = updates.nome
   if (written.includes('endereco_completo')) {
     contextUpdates.cliente_endereco = updates.endereco_completo

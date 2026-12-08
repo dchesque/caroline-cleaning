@@ -10,8 +10,8 @@ import type { BrowserContext } from '@/lib/tracking/browser-context'
 export interface ProcessingMetrics {
   llmCalls: LLMCallRecord[]
   handlersExecuted: { handler: string; duration_ms: number }[]
-  extractedData: Record<string, any>
-  contextSnapshot: Record<string, any>
+  extractedData: Record<string, unknown>
+  contextSnapshot: Record<string, unknown>
   errors: { type: 'warning' | 'error'; message: string; state?: string }[]
 }
 

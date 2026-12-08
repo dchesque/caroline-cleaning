@@ -51,7 +51,7 @@ const text = (max = 200) => z.string().max(max).nullish().catch(null)
 const hhmm = z.string().regex(/^([01]?\d|2[0-3]):[0-5]\d$/).nullish().catch(null)
 const serviceType = z.enum(SERVICE_TYPES).nullish().catch(null)
 
-export const EXTRACTION_SCHEMAS: Record<ExtractionType, z.ZodType> = {
+export const EXTRACTION_SCHEMAS = {
   phone: z.object({ phone: text(30) }),
   name: z.object({ name: text(80) }),
   address: z.object({ address: text(), zip_code: z.string().regex(/^\d{5}$/).nullish().catch(null) }),
@@ -71,11 +71,21 @@ export const EXTRACTION_SCHEMAS: Record<ExtractionType, z.ZodType> = {
   }),
   visit_preferences: z.object({ service_type: serviceType, extra_notes: text(500) }),
   addons_selection: z.object({ selected_codigos: z.array(z.string().max(60)).max(20) }),
+} satisfies Record<ExtractionType, z.ZodType>
+
+/** What `extract` returns for a type: the fields of its schema. */
+export type Extracted<T extends ExtractionType> = z.infer<(typeof EXTRACTION_SCHEMAS)[T]>
+
+/** What a step hands the model besides the message: the open times, the visits to pick from, the add-on list. */
+export interface ExtractionContext {
+  slots?: string[]
+  appointments?: unknown
+  addons_list?: string
 }
 
 // ═══ EXTRACTION PROMPTS ═══
 
-function getExtractionPrompt(type: ExtractionType, extraContext?: any): string {
+function getExtractionPrompt(type: ExtractionType, extraContext?: ExtractionContext): string {
   const base = 'You are a data extraction assistant. Return ONLY valid JSON, no extra text.'
 
   switch (type) {
@@ -215,11 +225,11 @@ export class CarolLLM {
 
   // ═══ EXTRACTION ═══
 
-  async extract(
-    type: ExtractionType,
+  async extract<T extends ExtractionType>(
+    type: T,
     message: string,
-    extraContext?: any
-  ): Promise<any | null> {
+    extraContext?: ExtractionContext
+  ): Promise<Extracted<T> | null> {
     let response
     try {
       response = await this.call('extract', {
@@ -245,7 +255,8 @@ export class CarolLLM {
         logger.warn(`[CarolLLM] extract(${type}): reply does not fit the schema`, { replyLength: content.length })
         return null
       }
-      return checked.data
+      // the schema was picked by `type`, which TypeScript cannot correlate with the result type
+      return checked.data as Extracted<T>
     } catch (error) {
       logger.error(`[CarolLLM] JSON parse error in extract(${type}):`, { replyLength: content.length, error: errorName(error) })
       return null
@@ -320,8 +331,7 @@ export class CarolLLM {
   /** Deterministic: the reply is a pure function in `replies.ts`; the model never writes it. */
   async generate<K extends ReplyKey>(
     template: K,
-    data: Parameters<(typeof REPLIES)[K]>[0],
-    _userMessage?: string
+    data: Parameters<(typeof REPLIES)[K]>[0]
   ): Promise<string> {
     return (REPLIES[template] as (d: typeof data) => string)(data)
   }
