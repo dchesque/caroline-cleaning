@@ -75,7 +75,7 @@ export function ClientsTable({ clients, isLoading, onRefresh }: ClientsTableProp
     const clientsT = t('clients')
     const common = t('common')
 
-    const statusConfig: any = {
+    const statusConfig: Record<string, { label: string; color: string }> = {
         lead: { label: clientsT.status.lead, color: 'bg-blue-100 text-blue-700' },
         ativo: { label: clientsT.status.active, color: 'bg-green-100 text-green-700' },
         pausado: { label: clientsT.status.paused, color: 'bg-yellow-100 text-yellow-700' },

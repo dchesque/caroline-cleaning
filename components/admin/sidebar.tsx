@@ -42,17 +42,18 @@ import {
     Tag,
     Images,
     LogOut,
+    type LucideIcon,
 } from 'lucide-react'
 
 type NavigationItem = {
     key: keyof TranslationKeys['sidebar']
     href: string
-    icon: any
+    icon: LucideIcon
     dividerBefore?: boolean
     submenu?: {
         key: keyof TranslationKeys['sidebar']
         href: string
-        icon: any
+        icon: LucideIcon
     }[]
 }
 
@@ -97,7 +98,7 @@ const navigation: NavigationItem[] = [
 
 interface SidebarContentProps {
     pathname: string
-    user: any
+    user: { email?: string | null } | null
     profile?: { full_name: string | null; avatar_url: string | null; role: string } | null
     onLinkClick?: () => void
 }
@@ -259,7 +260,7 @@ function SidebarContent({ pathname, user, profile, onLinkClick }: SidebarContent
     )
 }
 
-export function Sidebar({ user, profile }: { user: any; profile?: { full_name: string | null; avatar_url: string | null; role: string } | null }) {
+export function Sidebar({ user, profile }: { user: { email?: string | null } | null; profile?: { full_name: string | null; avatar_url: string | null; role: string } | null }) {
     const [isMobileOpen, setIsMobileOpen] = useState(false)
     const pathname = usePathname()
 

@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { todayNY } from '@/lib/utils'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
@@ -170,12 +170,7 @@ export default function EquipePage() {
         { value: 'general', label: groupsT.types.general },
     ]
 
-    useEffect(() => {
-        fetchMembros()
-        fetchEquipesData()
-    }, [])
-
-    const fetchMembros = async () => {
+    const fetchMembros = useCallback(async () => {
         setIsLoading(true)
         const { data, error } = await supabase.from('equipe').select('*').order('nome')
         if (error) {
@@ -185,9 +180,9 @@ export default function EquipePage() {
             setMembros(data || [])
         }
         setIsLoading(false)
-    }
+    }, [supabase])
 
-    const fetchEquipesData = async () => {
+    const fetchEquipesData = useCallback(async () => {
         const [equipesRes, membrosSimpleRes, membrosMappingRes] = await Promise.all([
             supabase.from('equipes').select('*').order('nome'),
             supabase.from('equipe').select('id, nome, cargo, cor, ativo').eq('ativo', true).order('nome'),
@@ -206,7 +201,12 @@ export default function EquipePage() {
             map[row.equipe_id].push(row.membro_id)
         }
         setEquipeMembroIds(map)
-    }
+    }, [supabase])
+
+    useEffect(() => {
+        fetchMembros()
+        fetchEquipesData()
+    }, [fetchMembros, fetchEquipesData])
 
     // ---- MEMBER HANDLERS ----
     const handleCreate = () => {
@@ -355,8 +355,8 @@ export default function EquipePage() {
             }
             setShowEquipeModal(false)
             fetchEquipesData()
-        } catch (err: any) {
-            toast.error(err.message || 'Erro ao salvar equipe')
+        } catch (err) {
+            toast.error((err instanceof Error ? err.message : '') || 'Erro ao salvar equipe')
         } finally {
             setIsSaving(false)
         }
@@ -379,8 +379,8 @@ export default function EquipePage() {
             if (error) throw error
             toast.success(equipe.ativo ? 'Equipe desativada' : 'Equipe ativada')
             fetchEquipesData()
-        } catch (err: any) {
-            toast.error(err.message || 'Erro ao alterar status')
+        } catch (err) {
+            toast.error((err instanceof Error ? err.message : '') || 'Erro ao alterar status')
         }
     }
 
@@ -412,8 +412,8 @@ export default function EquipePage() {
             toast.success('Membros atualizados!')
             setShowManageMembrosModal(false)
             fetchEquipesData()
-        } catch (err: any) {
-            toast.error(err.message || 'Erro ao salvar membros')
+        } catch (err) {
+            toast.error((err instanceof Error ? err.message : '') || 'Erro ao salvar membros')
             fetchEquipesData() // dialog stays open; show what is really stored
         } finally {
             setIsSaving(false)

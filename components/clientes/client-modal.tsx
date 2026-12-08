@@ -177,7 +177,7 @@ export function ClientModal({ open, onOpenChange, onSuccess }: ClientModalProps)
         }
     }
 
-    const handleChange = (key: string, value: any) => {
+    const handleChange = (key: string, value: unknown) => {
         setFormData(prev => ({ ...prev, [key]: value }))
     }
 
@@ -354,7 +354,7 @@ export function ClientModal({ open, onOpenChange, onSuccess }: ClientModalProps)
             onOpenChange(false)
             onSuccess?.()
             resetForm()
-        } catch (error: any) {
+        } catch (error) {
             console.error('Error saving client:', error)
             toast.error(clientsT.modal.error)
         } finally {

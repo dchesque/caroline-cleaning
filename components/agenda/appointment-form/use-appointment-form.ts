@@ -4,7 +4,7 @@ import { toast } from 'sonner'
 import { format } from 'date-fns'
 import { totalDuration, deriveOpenState } from './duration'
 import { parseCurrency, phoneSearchTerm } from '@/lib/formatters'
-import { ServicoTipo, Addon, AddonSelecionado, AppointmentFormData } from '../types'
+import { ServicoTipo, Addon, AddonSelecionado, AppointmentFormData, ClientOption } from '../types'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
 import { runRecurrencesNow } from '@/lib/actions/recurrences'
 import { readInactiveRecurrences, recurrenceActivation, type InactiveRecurrence } from '@/lib/recurrence-form'
@@ -33,11 +33,11 @@ export function useAppointmentForm({
     const [isSaving, setIsSaving] = useState(false)
     // an existing visit must be fully loaded (with its add-on snapshot) before it can be saved
     const [visitReady, setVisitReady] = useState(false)
-    const [clients, setClients] = useState<any[]>([])
+    const [clients, setClients] = useState<ClientOption[]>([])
     const [serviceTypes, setServiceTypes] = useState<ServicoTipo[]>([])
     const [addonsDisponiveis, setAddonsDisponiveis] = useState<Addon[]>([])
     const [clientSearch, setClientSearch] = useState('')
-    const [selectedClient, setSelectedClient] = useState<any>(null)
+    const [selectedClient, setSelectedClient] = useState<ClientOption | null>(null)
     const [addonsSelecionados, setAddonsSelecionados] = useState<AddonSelecionado[]>([])
     const [dataLoaded, setDataLoaded] = useState(false)
 
@@ -91,7 +91,7 @@ export function useAppointmentForm({
 
                     if (app && !error) {
                         const savedAddons: AddonSelecionado[] = Array.isArray(app.addons)
-                            ? app.addons.map((a: any) => ({
+                            ? app.addons.map((a: { codigo?: string; id?: string; nome: string; preco?: number; preco_unitario?: number; quantidade?: number }) => ({
                                 codigo: a.codigo || a.id,
                                 nome: a.nome,
                                 preco: a.preco || a.preco_unitario || 0,

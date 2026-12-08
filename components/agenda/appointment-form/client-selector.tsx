@@ -4,11 +4,12 @@ import { Button } from '@/components/ui/button'
 import { Loader2, Search, X, User } from 'lucide-react'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
 import { formatPhoneUS } from '@/lib/formatters'
+import type { ClientOption } from '../types'
 
 interface ClientSelectorProps {
-    selectedClient: any
-    onSelect: (client: any) => void
-    clients: any[]
+    selectedClient: ClientOption | null
+    onSelect: (client: ClientOption | null) => void
+    clients: ClientOption[]
     searchTerm: string
     onSearchChange: (value: string) => void
     isLoading: boolean

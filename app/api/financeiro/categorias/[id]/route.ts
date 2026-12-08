@@ -38,8 +38,8 @@ export async function PATCH(
         if (error) throw error
 
         return NextResponse.json(data[0])
-    } catch (error: any) {
-        logger.error('Error updating category', { error: error.message })
+    } catch (error) {
+        logger.error('Error updating category', { error: error instanceof Error ? error.message : String(error) })
         return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
     }
 }
@@ -66,8 +66,8 @@ export async function DELETE(
         if (error) throw error
 
         return NextResponse.json({ success: true })
-    } catch (error: any) {
-        logger.error('Error deleting category', { error: error.message })
+    } catch (error) {
+        logger.error('Error deleting category', { error: error instanceof Error ? error.message : String(error) })
         return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
     }
 }

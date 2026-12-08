@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
@@ -80,13 +80,15 @@ interface TabAgendamentosProps {
 }
 
 // valor_final is a generated column; fall back to the form's formula for rows that lack it
-const finalValue = (a: any): number =>
+const finalValue = (a: { valor_final?: number | string | null; valor?: number | string | null; valor_addons?: number | string | null; desconto_percentual?: number | string | null }): number =>
     a.valor_final != null
         ? Number(a.valor_final)
         : ((Number(a.valor) || 0) + (Number(a.valor_addons) || 0)) * (1 - (Number(a.desconto_percentual) || 0) / 100)
 
+type ClientAppointment = Parameters<typeof finalValue>[0] & { id: string; data: string; status: string; tipo: string; horario_inicio: string; duracao_minutos?: number | null }
+
 export function TabAgendamentos({ clientId }: TabAgendamentosProps) {
-    const [appointments, setAppointments] = useState<any[]>([])
+    const [appointments, setAppointments] = useState<ClientAppointment[]>([])
     const [isLoading, setIsLoading] = useState(true)
     const [showNewModal, setShowNewModal] = useState(false)
     const [cancelingId, setCancelingId] = useState<string | null>(null)
@@ -124,7 +126,7 @@ export function TabAgendamentos({ clientId }: TabAgendamentosProps) {
         ? ((canceledAppointments.length / totalAppointments) * 100).toFixed(1)
         : '0'
 
-    const fetchAppointments = async () => {
+    const fetchAppointments = useCallback(async () => {
         setIsLoading(true)
         const { data, error } = await supabase
             .from('agendamentos')
@@ -136,11 +138,11 @@ export function TabAgendamentos({ clientId }: TabAgendamentosProps) {
             setAppointments(data)
         }
         setIsLoading(false)
-    }
+    }, [supabase, clientId])
 
     useEffect(() => {
         fetchAppointments()
-    }, [clientId])
+    }, [fetchAppointments])
 
     // Calcular horário de fim
     const calcEndTime = (startTime: string, duration: number) => {
@@ -198,7 +200,7 @@ export function TabAgendamentos({ clientId }: TabAgendamentosProps) {
         }
     }
 
-    const handleCreateInvoice = async (appointment: any) => {
+    const handleCreateInvoice = async (appointment: ClientAppointment) => {
         // Verificar se já existe fatura
         const { data: existing } = await supabase
             .from('financeiro')

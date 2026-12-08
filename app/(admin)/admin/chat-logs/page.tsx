@@ -1,7 +1,7 @@
 // app/(admin)/admin/chat-logs/page.tsx
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { useRouter } from 'next/navigation'
 import { Card, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
@@ -53,7 +53,7 @@ export default function ChatLogsPage() {
   const listFrom = bounds.from
   const listTo = new Date(Date.parse(bounds.to) - 1).toISOString()
 
-  const fetchSessions = async (page = 1) => {
+  const fetchSessions = useCallback(async (page = 1) => {
     setIsLoading(true)
     setError(null)
 
@@ -83,11 +83,11 @@ export default function ChatLogsPage() {
     } finally {
       setIsLoading(false)
     }
-  }
+  }, [listFrom, listTo, hasErrors])
 
   useEffect(() => {
     fetchSessions(1)
-  }, [hasErrors, dateRange])
+  }, [fetchSessions])
 
   const handleSelect = (id: string) => {
     setSelectedId(id)

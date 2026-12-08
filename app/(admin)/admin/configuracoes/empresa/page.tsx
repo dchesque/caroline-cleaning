@@ -82,7 +82,7 @@ export default function EmpresaConfigPage() {
             mountedRef.current = false
             for (const url of pendingToRemove([pendingLogoRef.current], [], savingRef.current)) void removeStoredImage(supabase, BUCKET, url)
         }
-    }, [])
+    }, [supabase])
 
     const handleSave = async () => {
         if (savingRef.current || uploadingRef.current) return

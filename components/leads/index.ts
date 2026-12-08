@@ -22,7 +22,7 @@ export function phoneHref(scheme: 'tel' | 'sms', phone: string): string {
 }
 
 export async function fetchLeads(
-  supabase: SupabaseClient<any>,
+  supabase: SupabaseClient,
   opts: { limit?: number; onlyNew?: boolean } = {}
 ): Promise<UnifiedLead[]> {
   const { limit, onlyNew } = opts

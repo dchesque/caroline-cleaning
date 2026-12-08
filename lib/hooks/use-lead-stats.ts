@@ -61,7 +61,7 @@ export function useLeadStats() {
     }
 
     fetchStats()
-  }, [])
+  }, [supabase])
 
   return { stats, isLoading }
 }

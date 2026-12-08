@@ -97,7 +97,7 @@ export default function ContratosPage() {
         }
 
         fetchContracts()
-    }, [search, statusFilter])
+    }, [search, statusFilter, supabase])
 
     // Stats
     const stats = {

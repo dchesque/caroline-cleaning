@@ -15,10 +15,11 @@ import {
 } from '@/components/ui/dialog'
 import { toast } from 'sonner'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
+import type { FinanceCategory } from './types'
 
 interface CategoryQuickFormProps {
     tipo: 'receita' | 'custo'
-    onSuccess?: (newCategory: any) => void
+    onSuccess?: (newCategory: FinanceCategory) => void
 }
 
 export function CategoryQuickForm({ tipo, onSuccess }: CategoryQuickFormProps) {

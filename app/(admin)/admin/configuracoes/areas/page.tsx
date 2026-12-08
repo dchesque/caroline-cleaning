@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import Link from 'next/link'
 import { createClient } from '@/lib/supabase/client'
 import { Button } from '@/components/ui/button'
@@ -112,11 +112,7 @@ export default function AreasPage() {
 
     const supabase = createClient()
 
-    useEffect(() => {
-        fetchAreas()
-    }, [])
-
-    const fetchAreas = async () => {
+    const fetchAreas = useCallback(async () => {
         setIsLoading(true)
         const { data, error } = await supabase
             .from('areas_atendidas')
@@ -130,7 +126,11 @@ export default function AreasPage() {
             setAreas(data || [])
         }
         setIsLoading(false)
-    }
+    }, [supabase])
+
+    useEffect(() => {
+        fetchAreas()
+    }, [fetchAreas])
 
     const handleCreate = () => {
         setEditingItem({

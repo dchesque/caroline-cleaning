@@ -322,7 +322,7 @@ export async function TabInfo({ client }: TabInfoProps) {
                                 <p className="text-sm font-medium mb-2">Dias de atendimento:</p>
                                 <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
                                     {servicosPorDia.length > 0 ? (
-                                        servicosPorDia.map((item: any, index: number) => (
+                                        servicosPorDia.map((item: { dia: string; servico: string }, index: number) => (
                                             <div
                                                 key={index}
                                                 className="flex items-center gap-3 p-3 border rounded-lg"

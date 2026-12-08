@@ -38,7 +38,7 @@ export function TodaySchedule() {
             }
         }
         fetchAppointments()
-    }, [])
+    }, [supabase])
 
     return (
         <Card className="h-full border-none shadow-sm">

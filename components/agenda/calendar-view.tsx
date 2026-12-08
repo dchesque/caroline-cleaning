@@ -14,11 +14,12 @@ import { AppointmentDetailModal } from './appointment-detail-modal'
 import { createClient } from '@/lib/supabase/client'
 import { toast } from 'sonner'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
+import type { AgendaAppointment } from './types'
 
 type ViewType = 'month' | 'week' | 'day'
 
 interface CalendarViewProps {
-    appointments: any[]
+    appointments: AgendaAppointment[]
     onRefresh: () => void
 }
 
@@ -32,7 +33,7 @@ export function CalendarView({ appointments, onRefresh }: CalendarViewProps) {
     const [isModalOpen, setIsModalOpen] = useState(false)
     const [isDetailModalOpen, setIsDetailModalOpen] = useState(false)
     const [selectedDate, setSelectedDate] = useState<Date>(new Date())
-    const [selectedAppointment, setSelectedAppointment] = useState<any | null>(null)
+    const [selectedAppointment, setSelectedAppointment] = useState<AgendaAppointment | null>(null)
     const [appointmentIdToEdit, setAppointmentIdToEdit] = useState<string | undefined>()
 
     const supabase = useMemo(() => createClient(), [])
@@ -57,18 +58,18 @@ export function CalendarView({ appointments, onRefresh }: CalendarViewProps) {
         setIsModalOpen(true)
     }
 
-    const handleAppointmentClick = (appointment: any) => {
+    const handleAppointmentClick = (appointment: AgendaAppointment) => {
         setSelectedAppointment(appointment)
         setIsDetailModalOpen(true)
     }
 
-    const handleEditAppointment = (appointment: any) => {
+    const handleEditAppointment = (appointment: AgendaAppointment) => {
         setAppointmentIdToEdit(appointment.id)
         setIsDetailModalOpen(false)
         setIsModalOpen(true)
     }
 
-    const handleDeleteAppointment = async (appointment: any) => {
+    const handleDeleteAppointment = async (appointment: AgendaAppointment) => {
         if (!confirm(agendaT.detail?.confirmDelete)) return
 
         try {

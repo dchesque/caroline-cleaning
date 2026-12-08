@@ -106,7 +106,7 @@ export default function PaginaInicialConfigPage() {
             mountedRef.current = false
             for (const url of pendingToRemove(Object.values(pendingImagesRef.current), [], savingRef.current)) void removeStoredImage(supabase, BUCKET, url)
         }
-    }, [])
+    }, [supabase])
 
     const handleSave = async () => {
         if (savingRef.current || uploadingRef.current) return

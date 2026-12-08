@@ -18,7 +18,7 @@ import { fetchAll } from '@/lib/supabase/fetch-all'
 import { ptBR } from 'date-fns/locale'
 
 export function RevenueChart() {
-    const [data, setData] = useState<any[]>([])
+    const [data, setData] = useState<{ month: string; receita: number; despesa: number }[]>([])
     const [loadError, setLoadError] = useState<string | null>(null)
     const supabase = createClient()
 
@@ -57,7 +57,7 @@ export function RevenueChart() {
         }
 
         fetchData()
-    }, [])
+    }, [supabase])
 
     if (loadError) {
         return <div className="h-[300px] flex items-center justify-center text-destructive">{loadError}</div>
@@ -83,7 +83,7 @@ export function RevenueChart() {
                 />
                 <Tooltip
                     cursor={{ fill: 'transparent' }}
-                    formatter={(value: any) => [`$${Number(value).toFixed(2)}`, '']}
+                    formatter={(value) => [`$${Number(value).toFixed(2)}`, '']}
                     contentStyle={{
                         backgroundColor: 'white',
                         border: '1px solid #E8E4E1',

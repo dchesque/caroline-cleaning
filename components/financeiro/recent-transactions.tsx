@@ -4,9 +4,10 @@ import { useEffect, useState } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { formatCurrency, formatDate } from '@/lib/utils'
 import { TrendingUp, TrendingDown } from 'lucide-react'
+import type { FinanceTransaction } from './types'
 
 export function RecentTransactions() {
-    const [transactions, setTransactions] = useState<any[]>([])
+    const [transactions, setTransactions] = useState<FinanceTransaction[]>([])
     const supabase = createClient()
 
     useEffect(() => {
@@ -24,7 +25,7 @@ export function RecentTransactions() {
         }
 
         fetchTransactions()
-    }, [])
+    }, [supabase])
 
     if (transactions.length === 0) {
         return (

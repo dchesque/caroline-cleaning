@@ -5,9 +5,10 @@ import { format, parseISO } from 'date-fns'
 import { formatCurrencyUSD, formatPhoneUS } from '@/lib/formatters'
 import { cn } from '@/lib/utils'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
+import type { AgendaAppointment, AgendaClient, AgendaAddon } from './types'
 
 interface AppointmentCardProps {
-    appointment: any
+    appointment: AgendaAppointment
     onClick?: () => void
     showTooltip?: boolean
     variant?: 'normal' | 'compact'
@@ -18,7 +19,7 @@ export function AppointmentCard({ appointment, onClick, showTooltip = true, vari
     const cardT = t('agenda').card
 
     // Formatação de horários
-    const formatTime = (time: string) => time?.substring(0, 5)
+    const formatTime = (time?: string | null) => time?.substring(0, 5)
 
     // Cálculo do horário final
     const getEndTime = () => {
@@ -36,7 +37,7 @@ export function AppointmentCard({ appointment, onClick, showTooltip = true, vari
 
     const hasAddons = appointment.addons && Array.isArray(appointment.addons) && appointment.addons.length > 0
 
-    const getFullAddress = (client: any) => {
+    const getFullAddress = (client: AgendaClient | null | undefined) => {
         if (!client) return '';
         const parts = [];
         if (client.endereco_completo) parts.push(client.endereco_completo);
@@ -192,7 +193,7 @@ export function AppointmentCard({ appointment, onClick, showTooltip = true, vari
                                     <div className="mt-2">
                                         <p className="text-xs text-gray-400 mb-1">{cardT?.addons}</p>
                                         <div className="flex flex-wrap gap-1">
-                                            {appointment.addons.map((addon: any, idx: number) => (
+                                            {appointment.addons?.map((addon: AgendaAddon, idx: number) => (
                                                 <span key={idx} className="text-[10px] bg-[#C48B7F]/20 text-[#C48B7F] px-1.5 py-0.5 rounded">
                                                     {addon.nome}
                                                 </span>

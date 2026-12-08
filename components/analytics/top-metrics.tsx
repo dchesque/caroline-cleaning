@@ -10,13 +10,14 @@ import {
     Star,
     Repeat,
     DollarSign,
-    Users
+    Users,
+    type LucideIcon
 } from 'lucide-react'
 
 interface Metric {
     label: string
     value: string
-    icon: any
+    icon: LucideIcon
 }
 
 export function TopMetrics() {
@@ -91,7 +92,7 @@ export function TopMetrics() {
         }
 
         fetchMetrics()
-    }, [])
+    }, [supabase])
 
     if (isLoading) {
         return <div className="h-[350px] flex items-center justify-center text-muted-foreground">Carregando...</div>

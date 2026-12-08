@@ -3,16 +3,17 @@ import { ptBR, enUS } from 'date-fns/locale'
 import { AppointmentCard } from './appointment-card'
 import { useEffect, useState } from 'react'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
+import type { AgendaAppointment } from './types'
 
 interface DayViewProps {
     currentDate: Date
-    appointments: any[]
+    appointments: AgendaAppointment[]
     onSlotClick: (date: Date) => void
-    onAppointmentClick: (appointment: any) => void
+    onAppointmentClick: (appointment: AgendaAppointment) => void
 }
 
 interface PositionedAppointment {
-    appointment: any
+    appointment: AgendaAppointment
     top: number
     height: number
     column: number

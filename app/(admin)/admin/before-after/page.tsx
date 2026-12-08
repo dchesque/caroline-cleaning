@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { Button } from '@/components/ui/button'
 import { Plus } from 'lucide-react'
@@ -20,7 +20,7 @@ export default function BeforeAfterPage() {
     const [modalOpen, setModalOpen] = useState(false)
     const [editing, setEditing] = useState<BeforeAfterItem | null>(null)
 
-    async function load() {
+    const load = useCallback(async () => {
         setLoading(true)
         const { data } = await supabase
             .from('before_after')
@@ -29,11 +29,11 @@ export default function BeforeAfterPage() {
             .order('created_at', { ascending: false })
         setItems((data ?? []) as BeforeAfterItem[])
         setLoading(false)
-    }
+    }, [supabase])
 
     useEffect(() => {
         void load()
-    }, [])
+    }, [load])
 
     // every write (modal save, toggle, delete) ends here: the home reads this list from the 'public-config' cache
     function afterWrite() {

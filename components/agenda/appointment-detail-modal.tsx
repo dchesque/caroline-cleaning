@@ -24,13 +24,14 @@ import {
 import { Button } from '@/components/ui/button'
 import { formatCurrencyUSD, formatPhoneUS } from '@/lib/formatters'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
+import type { AgendaAppointment, AgendaClient, AgendaAddon } from './types'
 
 interface AppointmentDetailModalProps {
-    appointment: any | null
+    appointment: AgendaAppointment | null
     open: boolean
     onOpenChange: (open: boolean) => void
-    onEdit?: (appointment: any) => void
-    onDelete?: (appointment: any) => void
+    onEdit?: (appointment: AgendaAppointment) => void
+    onDelete?: (appointment: AgendaAppointment) => void
 }
 
 export function AppointmentDetailModal({
@@ -58,9 +59,9 @@ export function AppointmentDetailModal({
         return agendaT.status?.[status as keyof typeof agendaT.status] || status
     }
 
-    const formatTime = (time: string) => time?.substring(0, 5)
+    const formatTime = (time?: string | null) => time?.substring(0, 5)
 
-    const getFullAddress = (client: any) => {
+    const getFullAddress = (client: AgendaClient | null | undefined) => {
         if (!client) return agendaT.detail?.addressNotProvided;
         const parts = [];
         if (client.endereco_completo) parts.push(client.endereco_completo);
@@ -177,7 +178,7 @@ export function AppointmentDetailModal({
 
                         {appointment.addons && Array.isArray(appointment.addons) && appointment.addons.length > 0 && (
                             <div className="pl-4 space-y-1">
-                                {appointment.addons.map((addon: any, idx: number) => (
+                                {appointment.addons.map((addon: AgendaAddon, idx: number) => (
                                     <div key={idx} className="flex justify-between text-xs text-muted-foreground">
                                         <span>• {addon.nome} x{addon.quantidade}</span>
                                         <span>+{formatCurrencyUSD(addon.preco * addon.quantidade)}</span>

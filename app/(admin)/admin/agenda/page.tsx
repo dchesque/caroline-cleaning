@@ -1,23 +1,24 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { CalendarView } from '@/components/agenda/calendar-view'
 import { createClient } from '@/lib/supabase/client'
 import { Loader2, AlertCircle, RefreshCw } from 'lucide-react'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
+import type { AgendaAppointment } from '@/components/agenda/types'
 
 export default function AgendaPage() {
     const { t } = useAdminI18n()
     const agendaT = t('agenda')
 
-    const [appointments, setAppointments] = useState<any[]>([])
+    const [appointments, setAppointments] = useState<AgendaAppointment[]>([])
     const [isLoading, setIsLoading] = useState(true)
     const [error, setError] = useState<string | null>(null)
     const supabase = createClient()
 
-    const fetchAppointments = async () => {
+    const fetchAppointments = useCallback(async () => {
         setIsLoading(true)
         setError(null)
         try {
@@ -37,11 +38,11 @@ export default function AgendaPage() {
         } finally {
             setIsLoading(false)
         }
-    }
+    }, [supabase, agendaT])
 
     useEffect(() => {
         fetchAppointments()
-    }, [])
+    }, [fetchAppointments])
 
     if (isLoading) {
         return (

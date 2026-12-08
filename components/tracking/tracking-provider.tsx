@@ -21,11 +21,11 @@ import {
 // Declarações globais para TypeScript
 declare global {
     interface Window {
-        fbq: any;
-        _fbq: any;
-        gtag: any;
-        dataLayer: any[];
-        ttq: any;
+        fbq: (...args: unknown[]) => void;
+        _fbq: unknown;
+        gtag: (...args: unknown[]) => void;
+        dataLayer: unknown[];
+        ttq: { track: (event: string, params?: Record<string, unknown>) => void };
     }
 }
 

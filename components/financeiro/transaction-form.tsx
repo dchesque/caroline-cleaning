@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { todayNY } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
@@ -25,10 +25,11 @@ import { Loader2 } from 'lucide-react'
 import { FORMAS_PAGAMENTO } from './constants'
 import { CategoryQuickForm } from './category-quick-form'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
+import type { FinanceTransaction, FinanceCategory } from './types'
 
 interface TransactionFormProps {
     type: 'receita' | 'custo'
-    transaction?: any | null
+    transaction?: FinanceTransaction | null
     open: boolean
     onOpenChange: (open: boolean) => void
     onSuccess: () => void
@@ -54,8 +55,8 @@ export function TransactionForm({
         status: 'pendente',
         cliente_id: 'null'
     })
-    const [clientes, setClientes] = useState<any[]>([])
-    const [dbCategories, setDbCategories] = useState<any[]>([])
+    const [clientes, setClientes] = useState<{ id: string; nome: string }[]>([])
+    const [dbCategories, setDbCategories] = useState<FinanceCategory[]>([])
     const supabase = createClient()
 
     useEffect(() => {
@@ -84,7 +85,7 @@ export function TransactionForm({
         }
     }, [transaction, open, type])
 
-    const fetchCategories = async () => {
+    const fetchCategories = useCallback(async () => {
         const { data } = await supabase
             .from('financeiro_categorias')
             .select('*')
@@ -93,13 +94,13 @@ export function TransactionForm({
             .order('nome')
 
         if (data) setDbCategories(data)
-    }
+    }, [supabase, type])
 
     useEffect(() => {
         if (open) {
             fetchCategories()
         }
-    }, [open, type])
+    }, [open, fetchCategories])
 
     useEffect(() => {
         if (type === 'receita') {
@@ -114,7 +115,7 @@ export function TransactionForm({
             }
             fetchClientes()
         }
-    }, [type])
+    }, [type, supabase])
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault()
@@ -128,7 +129,7 @@ export function TransactionForm({
                 return
             }
 
-            const payload: any = {
+            const payload: Record<string, string | number | null> = {
                 tipo: type,
                 categoria: formData.categoria,
                 subcategoria: formData.subcategoria || null,

@@ -74,7 +74,7 @@ export function OverviewChart() {
         }
 
         fetchData()
-    }, []) // Removed dependency on supabase
+    }, [supabase])
 
     if (isLoading) {
         return <div className="h-[350px] flex items-center justify-center text-muted-foreground">Carregando...</div>
@@ -126,7 +126,7 @@ export function OverviewChart() {
                         borderRadius: '8px',
                         boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)'
                     }}
-                    formatter={(value: any, name: any) => [
+                    formatter={(value, name) => [
                         name === 'receita' ? `$${Number(value).toFixed(2)}` : value,
                         name === 'receita' ? 'Receita' : 'Agendamentos'
                     ]}

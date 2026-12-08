@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { ClientsTable } from '@/components/clientes/clients-table'
 import { ClientsFilters } from '@/components/clientes/clients-filters'
 import { ClientModal } from '@/components/clientes/client-modal'
@@ -25,7 +25,7 @@ export default function ClientesPage() {
     })
     const supabase = createClient()
 
-    const fetchClients = async () => {
+    const fetchClients = useCallback(async () => {
         setIsLoading(true)
         let query = supabase.from('clientes').select('*').is('deleted_at', null)
 
@@ -40,11 +40,11 @@ export default function ClientesPage() {
         const { data } = await query
         setClients(data || [])
         setIsLoading(false)
-    }
+    }, [supabase, filters])
 
     useEffect(() => {
         fetchClients()
-    }, [filters])
+    }, [fetchClients])
 
     return (
         <div className="space-y-6">

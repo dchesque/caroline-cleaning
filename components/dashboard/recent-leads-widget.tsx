@@ -30,7 +30,7 @@ export function RecentLeadsWidget() {
                 setError('Failed to load leads')
             })
             .finally(() => setIsLoading(false))
-    }, [])
+    }, [supabase])
 
     return (
         <Card>

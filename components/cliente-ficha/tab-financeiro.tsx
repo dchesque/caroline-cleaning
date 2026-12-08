@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
@@ -39,6 +39,7 @@ import { format, startOfMonth, endOfMonth, parseISO } from 'date-fns'
 import { toast } from 'sonner'
 import { todayNY } from '@/lib/utils'
 import { TransactionForm } from '@/components/financeiro/transaction-form'
+import type { FinanceTransaction } from '@/components/financeiro/types'
 
 const STATUS_COLORS: Record<string, string> = {
     pendente: 'bg-yellow-100 text-yellow-700',
@@ -52,9 +53,9 @@ interface TabFinanceiroProps {
 }
 
 export function TabFinanceiro({ clientId }: TabFinanceiroProps) {
-    const [transactions, setTransactions] = useState<any[]>([])
+    const [transactions, setTransactions] = useState<FinanceTransaction[]>([])
     const [isLoading, setIsLoading] = useState(true)
-    const [editingTransaction, setEditingTransaction] = useState<any>(null)
+    const [editingTransaction, setEditingTransaction] = useState<FinanceTransaction | null>(null)
     const [showEditModal, setShowEditModal] = useState(false)
     const supabase = createClient()
 
@@ -74,7 +75,7 @@ export function TabFinanceiro({ clientId }: TabFinanceiroProps) {
 
     const lastPayment = paidTransactions[0]
 
-    const fetchTransactions = async () => {
+    const fetchTransactions = useCallback(async () => {
         setIsLoading(true)
         const { data, error } = await supabase
             .from('financeiro')
@@ -86,14 +87,14 @@ export function TabFinanceiro({ clientId }: TabFinanceiroProps) {
             setTransactions(data)
         }
         setIsLoading(false)
-    }
+    }, [supabase, clientId])
 
     useEffect(() => {
         fetchTransactions()
-    }, [clientId])
+    }, [fetchTransactions])
 
     const handleUpdateStatus = async (id: string, newStatus: string) => {
-        const updates: any = { status: newStatus }
+        const updates: { status: string; data_pagamento?: string | null } = { status: newStatus }
 
         // Se for pago, define a data de pagamento
         if (newStatus === 'pago') {
@@ -133,7 +134,7 @@ export function TabFinanceiro({ clientId }: TabFinanceiroProps) {
         }
     }
 
-    const handleEdit = (transaction: any) => {
+    const handleEdit = (transaction: FinanceTransaction) => {
         setEditingTransaction(transaction)
         setShowEditModal(true)
     }

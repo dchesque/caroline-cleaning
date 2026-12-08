@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef, useCallback } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
 import { Button } from '@/components/ui/button'
@@ -66,9 +66,7 @@ export default function ContaPage() {
 
     const adminInputStyles = "bg-white border-gray-200 shadow-sm focus:border-brandy-rose-400 focus:ring-brandy-rose-400"
 
-    useEffect(() => { fetchProfile() }, [])
-
-    async function fetchProfile() {
+    const fetchProfile = useCallback(async () => {
         try {
             setLoading(true)
             const response = await fetch('/api/profile')
@@ -81,7 +79,9 @@ export default function ContaPage() {
         } finally {
             setLoading(false)
         }
-    }
+    }, [accountT])
+
+    useEffect(() => { fetchProfile() }, [fetchProfile])
 
     async function handleUpdateProfile() {
         if (!profile) return

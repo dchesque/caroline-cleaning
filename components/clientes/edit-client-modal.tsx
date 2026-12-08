@@ -223,7 +223,7 @@ export function EditClientModal({ open, onOpenChange, clientId, onSuccess }: Edi
         }
 
         fetchInitialData()
-    }, [open, clientId])
+    }, [open, clientId, supabase])
 
     // Utility Functions (Shared with ClientModal, could be extracted)
     const fetchAddressByZip = async (zipCode: string) => {
@@ -246,7 +246,7 @@ export function EditClientModal({ open, onOpenChange, clientId, onSuccess }: Edi
         }
     }
 
-    const handleChange = (key: string, value: any) => {
+    const handleChange = (key: string, value: unknown) => {
         setFormData(prev => ({ ...prev, [key]: value }))
     }
 
@@ -399,9 +399,9 @@ export function EditClientModal({ open, onOpenChange, clientId, onSuccess }: Edi
             toast.success('Cliente atualizado com sucesso!')
             onSuccess?.()
             onOpenChange(false)
-        } catch (error: any) {
+        } catch (error) {
             console.error('Error updating client:', error)
-            toast.error(`Erro ao atualizar cliente: ${error.message}`)
+            toast.error(`Erro ao atualizar cliente: ${error instanceof Error ? error.message : String(error)}`)
         } finally {
             setIsSaving(false)
         }

@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -144,11 +144,7 @@ export default function ServicosPage() {
 
     const supabase = createClient()
 
-    useEffect(() => {
-        fetchData()
-    }, [])
-
-    const fetchData = async () => {
+    const fetchData = useCallback(async () => {
         setIsLoading(true)
 
         try {
@@ -176,7 +172,11 @@ export default function ServicosPage() {
         } finally {
             setIsLoading(false)
         }
-    }
+    }, [supabase, common])
+
+    useEffect(() => {
+        fetchData()
+    }, [fetchData])
 
     // SERVIÇOS HANDLERS
     const openServicoModal = (servico?: ServicoTipo) => {

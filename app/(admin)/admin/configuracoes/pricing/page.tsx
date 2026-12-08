@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useCallback } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -64,11 +64,7 @@ export default function PricingConfigPage() {
 
     const supabase = createClient()
 
-    useEffect(() => {
-        fetchPricing()
-    }, [])
-
-    async function fetchPricing() {
+    const fetchPricing = useCallback(async () => {
         setIsLoading(true)
         const { data, error } = await supabase
             .from('pricing_config')
@@ -82,7 +78,11 @@ export default function PricingConfigPage() {
             setPricing(data || [])
         }
         setIsLoading(false)
-    }
+    }, [supabase, pricingT])
+
+    useEffect(() => {
+        fetchPricing()
+    }, [fetchPricing])
 
     function handleEdit(item: PricingConfig) {
         setEditingItem({ ...item })

@@ -91,7 +91,7 @@ export function StatsCards() {
             }
         }
         fetchStats()
-    }, [])
+    }, [supabase])
 
     if (isLoading) {
         return (

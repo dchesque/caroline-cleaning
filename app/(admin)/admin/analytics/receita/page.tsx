@@ -136,7 +136,7 @@ export default function ReceitaPage() {
         }
 
         fetchData()
-    }, [period])
+    }, [period, supabase])
 
     const handleExportExcel = () => {
         exportToExcel(data.transactions, 'relatorio-receita')
@@ -263,7 +263,7 @@ export default function ReceitaPage() {
                                     tickFormatter={(v) => `$${v}`}
                                 />
                                 <Tooltip
-                                    formatter={(value: any) => [`$${Number(value).toFixed(2)}`, 'Receita']}
+                                    formatter={(value) => [`$${Number(value).toFixed(2)}`, 'Receita']}
                                     contentStyle={{
                                         backgroundColor: 'white',
                                         border: '1px solid #E8E4E1',
@@ -298,7 +298,7 @@ export default function ReceitaPage() {
                                         <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
                                     ))}
                                 </Pie>
-                                <Tooltip formatter={(value: any) => `$${Number(value).toFixed(2)}`} />
+                                <Tooltip formatter={(value) => `$${Number(value).toFixed(2)}`} />
                                 <Legend />
                             </PieChart>
                         </ResponsiveContainer>

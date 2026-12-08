@@ -28,8 +28,8 @@ export async function GET(request: Request) {
         if (error) throw error
 
         return NextResponse.json(data)
-    } catch (error: any) {
-        logger.error('Error fetching categories', { error: error.message })
+    } catch (error) {
+        logger.error('Error fetching categories', { error: error instanceof Error ? error.message : String(error) })
         return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
     }
 }
@@ -64,8 +64,8 @@ export async function POST(request: Request) {
         if (error) throw error
 
         return NextResponse.json(data[0])
-    } catch (error: any) {
-        logger.error('Error creating category', { error: error.message })
+    } catch (error) {
+        logger.error('Error creating category', { error: error instanceof Error ? error.message : String(error) })
         return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
     }
 }

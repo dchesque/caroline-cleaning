@@ -1,6 +1,6 @@
 'use client'
 
-import { Suspense, useState, useEffect } from 'react'
+import { Suspense, useState, useEffect, useCallback } from 'react'
 import Link from 'next/link'
 import { createClient } from '@/lib/supabase/client'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -48,7 +48,7 @@ export default function AnalyticsPage() {
     const [loadError, setLoadError] = useState<string | null>(null)
     const supabase = createClient()
 
-    const fetchData = async () => {
+    const fetchData = useCallback(async () => {
         setIsLoading(true)
         const thisMonth = getDateRange('month')
         const lastMonth = getDateRange('last_month')
@@ -164,11 +164,11 @@ export default function AnalyticsPage() {
             ]
         })
         setIsLoading(false)
-    }
+    }, [supabase, analyticsT])
 
     useEffect(() => {
         fetchData()
-    }, [])
+    }, [fetchData])
 
     if (loadError && !isLoading) {
         return (

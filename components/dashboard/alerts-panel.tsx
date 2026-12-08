@@ -86,7 +86,7 @@ export function AlertsPanel() {
 
                 // Low ratings
                 if (lowRatingRes.data && lowRatingRes.data.length > 0) {
-                    const item = lowRatingRes.data[0] as any
+                    const item = lowRatingRes.data[0] as unknown as { rating: number; clientes?: { nome?: string } | null }
                     const clientName = item.clientes?.nome || 'Client'
                     collected.push({
                         title: dashboardT.alerts.lowRating,

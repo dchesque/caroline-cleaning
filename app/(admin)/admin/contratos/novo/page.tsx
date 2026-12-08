@@ -23,6 +23,7 @@ import { formatCurrency, todayNY } from '@/lib/utils'
 import { formatPhoneUS } from '@/lib/formatters'
 import { runRecurrencesNow } from '@/lib/actions/recurrences'
 import { readInactiveRecurrences, recurrenceActivation } from '@/lib/recurrence-form'
+import type { PostgrestError } from '@supabase/supabase-js'
 import { logger } from '@/lib/logger'
 
 const TIPOS_SERVICO = [
@@ -168,7 +169,7 @@ Property Address: ${selectedCliente ? (selectedCliente.endereco_completo || '___
         } else {
             setClientes([])
         }
-    }, [searchTerm])
+    }, [searchTerm, supabase])
 
     const handleSave = async (enviar: boolean = false) => {
         if (!selectedCliente) {
@@ -289,9 +290,9 @@ Property Address: ${selectedCliente ? (selectedCliente.endereco_completo || '___
             toast.success(enviar ? 'Contrato criado e enviado!' : 'Contrato salvo como rascunho!')
             router.push(`/admin/contratos/${contrato.id}`)
 
-        } catch (error: any) {
+        } catch (error) {
             console.error('Error saving contract:', error)
-            toast.error(`Erro: ${error.message || error.details || 'Falha ao salvar contrato'}`)
+            toast.error(`Erro: ${(error as PostgrestError).message || (error as PostgrestError).details || 'Falha ao salvar contrato'}`)
         } finally {
             setIsSaving(false)
         }

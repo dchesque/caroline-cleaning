@@ -90,7 +90,7 @@ export function LeadDetailModal({ lead, open, onOpenChange, onLeadUpdated, onCon
     setIsSaving(true)
 
     try {
-      const updateData: any = { status: newStatus }
+      const updateData: { status: string; contacted_at?: string } = { status: newStatus }
 
       if (newStatus === 'contatado' && lead.status !== 'contatado') {
         updateData.contacted_at = new Date().toISOString()

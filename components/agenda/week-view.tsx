@@ -4,16 +4,17 @@ import { cn } from '@/lib/utils'
 import { AppointmentCard } from './appointment-card'
 import { useEffect, useState } from 'react'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
+import type { AgendaAppointment } from './types'
 
 interface WeekViewProps {
     currentDate: Date
-    appointments: any[]
+    appointments: AgendaAppointment[]
     onSlotClick: (date: Date) => void
-    onAppointmentClick: (appointment: any) => void
+    onAppointmentClick: (appointment: AgendaAppointment) => void
 }
 
 interface PositionedAppointment {
-    appointment: any
+    appointment: AgendaAppointment
     top: number
     height: number
     column: number
@@ -69,7 +70,7 @@ export function WeekView({ currentDate, appointments, onSlotClick, onAppointment
     }
 
     // Detecta sobreposição de horários e calcula colunas para um dia específico
-    const getPositionedAppointments = (dayAppointments: any[]): PositionedAppointment[] => {
+    const getPositionedAppointments = (dayAppointments: AgendaAppointment[]): PositionedAppointment[] => {
         const positioned: PositionedAppointment[] = []
 
         dayAppointments.forEach(app => {

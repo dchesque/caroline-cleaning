@@ -191,7 +191,7 @@ export default function CarolPerformancePage() {
 
         fetchData()
         return () => { cancelled = true }
-    }, [period, reloadKey])
+    }, [period, reloadKey, supabase])
 
     if (loadError) return <LoadError message={loadError} onRetry={() => setReloadKey(k => k + 1)} />
 

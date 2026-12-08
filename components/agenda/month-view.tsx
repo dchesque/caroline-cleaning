@@ -2,12 +2,13 @@ import { startOfMonth, endOfMonth, eachDayOfInterval, format, isSameMonth, isSam
 import { ptBR, enUS } from 'date-fns/locale'
 import { AppointmentCard } from './appointment-card'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
+import type { AgendaAppointment } from './types'
 
 interface MonthViewProps {
     currentDate: Date
-    appointments: any[]
+    appointments: AgendaAppointment[]
     onDayClick: (date: Date) => void
-    onAppointmentClick: (appointment: any) => void
+    onAppointmentClick: (appointment: AgendaAppointment) => void
 }
 
 export function MonthView({ currentDate, appointments, onDayClick, onAppointmentClick }: MonthViewProps) {

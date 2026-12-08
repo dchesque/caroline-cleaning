@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import Link from 'next/link'
 import { createClient } from '@/lib/supabase/client'
 import { Card, CardContent } from '@/components/ui/card'
@@ -31,11 +31,11 @@ interface TabContratoProps {
 }
 
 export function TabContrato({ client }: TabContratoProps) {
-    const [contracts, setContracts] = useState<any[]>([])
+    const [contracts, setContracts] = useState<{ id: string; numero?: string | null; status: string; data_inicio: string; tipo_servico?: string | null; valor_acordado?: number | null }[]>([])
     const [isLoading, setIsLoading] = useState(true)
     const supabase = createClient()
 
-    const fetchContracts = async () => {
+    const fetchContracts = useCallback(async () => {
         setIsLoading(true)
         const { data, error } = await supabase
             .from('contratos')
@@ -47,11 +47,11 @@ export function TabContrato({ client }: TabContratoProps) {
             setContracts(data)
         }
         setIsLoading(false)
-    }
+    }, [supabase, client.id])
 
     useEffect(() => {
         fetchContracts()
-    }, [client.id])
+    }, [fetchContracts])
 
     if (isLoading) {
         return (

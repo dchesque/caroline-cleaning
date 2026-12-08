@@ -18,7 +18,7 @@ interface ClientsFiltersProps {
         sortBy: string
         sortOrder: 'asc' | 'desc'
     }
-    onChange: (filters: any) => void
+    onChange: (filters: ClientsFiltersProps['filters']) => void
 }
 
 export function ClientsFilters({ filters, onChange }: ClientsFiltersProps) {
@@ -55,7 +55,7 @@ export function ClientsFilters({ filters, onChange }: ClientsFiltersProps) {
                 value={`${filters.sortBy}-${filters.sortOrder}`}
                 onValueChange={(value) => {
                     const [sortBy, sortOrder] = value.split('-')
-                    onChange({ ...filters, sortBy, sortOrder })
+                    onChange({ ...filters, sortBy, sortOrder: sortOrder as 'asc' | 'desc' })
                 }}
             >
                 <SelectTrigger className="w-full sm:w-[180px] bg-white border-gray-200 shadow-sm">

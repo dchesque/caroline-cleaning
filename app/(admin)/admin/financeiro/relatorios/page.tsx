@@ -73,7 +73,7 @@ export default function RelatoriosPage() {
             setLoading(false)
         }
         fetchData()
-    }, [])
+    }, [supabase])
 
     // Filter transactions by selected period
     const filteredTransactions = useMemo(() => {
@@ -271,7 +271,7 @@ export default function RelatoriosPage() {
                                     tickFormatter={(value) => `$${value}`}
                                 />
                                 <Tooltip
-                                    formatter={(value: any) => formatCurrency(value)}
+                                    formatter={(value) => formatCurrency(Number(value))}
                                     contentStyle={{ borderRadius: '8px', border: 'none', boxShadow: '0 4px 12px rgba(0,0,0,0.1)' }}
                                 />
                                 <Legend verticalAlign="top" height={36} />
@@ -316,7 +316,7 @@ export default function RelatoriosPage() {
                                     axisLine={false}
                                 />
                                 <Tooltip
-                                    formatter={(value: any) => formatCurrency(value)}
+                                    formatter={(value) => formatCurrency(Number(value))}
                                     contentStyle={{ borderRadius: '8px', border: 'none', boxShadow: '0 4px 12px rgba(0,0,0,0.1)' }}
                                 />
                                 <Bar dataKey="value" fill="#C17B7B" radius={[0, 4, 4, 0]} barSize={30} />
@@ -347,7 +347,7 @@ export default function RelatoriosPage() {
                                         <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
                                     ))}
                                 </Pie>
-                                <Tooltip formatter={(value: any) => formatCurrency(value)} />
+                                <Tooltip formatter={(value) => formatCurrency(Number(value))} />
                                 <Legend />
                             </PieChart>
                         </ResponsiveContainer>
