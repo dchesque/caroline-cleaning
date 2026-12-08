@@ -25,11 +25,11 @@ export function sumRevenue(rows: Row[]) {
 
 /**
  * Expenses, one rule for every screen (Resumo, Despesas, Relatórios): a cost counts when it is paid.
- * `total` is that number; `pending` (whatever is not paid) is shown apart and is not in it.
+ * `total` is that number; `pending` is shown apart and is not in it. A cancelled or refunded cost is in neither.
  */
 export function sumExpenses(rows: Row[]) {
     const paid = sumValor(rows.filter(r => r.status === 'pago'))
-    return { total: paid, paid, pending: sumValor(rows.filter(r => r.status !== 'pago')) }
+    return { total: paid, paid, pending: sumValor(rows.filter(r => r.status === 'pendente')) }
 }
 
 /** One item per category, biggest first. */

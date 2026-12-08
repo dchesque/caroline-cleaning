@@ -21,7 +21,10 @@ describe('finance totals', () => {
     })
 
     it('expenses: the total is the paid rows; pending is apart', () => {
-        expect(sumExpenses([{ valor: 10.1, status: 'pago' }, { valor: 20.2, status: 'pago' }, { valor: 5, status: 'pendente' }]))
+        expect(sumExpenses([
+            { valor: 10.1, status: 'pago' }, { valor: 20.2, status: 'pago' }, { valor: 5, status: 'pendente' },
+            { valor: 40, status: 'cancelado' }, { valor: 60, status: 'reembolsado' },
+        ]))
             .toEqual({ total: 30.3, paid: 30.3, pending: 5 })
     })
 
