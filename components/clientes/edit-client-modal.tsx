@@ -285,7 +285,7 @@ export function EditClientModal({ open, onOpenChange, clientId, onSuccess }: Edi
             const inputError = recurrenceInputError(loadedRecurrence?.form ?? null, formData)
             if (inputError) {
                 setActiveTab('service')
-                toast.error(inputError === 'time' ? clientsT.modal.validation.recurrenceTimeInvalid : clientsT.modal.validation.recurrenceValueInvalid)
+                toast.error(inputError === 'days' ? clientsT.modal.validation.recurrenceDaysInvalid : inputError === 'time' ? clientsT.modal.validation.recurrenceTimeInvalid : clientsT.modal.validation.recurrenceValueInvalid)
                 return
             }
         }
@@ -342,10 +342,19 @@ export function EditClientModal({ open, onOpenChange, clientId, onSuccess }: Edi
             // 2. Recurrence: only what changed; untouched means no write; one-time deactivates the stored row.
             const change = recurrenceChange(loadedRecurrence?.form ?? null, formData)
             if (change) {
-                const { error: recurrenceError } = loadedRecurrence
-                    ? await supabase.from('recorrencias').update(change).eq('id', loadedRecurrence.id)
-                    : await supabase.from('recorrencias').insert([{ cliente_id: clientId, ...change }])
-                if (recurrenceError) throw recurrenceError
+                // Switching to one-time turns off EVERY active row of the customer, not only the one loaded.
+                const { error: recurrenceError } = formData.frequencia === 'one_time'
+                    ? await supabase.from('recorrencias').update(change).eq('cliente_id', clientId).eq('ativo', true)
+                    : loadedRecurrence
+                        ? await supabase.from('recorrencias').update(change).eq('id', loadedRecurrence.id)
+                        : await supabase.from('recorrencias').insert([{ cliente_id: clientId, ...change }])
+                if (recurrenceError) {
+                    // The customer is already saved: say so, refresh the page behind and keep the modal open to retry.
+                    console.error('Error saving recurrence:', recurrenceError)
+                    toast.error(clientsT.modal.recurrenceNotSaved)
+                    onSuccess?.()
+                    return
+                }
 
                 if (formData.frequencia !== 'one_time') {
                     // The customer and recurrence are saved: a failure here only delays the visits to the nightly job.

@@ -54,11 +54,12 @@ export function recurrenceFormFromRow(row: RecurrenceRow): RecurrenceForm {
 const validTime = (horario: string) => /^([01]\d|2[0-3]):[0-5]\d$/.test(horario)
 
 /**
- * Which input blocks the save. With a stored recurrence only what the admin changed is checked (a stored
+ * Which input blocks the save: no weekday chosen, or the time/price. With a stored recurrence only what the admin changed is checked (a stored
  * price of 0 from the old forms must not block a phone change); without one both are required.
  */
-export function recurrenceInputError(stored: RecurrenceForm | null, form: RecurrenceForm): 'time' | 'value' | null {
+export function recurrenceInputError(stored: RecurrenceForm | null, form: RecurrenceForm): 'days' | 'time' | 'value' | null {
   if (form.frequencia === 'one_time') return null
+  if (form.diasServicos.length === 0) return 'days' // no silent Monday
   if ((!stored || stored.horario !== form.horario) && !validTime(form.horario)) return 'time'
   if ((!stored || stored.valor.trim() !== form.valor.trim()) && !(parseCurrency(form.valor) > 0)) return 'value'
   return null

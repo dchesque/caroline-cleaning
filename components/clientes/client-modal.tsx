@@ -277,7 +277,7 @@ export function ClientModal({ open, onOpenChange, onSuccess }: ClientModalProps)
             const inputError = recurrenceInputError(null, formData)
             if (inputError) {
                 setStep(4)
-                toast.error(inputError === 'time' ? clientsT.modal.validation.recurrenceTimeInvalid : clientsT.modal.validation.recurrenceValueInvalid)
+                toast.error(inputError === 'days' ? clientsT.modal.validation.recurrenceDaysInvalid : inputError === 'time' ? clientsT.modal.validation.recurrenceTimeInvalid : clientsT.modal.validation.recurrenceValueInvalid)
                 return
             }
         }

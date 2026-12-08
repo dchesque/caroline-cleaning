@@ -62,6 +62,10 @@ describe('recurrenceInputError', () => {
     expect(recurrenceInputError(null, { ...base, valor: '0' })).toBe('value')
     expect(recurrenceInputError(null, base)).toBeNull()
   })
+  it('a recurrence with no weekday chosen is refused, stored row or not', () => {
+    expect(recurrenceInputError(null, { ...base, diasServicos: [] })).toBe('days')
+    expect(recurrenceInputError(base, { ...base, diasServicos: [] })).toBe('days')
+  })
   it('one-time is never checked', () => {
     expect(recurrenceInputError(null, { ...base, frequencia: 'one_time', horario: '', valor: '' })).toBeNull()
   })
