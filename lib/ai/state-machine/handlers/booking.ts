@@ -5,7 +5,7 @@ import { MAX_COLLECTION_RETRIES } from '../types'
 import type { CarolLLM } from '../../llm'
 import { getDurationForService } from '../validators'
 import {
-  MAX_DAYS_AHEAD, dateProblem, mentionedWeekday, normalizeClock, parseChannel, parseClockTime, parseConfirmation, parseDate, parseDecline,
+  MAX_DAYS_AHEAD, type DateProblem, dateProblem, mentionedWeekday, normalizeClock, parseChannel, parseClockTime, parseConfirmation, parseDate, parseDecline,
   parseServiceType, parseTime, timeIsUnclear, validDate, weekdayOf,
 } from '../parsers'
 import { askAgain, readDate, readYesNo } from './ask-again'
@@ -246,6 +246,15 @@ export const handleAskDate: StateHandler = async (message, context, services, ll
   }
 }
 
+/** Why the date cannot be booked, in the customer's terms: only what `dateProblem` itself enforces. */
+const dateProblemReply = (problem: DateProblem, date: string | null, llm: CarolLLM) =>
+  problem === 'today' ? llm.generate('date_same_day', {})
+  : problem === 'past' ? llm.generate('date_in_past', {})
+  : problem === 'sunday' ? llm.generate('date_is_sunday', {})
+  : problem === 'too_far' ? llm.generate('date_too_far', { days: MAX_DAYS_AHEAD })
+  : problem === 'weekday' ? llm.generate('date_weekday_mismatch', { date: date as string })
+  : llm.generate('invalid_date', {})
+
 /**
  * COLLECT_DATE: Extract and validate the date from user input.
  * Must be in the future and not a Sunday.
@@ -255,17 +264,7 @@ export const handleCollectDate: StateHandler = async (message, context, _service
   const candidate = await readDate(message, llm)
   const problem = dateProblem(candidate, today, message)
 
-  if (problem) {
-    // Say why, using only what `dateProblem` itself enforces
-    const reply =
-      problem === 'today' ? await llm.generate('date_same_day', {})
-      : problem === 'past' ? await llm.generate('date_in_past', {})
-      : problem === 'sunday' ? await llm.generate('date_is_sunday', {})
-      : problem === 'too_far' ? await llm.generate('date_too_far', { days: MAX_DAYS_AHEAD })
-      : problem === 'weekday' ? await llm.generate('date_weekday_mismatch', { date: candidate as string })
-      : await llm.generate('invalid_date', {})
-    return askAgain(context, 'COLLECT_DATE', reply)
-  }
+  if (problem) return askAgain(context, 'COLLECT_DATE', await dateProblemReply(problem, candidate, llm))
   const dateStr = candidate as string
 
   return {
@@ -558,6 +557,16 @@ export const handleCreateBooking: StateHandler = async (message, context, servic
   const visit = pendingVisit(context)
   if (typeof visit === 'string') return collectMissing(visit, llm)
 
+  // The summary can wait past midnight (or for days) before the "yes": the date is checked again before any write
+  const problem = dateProblem(visit.date, todayNY(), '')
+  if (problem) {
+    return {
+      nextState: 'COLLECT_DATE',
+      response: await dateProblemReply(problem, visit.date, llm),
+      contextUpdates: { selected_date: null, selected_time: null, available_slots: null },
+    }
+  }
+
   const result = await services.createAppointment({
     client_id: visit.client_id,
     service_type: visit.service,
@@ -572,14 +581,6 @@ export const handleCreateBooking: StateHandler = async (message, context, servic
   if (result.status === 'conflict') {
     const open = result.available_times ?? []
     if (open.length === 0) {
-      // A summary left open for days: the date itself is gone, so "other days near it" would be past days too
-      if (visit.date < todayNY()) {
-        return {
-          nextState: 'COLLECT_DATE',
-          response: await llm.generate('date_in_past', {}),
-          contextUpdates: { selected_date: null, selected_time: null, available_slots: null },
-        }
-      }
       // Nothing left that day: look at other days
       return { nextState: 'NO_SLOTS', response: '', silent: true, contextUpdates: { selected_time: null, available_slots: null } }
     }

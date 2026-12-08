@@ -377,12 +377,17 @@ describe('booking handlers: guards', () => {
     expect(services.updateAppointmentPreference).toHaveBeenCalledWith('appt-001', 'sms')
   })
 
-  it('a summary left open for days: the service refuses the past date and Carol asks for a new one, not "other days"', async () => {
+  // The summary can wait for hours or days before the "yes": the date is checked again, before anything is written
+  it.each([
+    ['left open for days: the date has passed', '2026-12-05', REPLIES.date_in_past({})],
+    ['confirmed after midnight: the date is today', '2026-12-07', REPLIES.date_same_day({})],
+  ])('a summary %s: nothing is booked and Carol asks for a new date', async (_what, selected_date, reply) => {
     const services = buildMockServices()
-    services.createAppointment.mockResolvedValue({ status: 'conflict', available_times: [] })
-    const r = await handleCreateBooking('', booked({ selected_date: '2026-12-05' }), services, buildMockLlm())
-    expect(r).toMatchObject({ nextState: 'COLLECT_DATE', response: REPLIES.date_in_past({}) })
-    expect(r.contextUpdates).toMatchObject({ selected_date: null, selected_time: null })
+    services.createAppointment.mockResolvedValue({ status: 'created', appointment_id: 'appt-001' })
+    const r = await handleCreateBooking('', booked({ selected_date }), services, buildMockLlm())
+    expect(r).toMatchObject({ nextState: 'COLLECT_DATE', response: reply })
+    expect(r.contextUpdates).toMatchObject({ selected_date: null, selected_time: null, available_slots: null })
+    expect(services.createAppointment).not.toHaveBeenCalled()
     expect(services.getAvailableSlotsMultiDay).not.toHaveBeenCalled()
   })
 
