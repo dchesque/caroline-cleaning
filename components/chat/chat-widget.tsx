@@ -134,6 +134,7 @@ export function ChatWidget({ mode = 'full' }: { mode?: ChatMode } = {}) {
     }
 
     useEffect(() => {
+        if (hidden) return // signing page: an "open chat" click opens nothing, so it sends no InitiateChat either
         const onOpenChat = () => {
             handleToggleChat(true)
         }
@@ -146,7 +147,7 @@ export function ChatWidget({ mode = 'full' }: { mode?: ChatMode } = {}) {
             window.removeEventListener('open-chat', onOpenChat)
             window.removeEventListener('close-chat', onCloseChat)
         }
-    }, [handleToggleChat])
+    }, [handleToggleChat, hidden])
 
     const windowProps = {
         isOpen,
