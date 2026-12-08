@@ -1,7 +1,7 @@
 // lib/auth/__tests__/validation.test.ts
 // Unit tests for password validation rules.
-// Rules mirror the Supabase email provider config:
-// min 12 chars (same as lib/security/password.ts), lowercase, uppercase, digit, symbol.
+// Rules mirror lib/security/password.ts (the one rule for every screen):
+// min 12 chars, lowercase, uppercase, digit, symbol, no 4 repeated characters in a row.
 
 import { validatePassword } from '../validation'
 
@@ -13,6 +13,7 @@ describe('validatePassword', () => {
     expect(rules.uppercase).toBe(false)
     expect(rules.digit).toBe(false)
     expect(rules.symbol).toBe(false)
+    expect(rules.noRepeats).toBe(false)
     expect(valid).toBe(false)
   })
 
@@ -53,6 +54,9 @@ describe('validatePassword', () => {
   })
 
   it('agrees with lib/security/password.ts on 4+ repeated characters', () => {
-    expect(validatePassword('Abcdefgh1!!!!').valid).toBe(false)
+    const { rules, valid } = validatePassword('Abcdefgh1!!!!')
+    expect(rules.noRepeats).toBe(false) // the checklist shows why the button stays disabled
+    expect(valid).toBe(false)
+    expect(validatePassword('Abcdefghijk1!').rules.noRepeats).toBe(true)
   })
 })

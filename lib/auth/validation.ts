@@ -3,7 +3,7 @@
 // split into live-feedback flags:
 // - Minimum 12 characters
 // - At least one lowercase, uppercase, digit, and symbol
-// - No 4+ repeated characters (checked by `lib/security/password.ts`, counted in `valid` only)
+// - No 4+ repeated characters in a row
 // Keep the Supabase Auth > Password minimum at 12 too: the reset form saves straight to Supabase.
 //
 // This is the single source of truth used by both `new-password-form.tsx`
@@ -17,6 +17,7 @@ export interface PasswordRules {
   uppercase: boolean
   digit: boolean
   symbol: boolean
+  noRepeats: boolean
 }
 
 export interface PasswordValidationResult {
@@ -31,6 +32,7 @@ export function validatePassword(pw: string): PasswordValidationResult {
     uppercase: /[A-Z]/.test(pw),
     digit: /[0-9]/.test(pw),
     symbol: /[^A-Za-z0-9]/.test(pw),
+    noRepeats: pw.length > 0 && !/(.)\1{3,}/.test(pw), // empty is not "green"
   }
   const valid =
     rules.minLength &&
@@ -38,6 +40,7 @@ export function validatePassword(pw: string): PasswordValidationResult {
     rules.uppercase &&
     rules.digit &&
     rules.symbol &&
+    rules.noRepeats &&
     validatePasswordRule(pw).valid
   return { rules, valid }
 }

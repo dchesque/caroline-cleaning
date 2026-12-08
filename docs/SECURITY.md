@@ -75,9 +75,10 @@ export async function updateSession(request: Request) {
 
 ### Password Requirements
 
-- Minimum 8 characters
-- Mix of uppercase, lowercase, numbers
-- No common patterns (admin, 123456, etc.)
+- Minimum 12 characters
+- At least one uppercase letter, one lowercase letter, one number and one symbol
+- No character repeated 4 times in a row
+- One rule for every screen: `lib/security/password.ts` (`lib/auth/validation.ts` mirrors it for the live checklist)
 
 **Enforce in Supabase**:
 1. Settings → Auth → User Signups

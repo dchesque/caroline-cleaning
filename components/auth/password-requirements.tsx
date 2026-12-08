@@ -10,11 +10,12 @@ interface Props {
 }
 
 const RULE_LABELS: Array<{ key: keyof PasswordRules; label: string }> = [
-  { key: 'minLength', label: 'At least 8 characters' },
+  { key: 'minLength', label: 'At least 12 characters' },
   { key: 'lowercase', label: 'One lowercase letter' },
   { key: 'uppercase', label: 'One uppercase letter' },
   { key: 'digit', label: 'One number' },
   { key: 'symbol', label: 'One symbol' },
+  { key: 'noRepeats', label: 'No character repeated 4 times in a row' },
 ]
 
 export function PasswordRequirements({ password }: Props) {
