@@ -267,6 +267,7 @@ export const handleCreateLead: StateHandler = async (_message, context, services
         zip_code: context.cliente_zip,
       })
       saved = update.status === 'updated'
+        && update.updated_fields.includes('endereco_completo') && update.updated_fields.includes('zip_code')
     } catch {
       // answered below
     }
@@ -297,21 +298,28 @@ export const handleCreateLead: StateHandler = async (_message, context, services
     browserContext: context.browser_context,
   })
 
-  const response = await llm.generate('ask_date', {})
-
-  return {
-    nextState: 'ASK_DATE',
-    response,
-    contextUpdates: {
-      cliente_id: clientId,
-      pending_conversion: {
-        eventId: conversion.eventId,
-        eventName: conversion.eventName,
-        userData: conversion.userData as Record<string, unknown>,
-        customData: conversion.customData as Record<string, unknown>,
-      },
+  const contextUpdates = {
+    cliente_id: clientId,
+    pending_conversion: {
+      eventId: conversion.eventId,
+      eventName: conversion.eventName,
+      userData: conversion.userData as Record<string, unknown>,
+      customData: conversion.customData as Record<string, unknown>,
     },
   }
+
+  // The address was the only piece missing at the summary: date and time are chosen, do not ask them again.
+  // As on every way into a summary, a booking_id from an earlier visit does not go with it.
+  if (context.selected_date && context.selected_time) {
+    return {
+      nextState: 'CONFIRM_SUMMARY',
+      response: '',
+      silent: true,
+      contextUpdates: { ...contextUpdates, booking_id: null, booking_confirmed: false },
+    }
+  }
+
+  return { nextState: 'ASK_DATE', response: await llm.generate('ask_date', {}), contextUpdates }
 }
 
 /**

@@ -12,11 +12,12 @@ type Row = Record<string, unknown>
 type Query = {
   table: string; op: 'select' | 'insert' | 'update' | 'delete'; payload?: any; count?: boolean
   cols: string[]; filters: ((row: Row) => boolean)[]
+  eq: Row // the values of the eq filters, by column
 }
 type Kind = 'count' | 'own' | 'recheck'
 type Options = {
   client?: unknown; rows?: Row[]; slots?: string[]
-  insertError?: unknown; undoError?: unknown; errors?: Partial<Record<Kind, unknown>>
+  insertError?: unknown; undoError?: unknown; updateError?: unknown; errors?: Partial<Record<Kind, unknown>>
 }
 
 // A TIME column: '14:00' and '14:00:00' are the same value
@@ -25,13 +26,18 @@ const same = (col: string, a: unknown, b: unknown) =>
 
 /**
  * A Supabase client over in-memory `agendamentos` rows. A select returns only the rows its filters keep
- * (eq, neq, is, gte, not-in), so a query that drops a filter gives a different answer. A filter this fake
+ * (eq, neq, is, gte, in, not-in), so a query that drops a filter gives a different answer. A filter this fake
  * does not know throws. The slot list is NOT derived from the rows: each test sets `slots`.
  */
 function db(o: Options = {}) {
   const queries: Query[] = []
   const answer = (q: Query) => {
-    if (q.table === 'clientes') return { data: o.client === undefined ? CLIENT : o.client, error: null }
+    const client = (o.client === undefined ? CLIENT : o.client) as Row | null
+    // an update answers with the rows it changed: none when no client has that id
+    if (q.table === 'clientes' && q.op === 'update') {
+      return o.updateError ? { data: null, error: o.updateError } : { data: client && client.id === q.eq.id ? [{ id: client.id }] : [], error: null }
+    }
+    if (q.table === 'clientes') return { data: client, error: null }
     if (q.table !== 'agendamentos') return { data: null, error: null }
     if (q.op === 'insert') return o.insertError ? { data: null, error: o.insertError } : { data: { id: 'appt-1' }, error: null }
     if (q.op === 'delete') return { error: o.undoError ?? null }
@@ -42,7 +48,7 @@ function db(o: Options = {}) {
     return q.count ? { count: found.length, error: null } : { data: found, error: null }
   }
   const from = (table: string) => {
-    const q: Query = { table, op: 'select', cols: [], filters: [] }
+    const q: Query = { table, op: 'select', cols: [], filters: [], eq: {} }
     queries.push(q)
     const where = (col: string, test: (value: unknown) => boolean) => { q.cols.push(col); q.filters.push(row => test(row[col])) }
     const builder: any = new Proxy({}, {
@@ -51,7 +57,8 @@ function db(o: Options = {}) {
         return (...a: any[]) => {
           if (prop === 'insert' || prop === 'update' || prop === 'delete') { q.op = prop; q.payload = a[0] }
           else if (prop === 'select') { if (a[1]?.count) q.count = true }
-          else if (prop === 'eq') where(a[0], v => same(a[0], v, a[1]))
+          else if (prop === 'eq') { q.eq[a[0]] = a[1]; where(a[0], v => same(a[0], v, a[1])) }
+          else if (prop === 'in') where(a[0], v => (a[1] as unknown[]).includes(v))
           else if (prop === 'neq') where(a[0], v => !same(a[0], v, a[1]))
           else if (prop === 'is') where(a[0], v => (v ?? null) === a[1])
           else if (prop === 'gte') where(a[0], v => String(v) >= String(a[1]))
@@ -71,7 +78,8 @@ function db(o: Options = {}) {
   }))
   ;(createAdminClient as jest.Mock).mockReturnValue({ from, rpc })
   const on = (op: Query['op']) => queries.filter(q => q.table === 'agendamentos' && q.op === op)
-  return { queries, rpc, inserts: () => on('insert'), deletes: () => on('delete') }
+  const updates = () => queries.filter(q => q.table === 'clientes' && q.op === 'update')
+  return { queries, rpc, inserts: () => on('insert'), deletes: () => on('delete'), updates }
 }
 
 const CLIENT = {
@@ -175,6 +183,11 @@ describe('createAppointment', () => {
       expect(inserts()).toHaveLength(0)
     })
 
+    it('a visit the team already confirmed is still that visit', async () => {
+      db({ ...taken, rows: [orphan({ status: 'confirmado' })] })
+      expect(await book()).toMatchObject({ status: 'created', appointment_id: 'orphan' })
+    })
+
     it('it is not refused by the limits: not by 3 future visits (it is one of them), not by the IP count', async () => {
       const ip = '203.0.113.60'
       for (let i = 0; i < 3; i++) {
@@ -191,6 +204,9 @@ describe('createAppointment', () => {
     it.each([
       ['of another customer', orphan({ cliente_id: 'c2' })],
       ['that was cancelled', orphan({ status: 'cancelado' })],
+      ['already done', orphan({ status: 'concluido' })],
+      ['of the weekly plan', orphan({ recorrencia_id: 'plan-1' })],
+      ['that is a travel row of the old code (one hour before, same customer)', orphan({ tipo: 'deslocamento' })],
       ['at another time', orphan({ horario_inicio: '13:00:00' })],
       ['on another day', orphan({ data: '2099-06-16' })],
     ])('a visit %s is not ours: conflict', async (_what, row) => {
@@ -257,6 +273,7 @@ describe('createAppointment', () => {
       expect(result.status).toBe('conflict')
       expect(result.appointment_id).toBeUndefined()
       expect(deletes()).toHaveLength(1)
+      expect(deletes()[0].eq).toEqual({ id: 'appt-1' }) // ours and only ours, never the other visit
     })
 
     it('a travel row left by the old code on top of our time is not a clash', async () => {
@@ -280,7 +297,7 @@ describe('createAppointment', () => {
       expect(await book()).toEqual({ status: 'error' })
       expect(logger.error).toHaveBeenCalledWith(
         'createAppointment: clash after insert and the undo failed',
-        { appointmentId: 'appt-1', date: '2099-06-15', time: '14:00', code: '42501' },
+        { appointmentId: 'appt-1', date: '2099-06-15', time: '14:00', code: '42501', recheckCode: undefined },
       )
     })
 
@@ -288,7 +305,45 @@ describe('createAppointment', () => {
       const { deletes } = db({ errors: { recheck: { code: '57014', message: 'timeout' } } })
       expect(await book()).toEqual({ status: 'error' })
       expect(deletes()).toHaveLength(1)
+      expect(deletes()[0].eq).toEqual({ id: 'appt-1' })
     })
+
+    it('the check fails and the undo fails too: the log carries both codes and nothing personal', async () => {
+      db({ errors: { recheck: { code: '57014', message: 'timeout' } }, undoError: { code: '42501', message: 'denied for John Smith' } })
+      expect(await book()).toEqual({ status: 'error' })
+      expect(logger.error).toHaveBeenCalledWith(
+        'createAppointment: clash after insert and the undo failed',
+        { appointmentId: 'appt-1', date: '2099-06-15', time: '14:00', code: '42501', recheckCode: '57014' },
+      )
+    })
+  })
+})
+
+describe('updateLead', () => {
+  const ADDRESS = { endereco_completo: '9 Oak Ave, Charlotte, NC 28202', zip_code: '28202' }
+
+  it('the client row was written: updated, with the fields written', async () => {
+    const { updates } = db()
+    expect(await new CarolServices().updateLead('c1', ADDRESS)).toEqual({
+      status: 'updated', client_id: 'c1', updated_fields: ['endereco_completo', 'zip_code'],
+    })
+    expect(updates()[0].payload).toEqual(ADDRESS)
+  })
+
+  it('no client has that id: not_found, never updated', async () => {
+    db()
+    expect(await new CarolServices().updateLead('ghost', ADDRESS)).toMatchObject({ status: 'not_found', updated_fields: [] })
+  })
+
+  it('an empty value is not written and not reported as written', async () => {
+    db()
+    expect((await new CarolServices().updateLead('c1', { ...ADDRESS, zip_code: ' ' })).updated_fields).toEqual(['endereco_completo'])
+  })
+
+  it('the update fails: error, and the log carries the code only', async () => {
+    db({ updateError: { code: '23514', message: 'violates check', details: 'Failing row contains (John Smith, 9 Oak Ave)' } })
+    expect((await new CarolServices().updateLead('c1', ADDRESS)).status).toBe('error')
+    expect(JSON.stringify((logger.error as jest.Mock).mock.calls)).not.toMatch(/John|Oak Ave/)
   })
 })
 

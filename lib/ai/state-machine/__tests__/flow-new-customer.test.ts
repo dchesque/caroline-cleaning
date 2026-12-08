@@ -393,6 +393,38 @@ describe('booking handlers: guards', () => {
       expect(services.cancelAppointment).not.toHaveBeenCalled()
     })
   })
+
+  // The id of a booking FINISHED earlier in this chat (an old chat kept it after "you're all set")
+  describe('an earlier, finished booking still in the context', () => {
+    const picking = () => buildMockServices(booked({
+      state: 'COLLECT_TIME', booking_id: 'earlier-1', booking_confirmed: true, selected_time: null,
+      available_slots: [{ time: '10:00', end_time: '12:00' }, { time: '14:00', end_time: '16:00' }],
+    }))
+
+    it.each([
+      ['no', REPLIES.booking_cancelled_by_user({})],
+      ['change the date', REPLIES.booking_correction({})],
+    ])('a new summary forgets it: "%s" does NOT cancel the earlier visit', async (text, reply) => {
+      const services = picking()
+      const { say, context } = startConversation(services, buildMockLlm(), `stale-${text}`)
+
+      expect(await say('2pm')).toContain('Should I book it?')
+      expect(context()).toMatchObject({ state: 'CONFIRM_SUMMARY', booking_id: null, booking_confirmed: false })
+      expect(await say(text)).toBe(reply)
+      expect(services.cancelAppointment).not.toHaveBeenCalled()
+    })
+
+    it('and "yes" books the new visit instead of taking the earlier one for it', async () => {
+      const services = picking()
+      services.createAppointment.mockResolvedValue({ status: 'created', appointment_id: 'appt-002' })
+      const { say, context } = startConversation(services, buildMockLlm(), 'stale-yes')
+
+      await say('2pm')
+      expect(await say('yes')).toBe(REPLIES.ask_preference({}))
+      expect(services.createAppointment).toHaveBeenCalledTimes(1)
+      expect(context().booking_id).toBe('appt-002')
+    })
+  })
 })
 
 describe('returning customer whose address is not on file (or is wrong)', () => {
@@ -428,13 +460,14 @@ describe('returning customer whose address is not on file (or is wrong)', () => 
     expect(await say('2pm')).toBe(REPLIES.need_address({})) // the summary cannot be shown without it
     expect(services.updateLead).not.toHaveBeenCalled()
 
-    expect(await say(NEW_ADDRESS)).toBe(REPLIES.ask_date({}))
+    // Date and time are already chosen: straight to the summary, they are not asked again
+    const summary = await say(NEW_ADDRESS)
+    expect(summary).toContain(`• Address: ${NEW_ADDRESS}`)
+    expect(summary).toContain('• Date: Monday, December 14\n• Time: 2:00 PM')
+    expect(context().state).toBe('CONFIRM_SUMMARY')
     expect(services.checkZipCoverage).toHaveBeenCalledWith('28202') // saved only after the area check
     expect(services.updateLead).toHaveBeenCalledTimes(1)
     expect(services.updateLead).toHaveBeenCalledWith('client-777', { endereco_completo: NEW_ADDRESS, zip_code: '28202' })
-
-    await say('december 14')
-    expect(await say('2pm')).toContain(`• Address: ${NEW_ADDRESS}`)
     expect(services.createAppointment).not.toHaveBeenCalled()
     expect(await say('yes')).toBe(REPLIES.ask_preference({}))
     expect(services.createAppointment).toHaveBeenCalledTimes(1)
@@ -454,9 +487,39 @@ describe('returning customer whose address is not on file (or is wrong)', () => 
     expect(services.updateLead).toHaveBeenCalledWith('client-777', { endereco_completo: NEW_ADDRESS, zip_code: '28202' })
   })
 
+  it('a date and time left from an earlier booking are not a pending summary: after the new address the date is asked', async () => {
+    const services = buildMockServices(makeContext({
+      state: 'CONFIRM_ADDRESS', is_returning: true, cliente_id: 'client-777', cliente_nome: 'Ann Lee', cliente_telefone: '7045551234',
+      cliente_endereco: '1 Old Rd, Fort Mill, SC 29708', cliente_zip: '29708', service_type: 'regular', duration_minutes: 120,
+      selected_date: '2026-12-10', selected_time: '10:00', booking_id: 'earlier-1', booking_confirmed: true,
+    }))
+    services.checkZipCoverage.mockResolvedValue({ covered: true, area_name: 'Charlotte', additional_fee: 0 })
+    services.createLead.mockResolvedValue({ status: 'existing', client_id: 'client-777', client_name: 'Ann Lee', message: '' })
+    services.updateLead.mockResolvedValue({ status: 'updated', client_id: 'client-777', updated_fields: ['endereco_completo', 'zip_code'] })
+    const { say, context } = startConversation(services, buildMockLlm({ address: { address: NEW_ADDRESS, zip_code: '28202' } }), 'stale-date')
+
+    expect(await say('no')).toBe(REPLIES.ask_address_again({}))
+    expect(await say(NEW_ADDRESS)).toBe(REPLIES.ask_date({}))
+    expect(context()).toMatchObject({ state: 'ASK_DATE', selected_date: null, selected_time: null })
+  })
+
+  it('CREATE_LEAD with date and time chosen goes silently to the summary, and no earlier booking id goes with it', async () => {
+    const services = buildMockServices()
+    services.createLead.mockResolvedValue({ status: 'existing', client_id: 'client-777', client_name: 'Ann Lee', message: '' })
+    services.updateLead.mockResolvedValue({ status: 'updated', client_id: 'client-777', updated_fields: ['endereco_completo', 'zip_code'] })
+    const r = await handleCreateLead('', makeContext({
+      cliente_id: 'client-777', cliente_nome: 'Ann Lee', cliente_telefone: '7045551234', cliente_endereco: NEW_ADDRESS, cliente_zip: '28202',
+      selected_date: '2026-12-14', selected_time: '14:00', booking_id: 'earlier-1', booking_confirmed: true,
+    }), services, buildMockLlm())
+    expect(r).toMatchObject({ nextState: 'CONFIRM_SUMMARY', response: '', silent: true })
+    expect(r.contextUpdates).toMatchObject({ cliente_id: 'client-777', booking_id: null, booking_confirmed: false })
+  })
+
   it.each([
     ['the service says error', () => Promise.resolve({ status: 'error', client_id: 'client-777', updated_fields: [], message: 'db' })],
     ['the service throws', () => Promise.reject(new Error('network'))],
+    ['no client row matched', () => Promise.resolve({ status: 'not_found', client_id: 'client-777', updated_fields: [], message: '' })],
+    ['only one of the two was written', () => Promise.resolve({ status: 'updated', client_id: 'client-777', updated_fields: ['endereco_completo'] })],
   ])('the address cannot be saved (%s): it is asked again and dropped from the context, no lead event', async (_how, outcome) => {
     const services = buildMockServices()
     services.createLead.mockResolvedValue({ status: 'existing', client_id: 'client-777', client_name: 'Ann Lee', message: '' })

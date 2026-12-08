@@ -726,14 +726,20 @@ export class CarolServices {
             return { status: 'updated', client_id: clientId, updated_fields: [], message: 'No fields to update' }
         }
 
-        const { error } = await this.supabase
+        const { data: written, error } = await this.supabase
             .from('clientes')
             .update(filtered)
             .eq('id', clientId)
+            .select('id')
 
         if (error) {
-            logger.error('updateLead error', { error })
+            logger.error('updateLead error', { clientId, code: error.code })
             return { status: 'error', client_id: clientId, updated_fields: [], message: error.message }
+        }
+
+        // Um update que não acha a linha não é erro para o banco: sem isto responderia 'updated' sem gravar nada
+        if (!written?.length) {
+            return { status: 'not_found', client_id: clientId, updated_fields: [], message: 'Client not found' }
         }
 
         return { status: 'updated', client_id: clientId, updated_fields: Object.keys(filtered) }
@@ -783,6 +789,7 @@ export class CarolServices {
 
         // Um turno que morreu depois do insert deixa a visita gravada sem a conversa saber o id. O mesmo pedido de novo
         // (mesmo cliente, dia e hora) É essa visita: não é conflito nem conta nos limites. Falha na busca = segue normal.
+        // Só uma visita avulsa ainda de pé: nunca uma do plano, uma já feita ou uma linha de deslocamento do código antigo.
         const alreadyBooked = async (): Promise<AppointmentResult | null> => {
             if (!time) return null
             const { data: own, error: ownError } = await this.supabase
@@ -791,7 +798,9 @@ export class CarolServices {
                 .eq('cliente_id', params.client_id)
                 .eq('data', params.date)
                 .eq('horario_inicio', time)
-                .not('status', 'in', '("cancelado","reagendado")')
+                .is('recorrencia_id', null)
+                .neq('tipo', 'deslocamento')
+                .in('status', ['agendado', 'confirmado'])
                 .limit(1)
             if (ownError || !own?.[0]) return null
             return {
@@ -896,7 +905,7 @@ export class CarolServices {
             if (undoError) {
                 // A visita ficou gravada em cima de outra: nunca dizer 'created'; alguém precisa olhar
                 logger.error('createAppointment: clash after insert and the undo failed', {
-                    appointmentId: appointment.id, date: params.date, time, code: undoError.code
+                    appointmentId: appointment.id, date: params.date, time, code: undoError.code, recheckCode: recheckError?.code
                 })
                 return { status: 'error' }
             }

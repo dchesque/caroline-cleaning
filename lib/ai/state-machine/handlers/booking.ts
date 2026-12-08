@@ -16,6 +16,10 @@ async function readServiceType(message: string, llm: CarolLLM) {
   return parseServiceType(message) ?? (await llm.extract('service_type', message))?.service_type ?? null
 }
 
+// A booking starts here. A date and time still in the context belong to an earlier one: dropped before the
+// address step, which goes straight to the summary when both are set (CREATE_LEAD).
+const NEW_BOOKING = { selected_date: null, selected_time: null }
+
 /**
  * CONFIRM_ADDRESS: Show the customer's current address and ask if it's still correct.
  */
@@ -26,6 +30,7 @@ export const handleConfirmAddress: StateHandler = async (message, context, _serv
     return {
       nextState: 'NEW_CUSTOMER_ADDRESS',
       response: await llm.generate('need_address', {}),
+      contextUpdates: NEW_BOOKING,
     }
   }
 
@@ -61,7 +66,7 @@ export const handleConfirmAddress: StateHandler = async (message, context, _serv
   return {
     nextState: 'NEW_CUSTOMER_ADDRESS',
     response,
-    contextUpdates: { cliente_endereco: null, retry_count: 0 },
+    contextUpdates: { ...NEW_BOOKING, cliente_endereco: null, retry_count: 0 },
   }
 }
 
@@ -387,13 +392,17 @@ export const handleCollectTime: StateHandler = async (message, context, _service
     )
   }
 
-  // Nothing is written here: the summary comes next, and only a "yes" to it books
+  // Nothing is written here: the summary comes next, and only a "yes" to it books.
+  // A booking_id still in the context is of a visit finished earlier, not of this summary: forget it, or a
+  // "no" here would cancel that visit and a "yes" would take it for the new one.
   return {
     nextState: 'CONFIRM_SUMMARY',
     response: '',
     silent: true,
     contextUpdates: {
       selected_time: time,
+      booking_id: null,
+      booking_confirmed: false,
       retry_count: 0,
     },
   }
@@ -468,6 +477,7 @@ export const handleConfirmSummary: StateHandler = async (message, context, servi
 
   // Except in a chat that was already at the summary when booking moved after the "yes": the old code had
   // written the visit. Cancel it, or a later booking here would be skipped as "already booked".
+  // Only such an id gets here: every way into a new summary clears booking_id first.
   if (context.booking_id) {
     let cancelled = false
     try {
