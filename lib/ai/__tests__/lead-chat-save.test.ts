@@ -11,6 +11,7 @@ type MockChoice = {
 const mockDb = {
   existing: null as { id: string; status: string | null } | null,
   lookupError: null as { message: string } | null,
+  zipError: null as { message: string } | null,
   updateError: null as { message: string } | null,
   lookups: [] as unknown[],
   lookupShape: [] as unknown[],
@@ -21,12 +22,17 @@ const mockDb = {
 
 jest.mock('@/lib/supabase/server', () => ({
   createAdminClient: () => ({
+    // check_zip_code_coverage, the fallback of the ZIP check: fails together with it
+    rpc: async () => ({ data: null, error: mockDb.zipError }),
     from: () => ({
       select: () => ({
         eq: (_col: string, val: unknown) => ({
           contains: (_c: string, zips: string[]) => ({
             // 10001 is the "outside the service area" ZIP in these tests
-            limit: async () => ({ data: zips[0] === '10001' ? [] : [{ id: 'fake' }], error: null }),
+            limit: async () =>
+              mockDb.zipError
+                ? { data: null, error: mockDb.zipError }
+                : { data: zips[0] === '10001' ? [] : [{ id: 'fake' }], error: null },
           }),
           // phone lookup: .eq('telefone', …).is('deleted_at', null).order(…).limit(1).maybeSingle()
           is: (...live: unknown[]) => ({
@@ -96,6 +102,7 @@ const complete = (overrides: Partial<LeadContext> = {}): LeadContext => ({
 beforeEach(() => {
   mockDb.existing = null
   mockDb.lookupError = null
+  mockDb.zipError = null
   mockDb.updateError = null
   mockDb.lookupShape = []
   mockDb.lookups = []
@@ -339,5 +346,22 @@ describe('processLeadMessage when the save is refused', () => {
     expect(mockDb.inserts).toHaveLength(0)
     expect(result.message).not.toMatch(/in touch/)
     expect(result.message).toMatch(/one more time|again|once more/)
+  })
+})
+
+describe('processLeadMessage when the ZIP check itself fails', () => {
+  it('asks to try again and counts no rejection (the area was not refused)', async () => {
+    mockDb.zipError = { message: 'db down' }
+    const result = await processLeadMessage({
+      message: '28202',
+      sessionId: 's1',
+      history: [],
+      context: complete({ zip: null, zipConfirmed: false, address: null, zipRejectedCount: 1 }),
+    })
+    expect(result.message).toMatch(/technical issue|glitched/)
+    expect(result.message).not.toMatch(/service area|can't help/)
+    expect(result.context.zipRejectedCount).toBe(1)
+    expect(result.context.zipConfirmed).toBe(false)
+    expect(result.llmCalls).toHaveLength(0)
   })
 })

@@ -62,7 +62,8 @@ const SAVE_LEAD_TOOL = {
 
 // ─── ZIP coverage check ───────────────────────────────────────────────────────
 
-async function isZipCovered(zip: string): Promise<boolean> {
+/** true: covered. false: not covered. null: the check itself failed, which says nothing about the ZIP. */
+async function isZipCovered(zip: string): Promise<boolean | null> {
   logger.info('[lead-chat] isZipCovered checking', { zip })
 
   try {
@@ -89,18 +90,18 @@ async function isZipCovered(zip: string): Promise<boolean> {
       const { data: rpcData, error: rpcError } = await supabase
         .rpc('check_zip_code_coverage', { p_zip_code: zip })
 
-      if (!rpcError && rpcData && rpcData.length > 0) {
+      if (!rpcError && Array.isArray(rpcData)) {
         logger.info('[lead-chat] isZipCovered RPC fallback success', { zip, found: rpcData.length })
-        return true
+        return rpcData.length > 0
       }
 
-      // If both fail, fail CLOSED (safer for lead capture - better to ask for another ZIP than to lose a lead)
-      logger.error('[lead-chat] isZipCovered RPC fallback also failed, ZIP will be REJECTED', {
+      // Both failed: no answer. The caller asks to try again; nobody is told "not in our area".
+      logger.error('[lead-chat] isZipCovered RPC fallback also failed, ZIP not checked', {
         rpcError: rpcError?.message,
         rpcCode: rpcError?.code,
         zip,
       })
-      return false
+      return null
     }
 
     const covered = !!(data && data.length > 0)
@@ -117,11 +118,11 @@ async function isZipCovered(zip: string): Promise<boolean> {
 
     return covered
   } catch (err) {
-    logger.error('[lead-chat] isZipCovered exception, ZIP will be REJECTED', {
+    logger.error('[lead-chat] isZipCovered exception, ZIP not checked', {
       error: String(err),
       zip,
     })
-    return false // Fail closed on exception too
+    return null
   }
 }
 
@@ -286,9 +287,10 @@ async function extractPartialContext(
   history: Array<{ role: 'user' | 'assistant'; content: string }>,
   currentMessage: string,
   existing: LeadContext,
-): Promise<{ updates: Partial<LeadContext>; zipRejected: boolean }> {
+): Promise<{ updates: Partial<LeadContext>; zipRejected: boolean; zipCheckFailed: boolean }> {
   const updates: Partial<LeadContext> = {}
   let zipRejected = false
+  let zipCheckFailed = false
   const userTexts = [
     ...history.filter((m) => m.role === 'user').map((m) => m.content),
     currentMessage,
@@ -327,12 +329,15 @@ async function extractPartialContext(
     const zipTexts = [...userTexts].reverse().map((t) => t.trim())
     const idx = zipTexts.findIndex((t) => /^\d{5}$/.test(t))
     if (idx >= 0) {
-      if (await isZipCovered(zipTexts[idx])) {
+      const covered = await isZipCovered(zipTexts[idx])
+      if (covered) {
         updates.zip = zipTexts[idx]
         updates.zipConfirmed = true
       } else if (idx === 0) {
-        // only the current message rejects; an older rejected ZIP must not count again
-        zipRejected = true
+        // only the current message rejects; an older rejected ZIP must not count again.
+        // A check that failed is not a rejection.
+        if (covered === null) zipCheckFailed = true
+        else zipRejected = true
       }
     }
   }
@@ -342,7 +347,7 @@ async function extractPartialContext(
     if (name) updates.name = name
   }
 
-  return { updates, zipRejected }
+  return { updates, zipRejected, zipCheckFailed }
 }
 
 // ─── Input sanitization ───────────────────────────────────────────────────────
@@ -892,7 +897,7 @@ export async function processLeadMessage(req: LeadChatRequest): Promise<LeadChat
 
   // Extract any fields the customer just provided. ZIP is validated against
   // our service area inline so we can react before involving the LLM.
-  const { updates: extracted, zipRejected } = await extractPartialContext(
+  const { updates: extracted, zipRejected, zipCheckFailed } = await extractPartialContext(
     recentHistory,
     sanitized,
     updatedContext,
@@ -905,6 +910,11 @@ export async function processLeadMessage(req: LeadChatRequest): Promise<LeadChat
   })
 
   Object.assign(updatedContext, extracted)
+
+  // The ZIP could not be checked (database error): ask to try again, count no rejection.
+  if (zipCheckFailed) {
+    return { message: pickRandom(TECHNICAL_ERROR_MESSAGES), context: updatedContext, timestamp, llmCalls, toolCalls }
+  }
 
   // Server-side validation: Count ZIP rejections from message history
   // This prevents client stale state from bypassing the 2-rejection limit
@@ -1075,6 +1085,9 @@ export async function processLeadMessage(req: LeadChatRequest): Promise<LeadChat
         // (Normal flow already validated ZIP during extraction.)
         if (reconciled.zip && !updatedContext.zip) {
           const covered = await isZipCovered(reconciled.zip)
+          if (covered === null) {
+            return { message: pickRandom(TECHNICAL_ERROR_MESSAGES), context: updatedContext, timestamp, llmCalls, toolCalls }
+          }
           if (!covered) {
             toolCalls.push({
               tool: 'save_lead',
