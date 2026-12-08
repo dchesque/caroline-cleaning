@@ -262,7 +262,6 @@ lib/
 
 hooks/
 ├── use-chat.ts            # Chat state
-├── use-webhook.ts         # Webhook notifications
 └── use-appointment-form.ts
 
 types/

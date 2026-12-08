@@ -211,7 +211,6 @@ caroline-cleaning/
 │
 ├── hooks/                        # Custom React hooks
 │   ├── use-chat.ts               # Chat state & messages
-│   ├── use-webhook.ts            # Webhook notifications
 │   └── use-appointment-form.ts   # Form state
 │
 ├── types/                        # TypeScript definitions
@@ -362,7 +361,7 @@ export function useChat() {
 ### 2. Server Actions (Secure Mutations)
 
 ```ts
-// lib/actions/webhook.ts
+// Exemplo de Server Action
 'use server'
 
 export async function sendWebhookAction(

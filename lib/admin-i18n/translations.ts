@@ -93,14 +93,10 @@ export const translations = {
             settings: 'Configurações',
             settingsCompany: 'Empresa',
             settingsLanding: 'Página Inicial',
-            settingsServices: 'Serviços',
-            settingsAddons: 'Add-ons',
             settingsAreas: 'Áreas Atendidas',
-            settingsTeam: 'Equipe',
             settingsPricing: 'Precificação',
             settingsSystem: 'Sistema',
             settingsTracking: 'Trackeamento',
-            settingsWebhooks: 'Webhooks',
             account: 'Minha Conta',
             menu: 'Menu de Navegação',
             beforeAfter: 'Antes e Depois',
@@ -650,41 +646,6 @@ export const translations = {
                 editAddon: 'Editar Adicional',
                 newAddon: 'Novo Adicional',
                 addonDescription: 'Configure os detalhes do serviço adicional',
-                addons: {
-                    title: 'Serviços Adicionais',
-                    subtitle: 'Configure os extras (addons) disponíveis para agendamento',
-                    newAddon: 'Novo Addon',
-                    errorLoading: 'Erro ao carregar addons',
-                    successCreate: 'Addon criado!',
-                    successUpdate: 'Addon atualizado!',
-                    successDelete: 'Addon excluído!',
-                    successStatusUpdate: 'Status do addon atualizado!',
-                    confirmDelete: 'Tem certeza que deseja excluir',
-                    noDescription: 'Sem descrição definida',
-                    billingTypes: {
-                        fixed: 'Preço Fixo',
-                        perUnit: 'Por Unidade',
-                        perHour: 'Por Hora',
-                        hourShort: 'hora',
-                        unitShort: 'unidade'
-                    },
-                    fields: {
-                        name: 'Nome',
-                        code: 'Código (Slug)',
-                        description: 'Descrição',
-                        price: 'Preço ($)',
-                        billingType: 'Tipo de Cobrança',
-                        unitName: 'Nome da Unidade',
-                        additionalTime: 'Tempo Adicional (minutos)',
-                        additionalTimeHelp: 'Tempo extra adicionado à duração total do serviço',
-                        active: 'Ativo',
-                        activeHelp: 'Disponível para seleção'
-                    },
-                    validation: {
-                        addonRequired: 'Código e Nome são obrigatórios',
-                        codeFormat: 'Código deve conter apenas letras minúsculas e underscore'
-                    }
-                },
                 pricing: {
                     title: 'Configuração de Preços',
                     subtitle: 'Gerencie os ranges de preço exibidos no site',
@@ -759,43 +720,6 @@ export const translations = {
                 successStatusUpdate: 'Status atualizado!',
             }
         },
-        pricing: {
-            title: 'Configuração de Preços',
-            subtitle: 'Gerencie os ranges de preço exibidos no site',
-            howItWorks: {
-                title: 'Como funciona:',
-                description: 'Os preços configurados aqui são exibidos na seção "Pricing" da landing page. O valor final é sempre definido via chat com base no tamanho da casa.'
-            },
-            table: {
-                title: 'Serviços e Preços',
-                description: 'Clique em editar para modificar os valores',
-                order: 'Ordem',
-                service: 'Serviço',
-                minPrice: 'Preço Mín',
-                maxPrice: 'Preço Máx',
-                badge: 'Selo (Badge)',
-                active: 'Ativo'
-            },
-            fields: {
-                serviceName: 'Nome do Serviço',
-                description: 'Descrição',
-                minPrice: 'Preço Mínimo ($)',
-                maxPrice: 'Preço Máximo ($)',
-                badge: 'Selo (opcional)',
-                badgePlaceholder: 'Ex: Mais Popular, Melhor Valor',
-                displayOrder: 'Ordem de Exibição',
-                internalNotes: 'Notas Internas',
-                notesPlaceholder: 'Notas visíveis apenas para admin...',
-                activeOnSite: 'Ativo no site'
-            },
-            messages: {
-                errorLoading: 'Erro ao carregar preços',
-                errorSaving: 'Erro ao salvar',
-                successUpdate: 'Preço atualizado com sucesso!',
-                statusActivated: 'Serviço ativado',
-                statusDeactivated: 'Serviço desativado'
-            }
-        },
         analytics: {
             title: 'Analytics',
             subtitle: 'Visão geral do desempenho do seu negócio',
@@ -850,10 +774,6 @@ export const translations = {
                 trackingCard: {
                     title: 'Trackeamento',
                     description: 'Pixels, tags e scripts de rastreamento',
-                },
-                webhooksCard: {
-                    title: 'Webhooks',
-                    description: 'Documentação técnica e integração com n8n',
                 },
             },
 
@@ -1750,14 +1670,10 @@ export const translations = {
             settings: 'Settings',
             settingsCompany: 'Company',
             settingsLanding: 'Landing Page',
-            settingsServices: 'Services',
-            settingsAddons: 'Add-ons',
             settingsAreas: 'Service Areas',
-            settingsTeam: 'Team',
             settingsPricing: 'Pricing',
             settingsSystem: 'System',
             settingsTracking: 'Tracking',
-            settingsWebhooks: 'Webhooks',
             account: 'My Account',
             menu: 'Navigation Menu',
             beforeAfter: 'Before & After',
@@ -2307,41 +2223,6 @@ export const translations = {
                 editAddon: 'Edit Add-on',
                 newAddon: 'New Add-on',
                 addonDescription: 'Configure additional service details',
-                addons: {
-                    title: 'Add-on Services',
-                    subtitle: 'Set up the extras (add-ons) available for booking',
-                    newAddon: 'New Add-on',
-                    errorLoading: 'Error loading add-ons',
-                    successCreate: 'Add-on created!',
-                    successUpdate: 'Add-on updated!',
-                    successDelete: 'Add-on deleted!',
-                    successStatusUpdate: 'Add-on status updated!',
-                    confirmDelete: 'Are you sure you want to delete',
-                    noDescription: 'No description set',
-                    billingTypes: {
-                        fixed: 'Fixed Price',
-                        perUnit: 'Per Unit',
-                        perHour: 'Per Hour',
-                        hourShort: 'hour',
-                        unitShort: 'unit'
-                    },
-                    fields: {
-                        name: 'Name',
-                        code: 'Code (Slug)',
-                        description: 'Description',
-                        price: 'Price ($)',
-                        billingType: 'Billing Type',
-                        unitName: 'Unit Name',
-                        additionalTime: 'Additional Time (minutes)',
-                        additionalTimeHelp: 'Extra time added to the total service duration',
-                        active: 'Active',
-                        activeHelp: 'Available for selection'
-                    },
-                    validation: {
-                        addonRequired: 'Code and Name are required',
-                        codeFormat: 'Code must contain only lowercase letters and underscore'
-                    }
-                },
                 pricing: {
                     title: 'Pricing Setup',
                     subtitle: 'Manage the price ranges shown on the website',
@@ -2416,43 +2297,6 @@ export const translations = {
                 successStatusUpdate: 'Status updated!',
             }
         },
-        pricing: {
-            title: 'Pricing Setup',
-            subtitle: 'Manage the price ranges shown on the website',
-            howItWorks: {
-                title: 'How it works:',
-                description: 'The prices set here appear in the "Pricing" section of the landing page. The final price is always set in the chat, based on the size of the home.'
-            },
-            table: {
-                title: 'Services and Prices',
-                description: 'Click edit to change the values',
-                order: 'Order',
-                service: 'Service',
-                minPrice: 'Min Price',
-                maxPrice: 'Max Price',
-                badge: 'Badge',
-                active: 'Active'
-            },
-            fields: {
-                serviceName: 'Service Name',
-                description: 'Description',
-                minPrice: 'Minimum Price ($)',
-                maxPrice: 'Maximum Price ($)',
-                badge: 'Badge (optional)',
-                badgePlaceholder: 'E.g. Most Popular, Best Value',
-                displayOrder: 'Display Order',
-                internalNotes: 'Internal Notes',
-                notesPlaceholder: 'Notes visible to admins only...',
-                activeOnSite: 'Active on site'
-            },
-            messages: {
-                errorLoading: 'Error loading prices',
-                errorSaving: 'Error saving',
-                successUpdate: 'Price updated successfully!',
-                statusActivated: 'Service activated',
-                statusDeactivated: 'Service deactivated'
-            }
-        },
         analytics: {
             title: 'Analytics',
             subtitle: 'Overview of your business performance',
@@ -2507,10 +2351,6 @@ export const translations = {
                 trackingCard: {
                     title: 'Tracking',
                     description: 'Pixels, tags and tracking scripts',
-                },
-                webhooksCard: {
-                    title: 'Webhooks',
-                    description: 'Technical documentation and n8n integration',
                 },
             },
 

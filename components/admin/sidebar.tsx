@@ -38,11 +38,8 @@ import {
     ChevronUp,
     Bot,
     UserCircle,
-    Package,
     MapPin,
-    UserCog,
     Tag,
-    Scissors,
     Images,
     LogOut,
 } from 'lucide-react'
@@ -89,10 +86,7 @@ const navigation: NavigationItem[] = [
         submenu: [
             { key: 'settingsCompany',  href: '/admin/configuracoes/empresa',        icon: Building2 },
             { key: 'settingsLanding',  href: '/admin/configuracoes/pagina-inicial', icon: Layout },
-            { key: 'settingsServices', href: '/admin/configuracoes/servicos',       icon: Scissors },
-            { key: 'settingsAddons',   href: '/admin/configuracoes/addons',         icon: Package },
             { key: 'settingsAreas',    href: '/admin/configuracoes/areas',          icon: MapPin },
-            { key: 'settingsTeam',     href: '/admin/configuracoes/equipe',         icon: UserCog },
             { key: 'settingsPricing',  href: '/admin/configuracoes/pricing',        icon: Tag },
             { key: 'settingsSystem',   href: '/admin/configuracoes/sistema',        icon: Cog },
             { key: 'settingsTracking', href: '/admin/configuracoes/trackeamento',   icon: BarChart3 },

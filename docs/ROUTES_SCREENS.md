@@ -415,23 +415,6 @@ Routes accessible to anyone without authentication.
 - Service areas (coverage map)
 - Operating hours
 
-#### Equipe (Team)
-**Route**: `/admin/configuracoes/equipe`  
-**File**: `app/(admin)/admin/configuracoes/equipe/page.tsx`
-**Features**:
-- Team member management
-- Roles & permissions
-- Add/remove team members
-
-#### Serviços (Services)
-**Route**: `/admin/configuracoes/servicos`  
-**File**: `app/(admin)/admin/configuracoes/servicos/page.tsx`
-**Features**:
-- Service catalog
-- Pricing tiers
-- Duration estimates
-- Service descriptions
-
 #### Pricing
 **Route**: `/admin/configuracoes/pricing`  
 **File**: `app/(admin)/admin/configuracoes/pricing/page.tsx`
@@ -448,14 +431,6 @@ Routes accessible to anyone without authentication.
 - Geographic service areas
 - Area-based pricing
 - Travel time settings
-
-#### Add-ons
-**Route**: `/admin/configuracoes/addons`  
-**File**: `app/(admin)/admin/configuracoes/addons/page.tsx`
-**Features**:
-- Add-on products
-- Pricing
-- Availability rules
 
 #### Página Inicial (Landing Page)
 **Route**: `/admin/configuracoes/pagina-inicial`  
