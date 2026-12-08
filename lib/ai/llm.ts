@@ -246,7 +246,8 @@ export class CarolLLM {
       return null
     }
 
-    const content = response.choices[0]?.message?.content || '{}'
+    // An HTTP 200 with an error body has no `choices`: that is "nothing read" (the step asks again), not a crash
+    const content = response.choices?.[0]?.message?.content || '{}'
     try {
       const parsed = JSON.parse(content)
       if (parsed._error) return null

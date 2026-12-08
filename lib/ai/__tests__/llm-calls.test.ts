@@ -64,6 +64,15 @@ describe('call records', () => {
     expect(c.tokens_used).toBeUndefined()
   })
 
+  // The provider sometimes answers HTTP 200 with an error body: the step must ask again (a counted try), not crash
+  it.each([{ error: { message: 'overloaded' } }, { choices: [] }, { choices: null }])(
+    'extract on a reply with no choices reads nothing and does not throw: %j', async body => {
+      create.mockResolvedValueOnce(body)
+      expect((await new CarolLLM().extract('name', 'I am Ann'))?.name ?? null).toBeNull()
+      create.mockResolvedValueOnce(body)
+      expect(await new CarolLLM().extract('addons_selection', 'the oven')).toBeNull()
+    })
+
   it('outside a turn nothing is collected and nothing breaks', async () => {
     const llm = new CarolLLM()
     create.mockResolvedValueOnce(answer('{"name":null}'))
