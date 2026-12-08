@@ -68,8 +68,6 @@ const NO_EMOJI = ['👎', '❌']
 export interface Polarity {
   yes?: RegExp
   no?: RegExp
-  /** Phrases that could mean either here ("no problem"): the answer is null, ask again. */
-  unclear?: RegExp
 }
 
 const NEGATION = String.raw`(\b(?:don't|dont|do not|not|never|cannot|can't|won't)\s+(?:please\s+)?)?`
@@ -91,7 +89,6 @@ export function parseYesNo(text: string, polarity?: Polarity): 'yes' | 'no' | 'c
   for (const e of YES_EMOJI) t = t.split(e).join(' yes ')
   for (const e of NO_EMOJI) t = t.split(e).join(' no ')
   if (IM_FINE.test(t) || QUESTION_WORDS.has(words(t)[0] ?? '')) return null
-  if (polarity?.unclear?.test(t)) return null
   if (polarity) t = applyPolarity(t, polarity)
   if (CORRECTION.some(r => r.test(t))) return 'correction'
 
@@ -123,14 +120,15 @@ export function parseYesNo(text: string, polarity?: Polarity): 'yes' | 'no' | 'c
 // A "yes" here writes to the database, so it is a closed grammar, not a word filter:
 //   INTERJ*  [PHRASE(kind)]  POLITE*      (at least one INTERJ or the PHRASE)
 // Whatever is not a sentence of it is never a yes. Do not add free filler words: add a whole phrase.
+// No entry may be the start of a reassurance: "it is" + "ok" was "it's ok" spelled out, and it cancelled a visit.
 
 export type ConfirmationKind = 'book' | 'cancel' | 'reschedule'
 
 const CONFIRM_INTERJ = [
-  'yes', 'yeah', 'yep', 'yup', 'ya', 'y', 'ok', 'okay', 'k', 'sure', 'alright', 'all right', 'absolutely', 'definitely',
-  'of course', 'correct', 'right', 'exactly', 'perfect', 'great', 'sounds good', 'looks good', 'that works', 'works for me',
-  'thats right', 'thats correct', 'yes it is', 'it is', 'confirmed', 'confirm', 'i confirm', 'go ahead', 'go for it', 'do it',
-  'please do', 'lets do it', 'im sure', 'yes im sure',
+  'yes', 'yeah', 'yea', 'yep', 'yup', 'ya', 'y', 'ok', 'okay', 'k', 'sure', 'alright', 'all right', 'absolutely', 'definitely',
+  'of course', 'correct', 'right', 'exactly', 'perfect', 'great', 'sounds good', 'sounds great', 'looks good', 'looks great',
+  'that works', 'that works for me', 'works for me', 'thats right', 'thats correct', 'that is correct', 'confirmed', 'confirm',
+  'i confirm', 'go ahead', 'please go ahead', 'go for it', 'do it', 'please do', 'lets do it', 'im sure', 'yes im sure',
 ]
 const CONFIRM_PHRASE: Record<ConfirmationKind, string[]> = {
   book: [
@@ -157,9 +155,12 @@ const confirmGrammar = (kind: ConfirmationKind): RegExp =>
 const CONFIRM_YES: Record<ConfirmationKind, RegExp> = {
   book: confirmGrammar('book'), cancel: confirmGrammar('cancel'), reschedule: confirmGrammar('reschedule'),
 }
-// Built from strings: the TS target is older than \p{...}
-const EMOJI = new RegExp(String.raw`[\p{Extended_Pictographic}\u{1F3FB}-\u{1F3FF}\uFE0F\u200D]`, 'gu')
-const ONLY_YES_EMOJI = new RegExp(String.raw`^(?:(?:${YES_EMOJI.join('|')})[\u{1F3FB}-\u{1F3FF}\uFE0F,.!;:\s]*)+$`, 'u')
+// Symbols follow the same closed-list rule as words. These say nothing and are dropped (with skin tones and
+// the variation selector), and so are the smileys :) :-) ;) ...
+const IGNORED_SYMBOLS = /[😊🙂😀😃😄😁🙏❤\uFE0F\u{1F3FB}-\u{1F3FF}]|[:;]-?\)/gu
+// ... while any OTHER pictograph (❓ ⁉ 🚫 ✋ 👎 ...) means the answer is not a yes.
+// Built from a string: the TS target is older than \p{...}
+const PICTOGRAPH = new RegExp(String.raw`\p{Extended_Pictographic}`, 'u')
 
 // What still reads as a NO on these questions (a no writes nothing)
 const KEEP = /\b(?:keep|leave)\b(?: the (?:old|same|original|current) (?:one|time|date))?|\bnever ?mind\b/
@@ -175,10 +176,13 @@ const CONFIRM_POLARITY: Record<ConfirmationKind, Polarity | undefined> = {
  */
 export function parseConfirmation(text: string, kind: ConfirmationKind): 'yes' | 'no' | 'correction' | null {
   const raw = norm(text)
-  // A question is never a yes; neither is anything carrying a thumbs-down
-  if (raw && raw.length <= MAX_ANSWER_LENGTH && !raw.includes('?') && !NO_EMOJI.some(e => raw.includes(e))) {
-    const t = raw.replace(/'/g, '').replace(EMOJI, ' ').replace(/[,.!;:\s]+/g, ' ').trim()
-    if (t ? CONFIRM_YES[kind].test(`${t} `) : ONLY_YES_EMOJI.test(raw)) return 'yes'
+  // A question is never a yes
+  if (raw && raw.length <= MAX_ANSWER_LENGTH && !raw.includes('?')) {
+    // 👍 👌 ✅ are the word "yes", said first wherever they stand ("thanks 👍" = "yes thanks")
+    const thumbs = YES_EMOJI.some(e => raw.includes(e))
+    const said = YES_EMOJI.reduce((s, e) => s.split(e).join(' '), raw).replace(IGNORED_SYMBOLS, ' ')
+    const t = `${thumbs ? 'yes ' : ''}${said}`.replace(/'/g, '').replace(/[,.!;:\s]+/g, ' ').trim()
+    if (!PICTOGRAPH.test(said) && CONFIRM_YES[kind].test(`${t} `)) return 'yes'
   }
   const other = parseYesNo(text, CONFIRM_POLARITY[kind])
   return other === 'yes' ? null : other // "I'm fine", "it's ok", "so is it confirmed": not in the grammar, so not a yes

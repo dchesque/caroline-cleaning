@@ -192,10 +192,10 @@ describe('round 2: parseYesNo filler, assent phrases, polarity', () => {
   ])('%s -> %s', (text, want) => expect(parseYesNo(text as string)).toBe(want))
 
   it('polarity with filler, and the controller decision on reassurance', () => {
-    const cancel = { yes: /\bcancel\b/, no: /\b(?:keep|leave)\b|\bnever ?mind\b/, unclear: /\bno (?:problem|worries)\b|\b(?:that'?s|it'?s|that is|it is) fine\b/ }
+    const cancel = { yes: /\bcancel\b/, no: /\b(?:keep|leave)\b|\bnever ?mind\b/ }
     for (const s of ['I want to cancel', 'cancel my appointment']) expect(parseYesNo(s, cancel)).toBe('yes')
     for (const s of ["I'll keep it", 'I want to keep it']) expect(parseYesNo(s, cancel)).toBe('no')
-    for (const s of ['no worries', 'no problem', "that's fine", "it's fine"]) expect(parseYesNo(s, cancel)).toBeNull()
+    for (const s of ['no worries', 'no problem', "that's fine", "it's fine"]) expect(parseConfirmation(s, 'cancel')).toBeNull()
     // the same words on the booking summary stay a yes
     expect(parseYesNo('no problem')).toBe('yes')
   })
@@ -232,7 +232,7 @@ describe('round 2: dates', () => {
 
 // ── Round 3: one table per question type, every sentence from the re-review ──
 
-const CANCEL_Q = { yes: /\bcancel\b/, no: /\b(?:keep|leave)\b|\bnever ?mind\b/, unclear: /\bno (?:problem|worries)\b|\b(?:that'?s|it'?s|that is|it is) fine\b/ }
+const CANCEL_Q = { yes: /\bcancel\b/, no: /\b(?:keep|leave)\b|\bnever ?mind\b/ }
 
 describe('table: yes/no (CONFIRM_SUMMARY, address, phone)', () => {
   it.each([
@@ -249,8 +249,9 @@ describe('table: yes/no on CONFIRM_CANCEL', () => {
   it.each([
     ['yes cancel it', 'yes'], ['I want to cancel', 'yes'], ['I would like to cancel', 'yes'],
     ["please don't cancel", 'no'], ['keep it', 'no'], ["I'll keep it", 'no'],
-    ['no worries', null], ["it's fine", null], ["I'm fine", null],
+    ["I'm fine", null],
   ])('%s -> %s', (text, want) => expect(parseYesNo(text as string, CANCEL_Q)).toBe(want))
+  it.each(['no worries', "it's fine"])('%s -> null', s => expect(parseConfirmation(s, 'cancel')).toBeNull())
 })
 
 describe('table: time (slots 10:00 / 14:00)', () => {
@@ -331,7 +332,9 @@ describe('table: CONFIRM_RESCHEDULE (reschedule)', () => {
 
 describe('reassurance is never an answer on a writing confirmation', () => {
   const said = ['no worries', 'no problem', 'thats fine', 'its fine', 'its ok', 'thats ok', 'all good', 'im fine', 'im ok', 'im good',
-    "that's fine", "it's fine", "it's ok", "that's ok", "I'm fine", "I'm ok", "I'm good"]
+    "that's fine", "it's fine", "it's ok", "that's ok", "I'm fine", "I'm ok", "I'm good",
+    'it is ok', 'it is okay', 'it is alright', 'it is all right', 'It is OK.', 'it is ok thanks', 'yes it is ok',
+    'it is', 'yes it is', 'it is fine', 'that is ok', 'that is fine', 'its okay thanks', "it's alright, thank you"]
   it.each(said)('%s -> null on all three', s => {
     for (const kind of ['book', 'cancel', 'reschedule'] as const) expect(parseConfirmation(s, kind)).toBeNull()
   })
@@ -341,7 +344,7 @@ describe('reassurance is never an answer on a writing confirmation', () => {
 const INTERJ = [
   'yes', 'yeah', 'yep', 'yup', 'ya', 'y', 'ok', 'okay', 'k', 'sure', 'alright', 'all right', 'absolutely', 'definitely', 'of course',
   'correct', 'right', 'exactly', 'perfect', 'great', 'sounds good', 'looks good', 'that works', 'works for me', "that's right",
-  "that's correct", 'yes it is', 'it is', 'confirmed', 'confirm', 'i confirm', 'go ahead', 'go for it', 'do it', 'please do',
+  "that's correct", 'yea', 'sounds great', 'looks great', 'that is correct', 'thats correct', 'that works for me', 'please go ahead', 'confirmed', 'confirm', 'i confirm', 'go ahead', 'go for it', 'do it', 'please do',
   "let's do it", "i'm sure", "yes i'm sure",
 ]
 const PHRASE: Record<ConfirmationKind, string[]> = {
@@ -437,4 +440,48 @@ describe('round 4: negation with any apostrophe, more negators', () => {
     expect(parseTime(s, slots)).toBeNull()
   })
   it('an ordinal written with a digit is still a position', () => expect(parseTime('the 2nd one', slots)).toBe('14:00'))
+})
+
+// ── Round 5: "it is ok" and symbols that carry a meaning ──
+
+describe('round 5: a reassurance frame in front of an interjection is never a yes', () => {
+  const FRAMES = ['it is', 'its', "it's", 'that is', 'thats', "that's", 'im', "i'm", 'i am', 'all', 'yes it is', 'yes its', "yes it's", 'is it', 'is that']
+  // The only frame + interjection pairs that are entries of the list themselves
+  const SAFE = ["that's right", 'thats right', "that's correct", 'thats correct', 'that is correct', 'im sure', "i'm sure", 'all right']
+  it.each(KINDS)('%s', kind => {
+    const falseYes: string[] = []
+    const missing = new Set(SAFE)
+    for (const f of FRAMES) {
+      for (const i of INTERJ) {
+        const text = `${f} ${i}`
+        for (const tail of ['', ' thanks', ', thank you Carol.', ' please']) {
+          const yes = parseConfirmation(text + tail, kind) === 'yes'
+          if (yes && !SAFE.includes(text)) falseYes.push(text + tail)
+          if (yes) missing.delete(text)
+        }
+      }
+    }
+    expect(falseYes).toEqual([])
+    expect([...missing]).toEqual([])
+  })
+})
+
+describe('round 5: symbols', () => {
+  const each = (list: string[], want: 'yes' | 'not yes') => it.each(list)(`%s -> ${want} on all three`, s => {
+    for (const kind of KINDS) check(kind)(s, want)
+  })
+  describe('a thumbs-up is the word yes, wherever it stands', () =>
+    each(['👍', '👌', '✅', '👍🏽', '👍 thanks', 'thanks 👍', 'ok 👍', 'yes ✅', '👍👍', 'sounds good 👌'], 'yes'))
+  describe('friendly symbols and smileys are ignored', () =>
+    each(['yes 😊', 'ok 🙂', 'yes 😀', 'sure 😃', 'yes 😄', 'ok 😁', 'yes 🙏', 'yes 🙏🏽', 'ok ❤️', 'ok ❤', 'yes :)', 'ok :-)', 'sure ;)', 'yes please :) 😊'], 'yes'))
+  describe('any other symbol blocks the yes', () =>
+    each(['yes❓', 'ok ❔', 'yes ⁉️', 'yes ⁉', 'yes ‼', 'yes ‼️', 'yes 🙅', 'yes 🙅‍♀️', 'ok 🚫', 'yes ⛔', 'yes 🛑', 'yes ✋', 'yes 👎', 'ok ❌',
+      'yes 🤔', 'ok 😡', 'yes 🎉', '👍❓', '👍 👎', 'yes :(', 'yes :-(', 'yes (', 'yes )', '😊', ':)', '🙏', 'thanks 😊', 'not 👍', 'no 👍'], 'not yes'))
+  it('with the phrase of the kind', () => {
+    for (const s of ['cancel it❓', 'cancel it ⁉', 'cancel it 🚫']) check('cancel')(s, 'not yes')
+    for (const s of ['book it ⁉', 'book it❓', 'book it ✋']) check('book')(s, 'not yes')
+    for (const s of ['move it ❔', 'reschedule 🛑']) check('reschedule')(s, 'not yes')
+    check('cancel')('cancel it 👍', 'yes'); check('book')('book it 👍 thanks', 'yes'); check('reschedule')('move it 😊', 'yes')
+    check('cancel')('keep it 👍', 'not yes'); check('book')('cancel 👍', 'not yes')
+  })
 })
