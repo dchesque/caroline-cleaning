@@ -1,6 +1,6 @@
 // lib/ai/state-machine/handlers/callback.ts
 
-import type { HandlerResult, SessionContext, StateHandler } from '../types'
+import type { CarolState, HandlerResult, SessionContext, StateHandler } from '../types'
 import type { CarolServices } from '@/lib/services/carol-services'
 import type { CarolLLM } from '../../llm'
 import { isNegated, parseClockTime, parseDecline, parseYesNo } from '../parsers'
@@ -14,10 +14,22 @@ const MAX_TIME_TRIES = 2
 // A refusal of the call back itself, and nothing else in the message: "never mind", "no need, thanks", "I'm good", "no, don't call me"
 const NO_CALL = /^(?:no[\s,]+)?(?:never ?mind|forget it|no need|(?:i.?m|i am) (?:good|fine|ok|okay|all set)|(?:please )?(?:don.?t|do not) call(?: me)?(?: back)?)(?:[\s,]+(?:thanks|thank you|please))?[\s.!]*$/i
 const declines = (message: string): boolean => parseDecline(message) || NO_CALL.test(message.trim())
-// At the time question, after the call was accepted: no time is given, and the call is not refused either
-const NO_PREFERENCE = /\b(?:not sure|no idea|no preference|(?:doesn.?t|does not) matter|(?:don.?t|do not) (?:know|mind|care))\b/i
+// At the time question, after the call was accepted: an answer about WHEN ("not in the morning", "no rush",
+// "any time but lunch") gives no time, and does not refuse the call either. "after all" is not about when.
+const NO_PREFERENCE = /\b(?:not sure|no idea|preference|(?:doesn.?t|does not) (?:really )?matter|(?:don.?t|do not) (?:know|mind|care)|mornings?|afternoons?|evenings?|nights?|lunch|noon|any ?time|whenever|specific|particular|rush|early|late|before|after(?! all))\b/i
 const STARTS_WITH_NO = /^\s*(?:no|nope|nah)\b/i
 const HAS_DIGIT = /\d/
+// The offer came from one of these steps: a clock time typed there is for the visit, not for a call
+const DATE_OR_TIME_STEP: ReadonlyArray<CarolState | null> = ['COLLECT_TIME', 'COLLECT_DATE', 'ASK_DATE']
+
+// A yes to the offer with more words: "yes but call after 5", "sure, tomorrow morning", "ok call me".
+// Never a question, never with a no in it ("but" alone is not one), never a yes followed by a refusal ("sure, I'm good").
+const YES_LEAD = /^\s*(?:yes|yeah|yep|sure)\b[\s,]*/i
+const CALL_ME = /^\s*(?:ok(?:ay)?[\s,]+)?(?:please )?call me\b/i
+function accepts(message: string): boolean {
+  if (message.includes('?') || /\bno\b/i.test(message) || isNegated(message.replace(/\bbut\b/gi, ' '))) return false
+  return CALL_ME.test(message) || (YES_LEAD.test(message) && !declines(message.replace(YES_LEAD, '')))
+}
 
 /** "No" to the call back, at the offer or at the time question: nothing is recorded and no event is fired. */
 const declined = async (llm: CarolLLM): Promise<HandlerResult> => ({
@@ -34,10 +46,24 @@ const declined = async (llm: CarolLLM): Promise<HandlerResult> => ({
  */
 export const handleAskCallbackTime: StateHandler = async (message, context, services, llm) => {
   if (message.trim() && parseYesNo(message) !== 'yes') {
-    // The tries of an earlier call back do not count for this one
-    if (parseClockTime(message)) return handleScheduleCallback(message, { ...context, _callback_retries: 0 }, services, llm)
-    if (declines(message) || isNegated(message) || STARTS_WITH_NO.test(message)) return declined(llm)
-    return handleDetectIntent(message, context, services, llm)
+    if (parseClockTime(message)) {
+      // Back to the step that made the offer, which asks its question again. Nothing is recorded.
+      if (DATE_OR_TIME_STEP.includes(context.previousState)) {
+        return {
+          // COLLECT_DATE has no question of its own for an empty message: ASK_DATE asks it
+          nextState: context.previousState === 'COLLECT_TIME' ? 'COLLECT_TIME' : 'ASK_DATE',
+          response: '',
+          silent: true,
+          contextUpdates: { retry_count: 0 },
+        }
+      }
+      // The tries of an earlier call back do not count for this one
+      return handleScheduleCallback(message, { ...context, _callback_retries: 0 }, services, llm)
+    }
+    if (!accepts(message)) {
+      if (declines(message) || isNegated(message) || STARTS_WITH_NO.test(message)) return declined(llm)
+      return handleDetectIntent(message, context, services, llm)
+    }
   }
 
   return {
@@ -53,14 +79,15 @@ export const handleAskCallbackTime: StateHandler = async (message, context, serv
 export const handleScheduleCallback: StateHandler = async (message, context, services, llm) => {
   // A no is read first: it is not "no time given"
   if (declines(message)) return declined(llm)
-  // "I said I don't want a call", "no call please". Not "not sure" or "doesn't matter": those give no time, and no refusal.
-  const refuses = !NO_PREFERENCE.test(message) && (isNegated(message) || STARTS_WITH_NO.test(message))
+  // "I said I don't want a call", "no call please". Not "not sure" or "not in the morning": those give no time, and no refusal.
+  const negated = isNegated(message)
+  const refuses = !NO_PREFERENCE.test(message) && (negated || STARTS_WITH_NO.test(message))
 
   // "3pm" / "15:00" by code; the model only for what code cannot read, and its HH:MM is schema-checked
   // The time is a hint for a person ("3 or so", "between 2pm and 4pm"), so no unclear-guard here.
-  // A refusal with no number in it has no time to find: the model is not asked.
+  // A refusal or a negation with no number in it has no time to find ("not in the morning" is not 9 AM): the model is not asked.
   let preferredTime = parseClockTime(message)
-    ?? (refuses && !HAS_DIGIT.test(message) ? null : (await llm.extract('callback_time', message))?.time ?? null)
+    ?? ((refuses || negated) && !HAS_DIGIT.test(message) ? null : (await llm.extract('callback_time', message))?.time ?? null)
 
   if (!preferredTime) {
     if (refuses) return declined(llm) // not a counted try: a refusal is never recorded as "any time"

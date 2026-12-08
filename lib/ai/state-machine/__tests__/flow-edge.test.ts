@@ -234,6 +234,99 @@ describe('call back', () => {
     expect(services.scheduleCallback).toHaveBeenCalledWith(expect.objectContaining({ preferred_time: 'any time' }))
   })
 
+  // ── The call was accepted: a time answer with a negation in it gives no time, and refuses nothing ──
+  it.each([
+    'not in the morning', 'any time but lunch', 'no rush', 'no specific time', 'no, anytime is fine',
+    "I don't have a preference", "it doesn't really matter", "I can't do mornings",
+  ])('"%s" at the time question keeps the accepted call: asked again, then scheduled as any time', async answer => {
+    const { services, say, context } = chat(customer({ state: 'ASK_CALLBACK_TIME' }))
+
+    await say('yes')
+    expect(await say(answer)).toBe(REPLIES.ask_callback_time_again({}))
+    expect(context().state).toBe('SCHEDULE_CALLBACK')
+    expect(await say(answer)).toBe('Done, Jane! Someone from our team will call you back.')
+    expect(services.scheduleCallback).toHaveBeenCalledTimes(1)
+    expect(services.scheduleCallback).toHaveBeenCalledWith(expect.objectContaining({ preferred_time: 'any time' }))
+  })
+
+  it('no hour is read out of "not in the morning": a negated answer with no number is not sent to the model', async () => {
+    const { services, llm, say } = chat(customer({ state: 'SCHEDULE_CALLBACK' }), { callback_time: { time: '09:00' } })
+
+    expect(await say('not in the morning')).toBe(REPLIES.ask_callback_time_again({}))
+    expect(llm.extract).not.toHaveBeenCalled()
+    expect(services.scheduleCallback).not.toHaveBeenCalled()
+  })
+
+  it.each(["I said I don't want a call", 'no call please', "no, don't call me after all"])(
+    '"%s" at the time question is still a refusal: nothing is recorded', async no => {
+      const { services, llm, say, context } = chat(customer({ state: 'ASK_CALLBACK_TIME' }), { callback_time: { time: '09:00' } })
+
+      await say('yes')
+      expect(await say(no)).toBe(REPLIES.anything_else({}))
+      expect(context().state).toBe('DETECT_INTENT')
+      expect(llm.extract).not.toHaveBeenCalled()
+      nothingRecorded(services)
+    })
+
+  // ── An offer made by a date or time step: a clock time typed there is for the visit, not for a call ──
+  const SLOTS = [{ time: '10:00', end_time: '12:00' }, { time: '14:00', end_time: '16:00' }, { time: '16:00', end_time: '18:00' }]
+  const booking = (o: Partial<SessionContext>) => customer({
+    service_type: 'regular', duration_minutes: 120, selected_date: '2026-12-14', available_slots: SLOTS, ...o,
+  })
+
+  it('three unclear times, the offer, then "ok 2pm then": the time question again, and no call back', async () => {
+    const { services, say, context } = chat(booking({ state: 'COLLECT_TIME' }))
+    const open = ['10:00', '14:00', '16:00']
+
+    await say('1pm')
+    await say('what about noon')
+    expect(await say('12:30?')).toBe(REPLIES.callback_offer({}))
+    expect(context()).toMatchObject({ state: 'ASK_CALLBACK_TIME', previousState: 'COLLECT_TIME' })
+
+    expect(await say('ok 2pm then')).toBe(REPLIES.ask_time({ date: '2026-12-14', slots: open }))
+    expect(context()).toMatchObject({ state: 'COLLECT_TIME', retry_count: 0 })
+    nothingRecorded(services)
+
+    // The time, typed once more, is the time of the visit
+    await say('2pm')
+    expect(context()).toMatchObject({ state: 'CONFIRM_SUMMARY', selected_time: '14:00' })
+    nothingRecorded(services)
+  })
+
+  it('the same at an offer made by the date step: the date question again, and no call back', async () => {
+    const { services, say, context } = chat(booking({ state: 'ASK_CALLBACK_TIME', previousState: 'COLLECT_DATE', selected_date: null, available_slots: null }))
+
+    expect(await say('I just want friday at 2pm')).toBe(REPLIES.ask_date({}))
+    expect(context().state).toBe('COLLECT_DATE')
+    nothingRecorded(services)
+  })
+
+  it('at an offer made by a date or time step, a plain yes still asks the time of the call', async () => {
+    const { say, context } = chat(booking({ state: 'ASK_CALLBACK_TIME', previousState: 'COLLECT_TIME' }))
+    expect(await say('yes please')).toBe(REPLIES.ask_callback_time({}))
+    expect(context().state).toBe('SCHEDULE_CALLBACK')
+  })
+
+  // ── An acceptance with more words is an acceptance ──
+  it.each(['yes but call after 5', 'sure, tomorrow morning', 'call me', 'ok call me', 'yes that would be great', 'Yes, in the afternoon'])(
+    '"%s" at the offer accepts the call: the time is asked, read by code', async yes => {
+      const { services, llm, say, context } = chat(customer({ state: 'ASK_CALLBACK_TIME' }))
+
+      expect(await say(yes)).toBe(REPLIES.ask_callback_time({}))
+      expect(context().state).toBe('SCHEDULE_CALLBACK')
+      expect(llm.classifyIntent).not.toHaveBeenCalled()
+      nothingRecorded(services) // nothing yet: the time comes next
+    })
+
+  it.each(['yes but no call', "sure, I'm good", 'yeah never mind', "yes? I just want to book", "ok I don't want a call"])(
+    '"%s" at the offer is not an acceptance: the time of a call is not asked, nothing is recorded', async answer => {
+      const { services, say, context } = chat(customer({ state: 'ASK_CALLBACK_TIME' }))
+
+      expect(await say(answer)).not.toBe(REPLIES.ask_callback_time({}))
+      expect(context().state).toBe('DETECT_INTENT')
+      nothingRecorded(services)
+    })
+
   it('an answer that is not about the call is a new request: the booking the customer asked for, never a call back', async () => {
     const { services, llm, say, context } = chat(customer({ state: 'ASK_CALLBACK_TIME' }))
     llm.classifyIntent.mockResolvedValue('schedule')
