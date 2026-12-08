@@ -560,7 +560,8 @@ export class CarolServices {
 
         if (error) {
             logger.error('checkZipCoverage error', { code: error.code })
-            return { covered: false, area_name: null, additional_fee: 0 }
+            // "Could not check" is not "we don't cover your area": the callers answer zip_check_error / update_failed
+            throw new Error('checkZipCoverage failed')
         }
 
         const isCovered = data && data.length > 0

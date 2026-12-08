@@ -471,9 +471,9 @@ describe('logs carry ids and error codes only', () => {
     clean()
   })
 
-  it('checkZipCoverage: the code only when the read fails, and not the ZIP', async () => {
+  it('checkZipCoverage: a read that fails throws (never "not covered"); the code only in the log, and not the ZIP', async () => {
     db({ tableErrors: { areas_atendidas: PG } })
-    expect((await new CarolServices().checkZipCoverage('28202')).covered).toBe(false)
+    await expect(new CarolServices().checkZipCoverage('28202')).rejects.toThrow(/^checkZipCoverage failed$/)
     expect(logged()).toContain('57014')
     clean()
   })
