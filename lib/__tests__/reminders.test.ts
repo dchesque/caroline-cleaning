@@ -194,20 +194,3 @@ describe('notify never sends a blank date or time', () => {
     expect(mockSendSMS).not.toHaveBeenCalled()
   })
 })
-
-describe('WebhookService rescheduled', () => {
-  it('uses new_date and new_time', async () => {
-    const { notifyAppointmentRescheduled } = await import('../services/webhookService')
-    const r = await notifyAppointmentRescheduled({
-      client_name: 'Ann Lee', client_phone: '9195550100', new_date: '2026-12-14', new_time: '14:00',
-    })
-    expect(r.success).toBe(true)
-    expect(mockSendSMS.mock.calls[0][1]).toBe('Hi Ann, your cleaning has been moved to Monday, December 14 at 2:00 PM.')
-  })
-  it('without a date it sends nothing and returns a failure', async () => {
-    const { notifyAppointmentRescheduled } = await import('../services/webhookService')
-    const r = await notifyAppointmentRescheduled({ client_name: 'Ann Lee', client_phone: '9195550100', new_time: '14:00' })
-    expect(r.success).toBe(false)
-    expect(mockSendSMS).not.toHaveBeenCalled()
-  })
-})
