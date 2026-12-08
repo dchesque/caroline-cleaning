@@ -23,6 +23,8 @@ describe('duration wording', () => {
     [120, 'about 2 hours'], [140, 'about 2 hours 20 minutes'], [135, 'about 2 hours 15 minutes'],
     [45, 'about 45 minutes'], [60, 'about 1 hour'],
   ])('%i minutes', (mins, text) => expect(line(mins)).toBe(`• Service: Regular cleaning (${text})`))
+  it.each([0, -30, NaN, Infinity, 0.2])('%p minutes: the duration is left out', mins =>
+    expect(line(mins)).toBe('• Service: Regular cleaning'))
 })
 
 describe('details', () => {
@@ -133,7 +135,7 @@ const SAMPLE: { [K in ReplyKey]: Parameters<(typeof REPLIES)[K]>[0] } = {
   invalid_time: { slots: ['10:00', '14:00'] },
   time_not_available: { time: '15:00', slots: ['10:00', '14:00'] },
   booking_conflict: { time: '14:00' },
-  need_address: {}, booking_error: {},
+  need_address: {}, booking_error: {}, booking_limit: {},
   no_slots_alternatives: { date: '2026-12-14', alternatives: [{ date: '2026-12-15', slots: ['09:00'] }] },
   no_slots_at_all: {},
   confirm_summary: {
@@ -179,6 +181,7 @@ describe('every reply', () => {
       zip_no_cities: REPLIES.zip_not_covered({ name: null, cities: [] }),
       zip_many_cities: REPLIES.zip_not_covered({ name: 'John', cities: Array.from({ length: 10 }, (_, i) => `City${i + 1} NC`) }),
       summary_odd_duration: REPLIES.confirm_summary({ ...(SAMPLE.confirm_summary), duration: 140 }),
+      summary_no_duration: REPLIES.confirm_summary({ ...(SAMPLE.confirm_summary), duration: 0 }),
       callback_free_text: REPLIES.callback_scheduled({ name: null, time: 'after lunch' }),
       info_updated_three: REPLIES.info_updated({ fields: ['name', 'address', 'email'] }),
     }).toMatchSnapshot()

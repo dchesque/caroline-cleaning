@@ -186,16 +186,40 @@ async function actionCreateAppointment(supabase: any, services: CarolServices, s
             { client_id: clientId, service_type, date, time, duration, notes },
             sessionId
         )
-        if (result.status === 'created') {
-            notifyAdmins('newAppointment', {
-                name: result.details?.client_name,
-                service: result.details?.service ?? service_type,
-                date: result.details?.date ?? date,
-                time: result.details?.time ?? time,
-                phone,
-            }).catch(() => {})
+        // The body n8n has always received: status + message (+ suggested_times / details).
+        // `limit` did not exist before, so it goes out as an error with its own message.
+        switch (result.status) {
+            case 'created':
+                notifyAdmins('newAppointment', {
+                    name: result.details?.client_name,
+                    service: result.details?.service ?? service_type,
+                    date: result.details?.date ?? date,
+                    time: result.details?.time ?? time,
+                    phone,
+                }).catch(() => {})
+                return {
+                    status: 'created',
+                    appointment_id: result.appointment_id,
+                    details: result.details,
+                    message: `Appointment created successfully! ID: ${result.appointment_id}`,
+                }
+            case 'conflict':
+                return {
+                    status: 'conflict',
+                    message: 'This time slot is already booked.',
+                    suggested_times: (result.available_times ?? []).slice(0, 3),
+                }
+            case 'missing_address':
+                return {
+                    status: 'missing_address',
+                    message: 'Client address is required. Please provide address and ZIP code first.',
+                    details: result.details,
+                }
+            case 'limit':
+                return { status: 'error', message: 'Booking limit reached for this client. A team member must schedule it.' }
+            default:
+                return { status: 'error', message: 'Could not create the appointment.' }
         }
-        return result
     } catch (e) {
         logger.error('[Create Appointment] Error', { error: e instanceof Error ? e.message : String(e) })
         return { status: 'error', message: 'Internal error processing request' }

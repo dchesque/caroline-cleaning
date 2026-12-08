@@ -1,6 +1,7 @@
 // lib/ai/state-machine/handlers/booking.ts
 
-import type { StateHandler, SessionContext } from '../types'
+import type { StateHandler, SessionContext, HandlerResult } from '../types'
+import { MAX_COLLECTION_RETRIES } from '../types'
 import type { CarolLLM } from '../../llm'
 import { getDurationForService } from '../validators'
 import {
@@ -384,8 +385,9 @@ export const handleCollectTime: StateHandler = async (message, context, _service
     )
   }
 
+  // Nothing is written here: the summary comes next, and only a "yes" to it books
   return {
-    nextState: 'CREATE_BOOKING',
+    nextState: 'CONFIRM_SUMMARY',
     response: '',
     silent: true,
     contextUpdates: {
@@ -395,252 +397,195 @@ export const handleCollectTime: StateHandler = async (message, context, _service
   }
 }
 
-/**
- * CREATE_BOOKING: Call services.createAppointment(). Silent handler.
- * Handles conflict, missing_address, and success outcomes.
- */
-export const handleCreateBooking: StateHandler = async (_message, context, services, llm) => {
-  if (!context.selected_date || !context.selected_time || !context.cliente_id) {
-    return {
-      nextState: 'ASK_DATE',
-      response: await llm.generate('booking_error', {}),
-      contextUpdates: { last_error: 'Missing required booking fields' },
-    }
-  }
+type Missing = 'client' | 'address' | 'date' | 'time'
+type PendingVisit = {
+  client_id: string; phone: string; address: string; date: string; time: string; service: string; duration: number
+}
 
-  // The summary shows these: without them we cannot book a visit we could describe
-  if (!context.cliente_endereco) {
-    return {
-      nextState: 'NEW_CUSTOMER_ADDRESS',
-      response: await llm.generate('need_address', {}),
-    }
-  }
-  if (!context.cliente_telefone) {
-    return {
-      nextState: 'COLLECT_PHONE',
-      response: await llm.generate('no_client_id', {}),
-    }
-  }
+/** What the summary shows and the booking needs, or the first piece that is still missing. */
+function pendingVisit(context: SessionContext): PendingVisit | Missing {
+  const { cliente_id: client_id, cliente_telefone: phone, cliente_endereco: address, selected_date: date, selected_time: time } = context
+  if (!client_id || !phone) return 'client'
+  if (!address) return 'address'
+  if (!date) return 'date'
+  if (!time) return 'time'
+  const service = context.service_type ?? 'regular'
+  return { client_id, phone, address, date, time, service, duration: context.duration_minutes ?? getDurationForService(service) }
+}
 
-  const serviceType = context.service_type ?? 'regular'
-  const duration = context.duration_minutes ?? getDurationForService(serviceType)
+/** Back to the step that collects the missing piece, with that step's own question. */
+async function collectMissing(missing: Missing, llm: CarolLLM): Promise<HandlerResult> {
+  if (missing === 'client') return { nextState: 'COLLECT_PHONE', response: await llm.generate('no_client_id', {}) }
+  if (missing === 'address') return { nextState: 'NEW_CUSTOMER_ADDRESS', response: await llm.generate('need_address', {}) }
+  return { nextState: missing === 'date' ? 'ASK_DATE' : 'COLLECT_TIME', response: '', silent: true }
+}
 
-  const result = await services.createAppointment({
-    client_id: context.cliente_id,
-    service_type: serviceType,
-    date: context.selected_date,
-    time: context.selected_time,
-    duration,
-    addons: context.selected_addons ?? [],
-  })
-
-  if (result.status === 'conflict') {
-    const response = await llm.generate('booking_conflict', { time: context.selected_time })
-    return {
-      nextState: 'COLLECT_TIME',
-      response,
-      contextUpdates: { selected_time: null },
-    }
-  }
-
-  if (result.status === 'missing_address') {
-    const response = await llm.generate('need_address', {})
-    return {
-      nextState: 'NEW_CUSTOMER_ADDRESS',
-      response,
-    }
-  }
-
-  if (result.status === 'error') {
-    const response = await llm.generate('booking_error', {})
-    return {
-      nextState: 'ASK_DATE',
-      response,
-      contextUpdates: {
-        selected_date: null,
-        selected_time: null,
-      },
-    }
-  }
-
-  // Success
-  const response = await llm.generate('confirm_summary', {
-    name: result.details?.client_name ?? context.cliente_nome,
-    phone: context.cliente_telefone,
-    service: result.details?.service ?? serviceType,
-    date: result.details?.date ?? context.selected_date,
-    time: result.details?.time ?? context.selected_time,
-    duration: result.details?.duration ?? duration,
-    address: result.details?.address ?? context.cliente_endereco,
-  })
-
-  // Fire Schedule conversion (Meta CAPI + eventId for client dedup)
-  const priceRaw = (result.details as { price?: number | string } | undefined)?.price
-  const priceNum = typeof priceRaw === 'number' ? priceRaw : Number(priceRaw)
-  const hasValidPrice = Number.isFinite(priceNum) && priceNum > 0
-  const conversion = fireServerConversion({
-    eventName: 'Schedule',
-    userData: {
-      phone: context.cliente_telefone ?? undefined,
-      email: context.cliente_email ?? undefined,
-      first_name: context.cliente_nome ?? undefined,
-      zip_code: context.cliente_zip ?? undefined,
-      country: 'us',
-    },
-    customData: {
-      ...(hasValidPrice ? { value: priceNum, currency: 'USD' } : {}),
-      content_name: context.service_type ?? 'cleaning',
-      content_category: 'booking',
-      order_id: result.appointment_id ?? undefined,
-    },
-    browserContext: context.browser_context,
-  })
-
-  return {
-    nextState: 'CONFIRM_SUMMARY',
-    response,
-    contextUpdates: {
-      booking_id: result.appointment_id ?? null,
-      booking_confirmed: true,
-      pending_conversion: {
-        eventId: conversion.eventId,
-        eventName: conversion.eventName,
-        userData: conversion.userData as Record<string, unknown>,
-        customData: conversion.customData as Record<string, unknown>,
-      },
-    },
-  }
+/** '14:00' + 120 -> '16:00' */
+function clockPlus(hhmm: string, minutes: number): string {
+  const [h, m] = hhmm.split(':').map(Number)
+  const total = h * 60 + m + minutes
+  return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`
 }
 
 /**
- * CONFIRM_SUMMARY: Show final booking checklist, ask for confirmation and preference (SMS/WhatsApp).
- * Handle yes / no / correction.
+ * CONFIRM_SUMMARY: Show what Carol is about to book and ask. NOTHING is written here.
+ * yes -> CREATE_BOOKING; correction -> a new date; no -> nothing is booked; not understood -> the summary again.
  */
-export const handleConfirmSummary: StateHandler = async (message, context, services, llm) => {
+export const handleConfirmSummary: StateHandler = async (message, context, _services, llm) => {
+  const visit = pendingVisit(context)
+  if (typeof visit === 'string') return collectMissing(visit, llm)
+
+  const summary = await llm.generate('confirm_summary', {
+    name: context.cliente_nome,
+    phone: visit.phone,
+    address: visit.address,
+    service: visit.service,
+    date: visit.date,
+    time: visit.time,
+    duration: visit.duration,
+  })
+
+  // Silent entry: show the summary
   if (!message) {
-    // Silent entry — regenerate summary so user sees the confirmation prompt
-    const response = await summaryReply(context, llm)
-    if (response === null) {
-      return {
-        nextState: 'ASK_DATE',
-        response: await llm.generate('booking_error', {}),
-        contextUpdates: { last_error: 'Missing summary fields' },
-      }
-    }
-    return {
-      nextState: 'CONFIRM_SUMMARY',
-      response,
-    }
+    return { nextState: 'CONFIRM_SUMMARY', response: summary }
   }
 
   const intent = await readYesNo(message, llm, { model: false }) // writes: the parser or ask again
 
-  // Not understood: ask again. Nothing is confirmed or cancelled on a guess.
+  // Not understood: ask again. Nothing is booked on a guess.
   if (intent === null) {
-    const response = await summaryReply(context, llm)
-    return response === null
-      ? { nextState: 'ASK_DATE', response: await llm.generate('booking_error', {}), contextUpdates: { last_error: 'Missing summary fields' } }
-      : askAgain(context, 'CONFIRM_SUMMARY', response)
+    return askAgain(context, 'CONFIRM_SUMMARY', summary)
   }
 
   if (intent === 'yes') {
-    // Confirm the appointment
-    try {
-      if (context.booking_id) {
-        await services.confirmAppointment(context.booking_id)
-      }
-    } catch {
-      // Non-critical - booking already created, confirmation is secondary
-    }
-
-    // Check if the user already stated their channel preference in the same message
-    // e.g. "Yes, WhatsApp please" — avoid forcing them to repeat it
-    const channel = parseChannel(message)
-
-    if (channel) {
-      return {
-        nextState: 'UPDATE_PREFERENCE',
-        response: '',
-        silent: true,
-        contextUpdates: { canal_preferencia: channel, retry_count: 0 },
-      }
-    }
-
-    // Ask for communication preference
-    const response = await llm.generate('ask_preference', {})
-
-    return {
-      nextState: 'COLLECT_PREFERENCE',
-      response,
-      contextUpdates: { retry_count: 0 },
-    }
+    return { nextState: 'CREATE_BOOKING', response: '', silent: true, contextUpdates: { retry_count: 0 } }
   }
 
+  // correction / no: nothing was booked, so there is nothing to cancel. Only the pending date and time go.
+  const cleared = { selected_date: null, selected_time: null, available_slots: null, retry_count: 0 }
+
   if (intent === 'correction') {
-    // Cancel the created appointment and let them re-book
-    try {
-      if (context.booking_id) {
-        await services.cancelAppointment(context.booking_id, 'User requested correction before confirmation')
-      }
-    } catch {
-      // Non-critical - proceed with correction flow regardless
+    // A date or time inside the correction is not applied in the same turn: clear and ask
+    return { nextState: 'ASK_DATE', response: await llm.generate('booking_correction', {}), contextUpdates: cleared }
+  }
+
+  return { nextState: 'DETECT_INTENT', response: await llm.generate('booking_cancelled_by_user', {}), contextUpdates: cleared }
+}
+
+/**
+ * CREATE_BOOKING: The only step that writes the visit. Silent, reached in the same turn as the "yes" to the summary.
+ */
+export const handleCreateBooking: StateHandler = async (message, context, services, llm) => {
+  // Already booked in this conversation: never a second visit
+  if (context.booking_id) {
+    return { nextState: 'COLLECT_PREFERENCE', response: await llm.generate('ask_preference', {}) }
+  }
+
+  // A message here means the last try failed half-way: it is not a "yes" to the summary, so show it again
+  if (message) {
+    return { nextState: 'CONFIRM_SUMMARY', response: '', silent: true }
+  }
+
+  const visit = pendingVisit(context)
+  if (typeof visit === 'string') return collectMissing(visit, llm)
+
+  const result = await services.createAppointment({
+    client_id: visit.client_id,
+    service_type: visit.service,
+    date: visit.date,
+    time: visit.time,
+    duration: visit.duration,
+    addons: context.selected_addons ?? [],
+    client_ip: context.browser_context?.clientIp,
+  })
+
+  if (result.status === 'conflict') {
+    const open = result.available_times ?? []
+    // Nothing left that day: look at other days
+    if (open.length === 0) {
+      return { nextState: 'NO_SLOTS', response: '', silent: true, contextUpdates: { selected_time: null, available_slots: null } }
     }
-
-    const response = await llm.generate('booking_correction', {})
-
     return {
-      nextState: 'ASK_DATE',
-      response,
+      nextState: 'COLLECT_TIME',
+      response: await llm.generate('time_not_available', { time: visit.time, slots: open }),
       contextUpdates: {
-        booking_id: null,
-        booking_confirmed: false,
-        selected_date: null,
         selected_time: null,
-        available_slots: null,
-        retry_count: 0,
+        available_slots: open.map(time => ({ time, end_time: clockPlus(time, visit.duration) })),
       },
     }
   }
 
-  // intent === 'no'
-  try {
-    if (context.booking_id) {
-      await services.cancelAppointment(context.booking_id, 'User declined booking')
-    }
-  } catch {
-    // Non-critical - proceed with cancellation flow regardless
+  if (result.status === 'missing_address') {
+    return collectMissing('address', llm)
   }
 
-  const response = await llm.generate('booking_cancelled_by_user', {})
+  if (result.status === 'limit') {
+    return { nextState: 'ASK_CALLBACK_TIME', response: await llm.generate('booking_limit', {}) }
+  }
+
+  if (result.status !== 'created' || !result.appointment_id) {
+    return {
+      nextState: 'ASK_DATE',
+      response: await llm.generate('booking_error', {}),
+      contextUpdates: {
+        selected_date: null,
+        selected_time: null,
+      },
+    }
+  }
+
+  // From here the visit exists: nothing below may throw, or the engine would lose booking_id.
+
+  // The customer already said yes
+  try {
+    await services.confirmAppointment(result.appointment_id)
+  } catch {
+    // Non-critical - the visit is booked, its status stays 'agendado'
+  }
+
+  // The one Schedule conversion (Meta CAPI + eventId for client dedup). Tracking never fails a booking.
+  let pendingConversion: SessionContext['pending_conversion'] = null
+  try {
+    const priceRaw = (result.details as { price?: number | string } | undefined)?.price
+    const priceNum = typeof priceRaw === 'number' ? priceRaw : Number(priceRaw)
+    const hasValidPrice = Number.isFinite(priceNum) && priceNum > 0
+    const conversion = fireServerConversion({
+      eventName: 'Schedule',
+      userData: {
+        phone: context.cliente_telefone ?? undefined,
+        email: context.cliente_email ?? undefined,
+        first_name: context.cliente_nome ?? undefined,
+        zip_code: context.cliente_zip ?? undefined,
+        country: 'us',
+      },
+      customData: {
+        ...(hasValidPrice ? { value: priceNum, currency: 'USD' } : {}),
+        content_name: context.service_type ?? 'cleaning',
+        content_category: 'booking',
+        order_id: result.appointment_id,
+      },
+      browserContext: context.browser_context,
+    })
+    pendingConversion = {
+      eventId: conversion.eventId,
+      eventName: conversion.eventName,
+      userData: conversion.userData as Record<string, unknown>,
+      customData: conversion.customData as Record<string, unknown>,
+    }
+  } catch {
+    // The visit is booked either way
+  }
 
   return {
-    nextState: 'DETECT_INTENT',
-    response,
+    nextState: 'COLLECT_PREFERENCE',
+    response: await llm.generate('ask_preference', {}),
     contextUpdates: {
-      booking_id: null,
-      booking_confirmed: false,
-      selected_date: null,
-      selected_time: null,
-      available_slots: null,
+      booking_id: result.appointment_id,
+      booking_confirmed: true,
+      pending_conversion: pendingConversion,
       retry_count: 0,
     },
   }
-}
-
-/** The booking summary, or null when something it must show is missing. */
-async function summaryReply(context: SessionContext, llm: CarolLLM): Promise<string | null> {
-  const { cliente_telefone: phone, cliente_endereco: address, selected_date: date, selected_time: time } = context
-  if (!phone || !address || !date || !time) return null
-  const service = context.service_type ?? 'regular'
-  return llm.generate('confirm_summary', {
-    name: context.cliente_nome,
-    phone,
-    address,
-    date,
-    time,
-    service,
-    duration: context.duration_minutes ?? getDurationForService(service),
-  })
 }
 
 /**
@@ -650,6 +595,10 @@ export const handleCollectPreference: StateHandler = async (message, context, _s
   const channel = parseChannel(message) ?? (await llm.extract('preference', message))?.canal ?? null
 
   if (!channel) {
+    // The visit is booked: on the last try go on without a preference; a call-back offer would read as "not booked"
+    if ((context.retry_count || 0) + 1 >= MAX_COLLECTION_RETRIES) {
+      return { nextState: 'UPDATE_PREFERENCE', response: '', silent: true, contextUpdates: { retry_count: 0 } }
+    }
     return askAgain(context, 'COLLECT_PREFERENCE', await llm.generate('ask_preference_again', {}))
   }
 
@@ -665,9 +614,20 @@ export const handleCollectPreference: StateHandler = async (message, context, _s
 }
 
 /**
- * UPDATE_PREFERENCE: Persist the communication preference. Silent handler.
+ * UPDATE_PREFERENCE: Persist the communication preference and tell the customer they are booked. Silent handler.
  */
 export const handleUpdatePreference: StateHandler = async (_message, context, services, llm) => {
+  const { booking_id: bookingId, selected_date: date, selected_time: time } = context
+
+  // booking_error only when the booking that should exist does not
+  if (!bookingId) {
+    return {
+      nextState: 'ASK_DATE',
+      response: await llm.generate('booking_error', {}),
+      contextUpdates: { selected_date: null, selected_time: null, last_error: 'No booking at the preference step' },
+    }
+  }
+
   if (context.cliente_id && context.canal_preferencia) {
     try {
       await services.updateLead(context.cliente_id, {
@@ -679,30 +639,25 @@ export const handleUpdatePreference: StateHandler = async (_message, context, se
   }
 
   // Also update the appointment record so notification routing is correct
-  if (context.booking_id && context.canal_preferencia) {
+  if (context.canal_preferencia) {
     try {
-      await services.updateAppointmentPreference(context.booking_id, context.canal_preferencia)
+      await services.updateAppointmentPreference(bookingId, context.canal_preferencia)
     } catch {
       // Non-critical — booking is confirmed regardless
     }
   }
 
-  if (!context.selected_date || !context.selected_time) {
-    return {
-      nextState: 'ASK_DATE',
-      response: await llm.generate('booking_error', {}),
-      contextUpdates: { last_error: 'Missing booking date/time at confirmation' },
-    }
-  }
+  // The booking is done: booking_id only guards the visit still being confirmed, a later one is a new visit
+  const done = { booking_id: null }
 
-  const response = await llm.generate('done_booking', {
-    name: context.cliente_nome,
-    date: context.selected_date,
-    time: context.selected_time,
-  })
+  // Booked, but the context lost what the confirmation shows (CREATE_BOOKING never leaves it so): close without stating a date
+  if (!date || !time) {
+    return { nextState: 'DONE', response: await llm.generate('anything_else', {}), contextUpdates: done }
+  }
 
   return {
     nextState: 'DONE',
-    response,
+    response: await llm.generate('done_booking', { name: context.cliente_nome, date, time }),
+    contextUpdates: done,
   }
 }

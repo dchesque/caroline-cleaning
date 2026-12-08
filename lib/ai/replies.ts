@@ -49,9 +49,10 @@ const joinAnd = (items: string[]): string =>
 const joinOr = (items: string[]): string =>
   items.length <= 2 ? items.join(' or ') : `${items.slice(0, -1).join(', ')}, or ${items[items.length - 1]}`
 
-/** 120 -> '2 hours', 140 -> '2 hours 20 minutes', 45 -> '45 minutes' */
+/** 120 -> '2 hours', 140 -> '2 hours 20 minutes', 45 -> '45 minutes'; not a positive number of minutes -> '' */
 const duration = (total: number): string => {
   const mins = Math.round(total)
+  if (!Number.isFinite(mins) || mins <= 0) return ''
   const h = Math.floor(mins / 60)
   const m = mins % 60
   const hPart = h === 0 ? '' : h === 1 ? '1 hour' : `${h} hours`
@@ -132,6 +133,9 @@ export const REPLIES = {
     'I need your address before I can schedule. What is the full address, including the ZIP code?',
   booking_error: (_: NoData) =>
     'Sorry, something went wrong while booking. Could you try again?',
+  // The customer already has 3 visits ahead, or this connection booked 3 in the last hour: a person takes over
+  booking_limit: (_: NoData) =>
+    "I can't book another visit from this chat right now. Would you like someone from our team to call you to arrange it?",
   no_slots_alternatives: (d: { date: string; alternatives: { date: string; slots: string[] }[] }) =>
     `I have nothing open on ${formatDateLong(d.date)}. The closest openings are:\n` +
     d.alternatives.map(a => `• ${formatDateLong(a.date)}: ${times(a.slots)}`).join('\n') +
@@ -143,7 +147,7 @@ export const REPLIES = {
     date: string; time: string; duration: number
   }) =>
     `Here's what I have${comma(d.name)}:\n` +
-    `• Service: ${serviceName(d.service)} (about ${duration(d.duration)})\n` +
+    `• Service: ${serviceName(d.service)}${duration(d.duration) ? ` (about ${duration(d.duration)})` : ''}\n` +
     `• Date: ${formatDateLong(d.date)}\n` +
     `• Time: ${formatTime12(d.time)}\n` +
     `• Address: ${d.address}\n` +

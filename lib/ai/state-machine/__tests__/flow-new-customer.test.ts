@@ -1,426 +1,341 @@
 // lib/ai/state-machine/__tests__/flow-new-customer.test.ts
-// Integration test: full "new customer → schedule visit" happy path
+// New customer books a visit, through the real engine and handlers. Services are mocked at the boundary;
+// the model only answers what no parser can read (the name and the address).
 //
-// Real state flow (traced from actual handlers):
-//   GREETING → COLLECT_PHONE → CONFIRM_PHONE
-//     → (silent) LOOKUP_CUSTOMER → NEW_CUSTOMER_NAME
-//     → (silent) EXPLAIN_FIRST_VISIT → NEW_CUSTOMER_ADDRESS
-//     → (silent) CHECK_ZIP → (silent) CREATE_LEAD → ASK_DATE [state stored]
-//   [next turn] ASK_DATE runs: no service_type → ASK_SERVICE_TYPE [asks for it]
-//   [next turn] ASK_SERVICE_TYPE: extracts service → (silent) ASK_DATE → COLLECT_DATE
-//   [next turn] COLLECT_DATE: extracts date → (silent) CHECK_AVAILABILITY → (silent) COLLECT_TIME
-//   [next turn] COLLECT_TIME: extracts time → (silent) CREATE_BOOKING → CONFIRM_SUMMARY
-//   [next turn] CONFIRM_SUMMARY: user confirms → COLLECT_PREFERENCE [asks for SMS/WhatsApp]
-//   [next turn] COLLECT_PREFERENCE: extracts preference → (silent) UPDATE_PREFERENCE → DONE
+//   GREETING → COLLECT_PHONE → CONFIRM_PHONE → (LOOKUP_CUSTOMER) → NEW_CUSTOMER_NAME
+//     → (EXPLAIN_FIRST_VISIT) → NEW_CUSTOMER_ADDRESS → (CHECK_ZIP → CREATE_LEAD) → ASK_DATE
+//     → (ASK_ADDONS → ASK_DATE) → COLLECT_DATE → (CHECK_AVAILABILITY) → COLLECT_TIME
+//     → (CONFIRM_SUMMARY) shows the summary — NOTHING IS WRITTEN
+//     → "yes" → (CREATE_BOOKING) writes the visit → COLLECT_PREFERENCE → (UPDATE_PREFERENCE) → DONE
 
-import { CarolStateMachine } from '../engine'
-import { registerAllHandlers } from '../handlers/index'
-import type { CarolServices } from '@/lib/services/carol-services'
-import type { CarolLLM } from '@/lib/ai/llm'
-import type { SessionContext } from '../types'
+import { REPLIES } from '@/lib/ai/replies'
+import { fireServerConversion } from '@/lib/tracking/server'
+import { handleCreateBooking, handleConfirmSummary, handleUpdatePreference } from '../handlers/booking'
+import { buildMockLlm, buildMockServices, makeContext, startConversation } from './helpers'
 
-// ─────────────────────────────────────────────────────────────
-// Mock factories
-// ─────────────────────────────────────────────────────────────
+jest.mock('@/lib/utils', () => ({ ...jest.requireActual('@/lib/utils'), todayNY: () => '2026-12-07' })) // a Monday
+jest.mock('@/lib/ai/coverage', () => ({ getServiceAreaCities: async () => ({ nc: ['Charlotte'], sc: ['Fort Mill'] }) }))
+jest.mock('@/lib/tracking/server', () => ({
+  fireServerConversion: jest.fn((input: { eventName: string; userData?: unknown; customData?: unknown }) => ({
+    eventId: 'evt-1', eventName: input.eventName, userData: input.userData, customData: input.customData,
+  })),
+}))
 
-function makeDefaultContext(): SessionContext {
-  return {
-    state: 'GREETING',
-    previousState: null,
-    language: 'en',
-    cliente_id: null,
-    cliente_nome: null,
-    cliente_telefone: null,
-    cliente_endereco: null,
-    cliente_zip: null,
-    cliente_email: null,
-    is_returning: false,
-    service_type: null,
-    selected_date: null,
-    selected_time: null,
-    duration_minutes: null,
-    available_slots: null,
-    target_appointment_id: null,
-    appointments: null,
-    booking_confirmed: false,
-    booking_id: null,
-    canal_preferencia: null,
-    retry_count: 0,
-    last_error: null,
-    pets_info: null,
-    allergy_info: null,
-  }
-}
+const conversion = fireServerConversion as jest.Mock
+const ADDRESS = '123 Main St, Fort Mill, SC 29708'
+const SUMMARY =
+`Here's what I have, John:
+• Service: Regular cleaning (about 2 hours)
+• Date: Monday, December 14
+• Time: 2:00 PM
+• Address: ${ADDRESS}
+• Phone: (704) 555-1234
+Should I book it? (yes / no / change something)`
 
-/**
- * Build a mock services object that keeps in-memory session state across calls,
- * simulating real Supabase session persistence.
- */
-function buildMockServices(): jest.Mocked<CarolServices> {
-  let storedContext: SessionContext = makeDefaultContext()
-
-  const services = {
-    getSession: jest.fn().mockImplementation(async () => ({ ...storedContext })),
-    getDefaultContext: jest.fn().mockReturnValue(makeDefaultContext()),
-    updateSession: jest.fn().mockImplementation(async (_id: string, ctx: SessionContext) => {
-      storedContext = { ...ctx }
-    }),
-    saveMessage: jest.fn().mockResolvedValue(undefined),
-    findCustomerByPhone: jest.fn().mockResolvedValue({ found: false }),
-    getClientHistory: jest.fn(),
-    getAvailableSlots: jest.fn().mockResolvedValue({
-      date: '2026-04-10',
-      slots: [
-        { time: '10:00', end_time: '12:00' },
-        { time: '14:00', end_time: '16:00' },
-      ],
-      total: 2,
-    }),
-    getAvailableSlotsMultiDay: jest.fn(),
-    checkZipCoverage: jest.fn().mockResolvedValue({ covered: true, area_name: 'Fort Mill', additional_fee: 0 }),
-    getServicePricing: jest.fn(),
-    getBusinessInfo: jest.fn(),
-    getSystemConfig: jest.fn(),
-    createLead: jest.fn().mockResolvedValue({
-      status: 'created',
-      client_id: 'client-001',
-      client_name: 'John Smith',
-      message: 'Lead created successfully',
-    }),
-    updateLead: jest.fn().mockResolvedValue({
-      status: 'updated',
-      client_id: 'client-001',
-      updated_fields: ['canal_preferencia'],
-    }),
-    createAppointment: jest.fn().mockResolvedValue({
-      status: 'created',
-      appointment_id: 'appt-001',
-      details: {
-        client_name: 'John Smith',
-        service: 'regular',
-        date: '2026-04-10',
-        time: '10:00',
-        duration: 120,
-        address: '123 Main St Fort Mill SC 29708',
-      },
-      message: 'Appointment created successfully! ID: appt-001',
-    }),
-    cancelAppointment: jest.fn(),
-    confirmAppointment: jest.fn().mockResolvedValue({ status: 'confirmed', appointment_id: 'appt-001' }),
-    scheduleCallback: jest.fn(),
-    getHistory: jest.fn(),
-  } as unknown as jest.Mocked<CarolServices>
-
-  return services
-}
-
-function buildMockLlm(): jest.Mocked<CarolLLM> {
-  return {
-    
-    extract: jest.fn(),
-    classifyIntent: jest.fn(),
-    generate: jest.fn().mockImplementation(async (template: string) => `[${template}]`),
-    generateFaq: jest.fn(),
-  } as unknown as jest.Mocked<CarolLLM>
-}
-
-// ─────────────────────────────────────────────────────────────
-// Shared helpers to drive the flow to a known checkpoint
-// ─────────────────────────────────────────────────────────────
-
-async function driveToCollectPhone(engine: CarolStateMachine, services: jest.Mocked<CarolServices>, llm: jest.Mocked<CarolLLM>, session: string) {
-  // GREETING → COLLECT_PHONE
-  await engine.process('hi', session)
-}
-
-async function driveToConfirmPhone(engine: CarolStateMachine, services: jest.Mocked<CarolServices>, llm: jest.Mocked<CarolLLM>, session: string) {
-  await driveToCollectPhone(engine, services, llm, session)
-  ;(llm.extract as jest.Mock).mockResolvedValueOnce({ phone: '7045551234' })
-  await engine.process('704-555-1234', session)
-}
-
-async function driveToNewCustomerName(engine: CarolStateMachine, services: jest.Mocked<CarolServices>, llm: jest.Mocked<CarolLLM>, session: string) {
-  await driveToConfirmPhone(engine, services, llm, session)
-  ;(llm.classifyIntent as jest.Mock).mockResolvedValueOnce('yes')
-  await engine.process('yes', session)
-}
-
-async function driveToNewCustomerAddress(engine: CarolStateMachine, services: jest.Mocked<CarolServices>, llm: jest.Mocked<CarolLLM>, session: string) {
-  await driveToNewCustomerName(engine, services, llm, session)
-  ;(llm.extract as jest.Mock).mockResolvedValueOnce({ name: 'John Smith' })
-  await engine.process('John Smith', session)
-}
-
-async function driveToAskDate(engine: CarolStateMachine, services: jest.Mocked<CarolServices>, llm: jest.Mocked<CarolLLM>, session: string) {
-  await driveToNewCustomerAddress(engine, services, llm, session)
-  ;(llm.extract as jest.Mock).mockResolvedValueOnce({ address: '123 Main St Fort Mill SC 29708', zip_code: '29708' })
-  await engine.process('123 Main St Fort Mill SC 29708', session)
-  // State is now ASK_DATE (CREATE_LEAD → ASK_DATE)
-}
-
-async function driveToCollectDate(engine: CarolStateMachine, services: jest.Mocked<CarolServices>, llm: jest.Mocked<CarolLLM>, session: string) {
-  await driveToAskDate(engine, services, llm, session)
-  // State is ASK_DATE. ASK_DATE handler runs on next message and, since service_type
-  // is null, immediately redirects to ASK_SERVICE_TYPE (no extract call).
-  await engine.process('what are the options?', session)
-  // State is now ASK_SERVICE_TYPE. User picks "regular":
-  // ASK_SERVICE_TYPE extracts service → (silent) ASK_DATE → COLLECT_DATE
-  ;(llm.extract as jest.Mock).mockResolvedValueOnce({ service_type: 'regular' })
-  await engine.process('regular cleaning', session)
-  // Now at COLLECT_DATE
-}
-
-async function driveToCollectTime(engine: CarolStateMachine, services: jest.Mocked<CarolServices>, llm: jest.Mocked<CarolLLM>, session: string) {
-  await driveToCollectDate(engine, services, llm, session)
-  // User gives date → COLLECT_DATE → (silent) CHECK_AVAILABILITY → (silent) COLLECT_TIME
-  ;(llm.extract as jest.Mock).mockResolvedValueOnce({ date: '2026-04-10' })
-  await engine.process('next friday', session)
-}
-
-async function driveToConfirmSummary(engine: CarolStateMachine, services: jest.Mocked<CarolServices>, llm: jest.Mocked<CarolLLM>, session: string) {
-  await driveToCollectTime(engine, services, llm, session)
-  ;(llm.extract as jest.Mock).mockResolvedValueOnce({ time: '10:00' })
-  await engine.process('10am', session)
-}
-
-// ─────────────────────────────────────────────────────────────
-// Integration test suite
-// ─────────────────────────────────────────────────────────────
-
-describe('New-customer → schedule visit flow (integration)', () => {
-  let services: jest.Mocked<CarolServices>
-  let llm: jest.Mocked<CarolLLM>
-  let engine: CarolStateMachine
-  const SESSION = 'test-session-new-customer'
-
-  beforeEach(() => {
-    services = buildMockServices()
-    llm = buildMockLlm()
-    engine = new CarolStateMachine(services, llm)
-    registerAllHandlers(engine)
+function setup() {
+  const services = buildMockServices()
+  services.findCustomerByPhone.mockResolvedValue({ found: false })
+  services.checkZipCoverage.mockResolvedValue({ covered: true, area_name: 'Fort Mill', additional_fee: 0 })
+  services.createLead.mockResolvedValue({ status: 'created', client_id: 'client-001', client_name: 'John Smith', message: '' })
+  services.updateLead.mockResolvedValue({ status: 'updated', client_id: 'client-001', updated_fields: ['canal_preferencia'] })
+  services.getAvailableSlots.mockResolvedValue({
+    date: '2026-12-14',
+    slots: [{ time: '10:00', end_time: '12:00' }, { time: '14:00', end_time: '16:00' }, { time: '16:00', end_time: '18:00' }],
+    total: 3,
   })
+  services.createAppointment.mockResolvedValue({ status: 'created', appointment_id: 'appt-001' })
+  const llm = buildMockLlm({ name: { name: 'John Smith' }, address: { address: ADDRESS, zip_code: '29708' } })
+  return { services, llm, ...startConversation(services, llm, `new-customer-${Math.random()}`) }
+}
 
-  // ── Step 1 ─────────────────────────────────────────────────
-  it('Step 1 — greeting transitions to COLLECT_PHONE and asks for phone', async () => {
-    const result = await engine.process('hi', SESSION)
+/** New customer up to the summary for a regular cleaning on 2026-12-14 at 2pm. Returns the summary reply. */
+async function toSummary(say: (message: string) => Promise<string>): Promise<string> {
+  await say('hi')
+  await say('704-555-1234')
+  await say('yes')
+  await say('John Smith')
+  await say(ADDRESS)
+  await say('regular cleaning')
+  await say('december 14')
+  return say('2pm')
+}
 
-    expect(result.state).toBe('COLLECT_PHONE')
-    expect(llm.generate).toHaveBeenCalledWith('ask_phone', expect.anything(), expect.anything())
-    expect(result.response).toBeTruthy()
-  })
+beforeEach(() => conversion.mockClear())
 
-  // ── Step 2 ─────────────────────────────────────────────────
-  it('Step 2 — user provides phone, Carol confirms it', async () => {
-    await driveToCollectPhone(engine, services, llm, SESSION)
+describe('new customer books a visit', () => {
+  it('the model conversation: nothing is written before the yes', async () => {
+    const { services, llm, say, context } = setup()
 
-    ;(llm.extract as jest.Mock).mockResolvedValueOnce({ phone: '7045551234' })
-
-    const result = await engine.process('704-555-1234', SESSION)
-
-    expect(result.state).toBe('CONFIRM_PHONE')
-    expect(llm.generate).toHaveBeenCalledWith('confirm_phone', expect.objectContaining({ phone: '(704) 555-1234' }), expect.anything())
-
-    const savedCtx = (services.updateSession as jest.Mock).mock.calls.at(-1)?.[1]
-    expect(savedCtx?.cliente_telefone).toBe('7045551234')
-  })
-
-  // ── Step 3 ─────────────────────────────────────────────────
-  it('Step 3 — user confirms phone, engine looks up customer (not found) and asks for name', async () => {
-    await driveToConfirmPhone(engine, services, llm, SESSION)
-
-    ;(llm.classifyIntent as jest.Mock).mockResolvedValueOnce('yes')
-
-    const result = await engine.process('yes', SESSION)
-
-    // CONFIRM_PHONE → (silent) LOOKUP_CUSTOMER → NEW_CUSTOMER_NAME
-    expect(result.state).toBe('NEW_CUSTOMER_NAME')
+    expect(await say('hi')).toBe(REPLIES.ask_phone({}))
+    expect(await say('704-555-1234')).toBe('Just to confirm: your number is (704) 555-1234, correct?')
+    expect(await say('yes')).toBe(REPLIES.ask_name({}))
     expect(services.findCustomerByPhone).toHaveBeenCalledWith('7045551234')
-    expect(llm.generate).toHaveBeenCalledWith('ask_name', expect.anything(), expect.anything())
-  })
-
-  // ── Step 4 ─────────────────────────────────────────────────
-  it('Step 4 — user provides name, Carol explains free visit and asks for address', async () => {
-    await driveToNewCustomerName(engine, services, llm, SESSION)
-
-    ;(llm.extract as jest.Mock).mockResolvedValueOnce({ name: 'John Smith' })
-
-    const result = await engine.process('John Smith', SESSION)
-
-    // NEW_CUSTOMER_NAME → (silent) EXPLAIN_FIRST_VISIT → NEW_CUSTOMER_ADDRESS
-    expect(result.state).toBe('NEW_CUSTOMER_ADDRESS')
-    expect(llm.generate).toHaveBeenCalledWith('explain_first_visit', expect.anything(), expect.anything())
-
-    const savedCtx = (services.updateSession as jest.Mock).mock.calls.at(-1)?.[1]
-    expect(savedCtx?.cliente_nome).toBe('John Smith')
-  })
-
-  // ── Step 5 ─────────────────────────────────────────────────
-  it('Step 5 — user provides address with ZIP, engine checks ZIP (covered), creates lead', async () => {
-    await driveToNewCustomerAddress(engine, services, llm, SESSION)
-
-    ;(llm.extract as jest.Mock).mockResolvedValueOnce({
-      address: '123 Main St Fort Mill SC 29708',
-      zip_code: '29708',
-    })
-
-    const result = await engine.process('123 Main St Fort Mill SC 29708', SESSION)
-
-    // NEW_CUSTOMER_ADDRESS → (silent) CHECK_ZIP → (silent) CREATE_LEAD → ASK_DATE
-    expect(result.state).toBe('ASK_DATE')
+    expect(await say('John Smith')).toBe(REPLIES.explain_first_visit({ name: 'John Smith' }))
+    expect(await say(ADDRESS)).toBe(REPLIES.ask_date({}))
     expect(services.checkZipCoverage).toHaveBeenCalledWith('29708')
-    expect(services.createLead).toHaveBeenCalledWith(expect.objectContaining({
-      name: 'John Smith',
-      phone: '7045551234',
-      zip_code: '29708',
-    }))
+    expect(services.createLead).toHaveBeenCalledWith(expect.objectContaining({ name: 'John Smith', phone: '7045551234', zip_code: '29708' }))
+    expect(context().cliente_id).toBe('client-001')
+    expect(await say('regular cleaning')).toBe(REPLIES.ask_date({}))
+    expect(await say('december 14')).toBe('On Monday, December 14 I have these times open: 10:00 AM, 2:00 PM, 4:00 PM. Which one works for you?')
+    expect(services.getAvailableSlots).toHaveBeenCalledWith('2026-12-14', 120)
 
-    const savedCtx = (services.updateSession as jest.Mock).mock.calls.at(-1)?.[1]
-    expect(savedCtx?.cliente_id).toBe('client-001')
-    expect(savedCtx?.cliente_zip).toBe('29708')
-  })
+    let reply = await say('2pm')
+    expect(reply).toBe(SUMMARY)
+    expect(reply).toContain("Here's what I have, John:")
+    expect(context().state).toBe('CONFIRM_SUMMARY')
+    expect(services.createAppointment).not.toHaveBeenCalled() // the summary does not write
+    expect(conversion).not.toHaveBeenCalledWith(expect.objectContaining({ eventName: 'Schedule' }))
+    conversion.mockClear() // the Lead event of CREATE_LEAD
 
-  // ── Step 5b ────────────────────────────────────────────────
-  it('Step 5b — ASK_DATE redirects to service type selection when service_type is not set', async () => {
-    await driveToAskDate(engine, services, llm, SESSION)
+    reply = await say('what does it include?') // not understood
+    expect(services.createAppointment).not.toHaveBeenCalled()
+    expect(services.cancelAppointment).not.toHaveBeenCalled()
+    expect(reply).toContain('Should I book it?')
+    expect(reply).toBe(SUMMARY)
 
-    // Service type not yet known, so LLM can't extract one from an empty message
-    ;(llm.extract as jest.Mock).mockResolvedValueOnce({ service_type: null })
-
-    const result = await engine.process('I am not sure yet', SESSION)
-
-    // ASK_DATE: no service_type → ASK_SERVICE_TYPE
-    expect(result.state).toBe('ASK_SERVICE_TYPE')
-    expect(llm.generate).toHaveBeenCalledWith('ask_service_type', expect.anything(), expect.anything())
-  })
-
-  // ── Step 6 ─────────────────────────────────────────────────
-  it('Step 6 — ASK_DATE asks for service type, user picks regular, then provides date, Carol shows slots', async () => {
-    await driveToAskDate(engine, services, llm, SESSION)
-
-    // State: ASK_DATE. ASK_DATE handler sees no service_type → goes to ASK_SERVICE_TYPE.
-    const askServiceResult = await engine.process('when can I book?', SESSION)
-    expect(askServiceResult.state).toBe('ASK_SERVICE_TYPE')
-    expect(llm.generate).toHaveBeenCalledWith('ask_service_type', expect.anything(), expect.anything())
-
-    // User picks "regular cleaning" → ASK_SERVICE_TYPE extracts it → (silent) ASK_DATE → COLLECT_DATE
-    ;(llm.extract as jest.Mock).mockResolvedValueOnce({ service_type: 'regular' })
-    const serviceResult = await engine.process('regular cleaning', SESSION)
-
-    expect(serviceResult.state).toBe('COLLECT_DATE')
-    const savedCtx1 = (services.updateSession as jest.Mock).mock.calls.at(-1)?.[1]
-    expect(savedCtx1?.service_type).toBe('regular')
-    expect(savedCtx1?.duration_minutes).toBe(120)
-
-    // User provides "next friday" → COLLECT_DATE → (silent) CHECK_AVAILABILITY → (silent) COLLECT_TIME
-    ;(llm.extract as jest.Mock).mockResolvedValueOnce({ date: '2026-04-10' })
-    const dateResult = await engine.process('next friday', SESSION)
-
-    expect(dateResult.state).toBe('COLLECT_TIME')
-    expect(services.getAvailableSlots).toHaveBeenCalledWith('2026-04-10', 120)
-
-    const savedCtx2 = (services.updateSession as jest.Mock).mock.calls.at(-1)?.[1]
-    expect(savedCtx2?.selected_date).toBe('2026-04-10')
-    expect(savedCtx2?.available_slots).toEqual([
-      { time: '10:00', end_time: '12:00' },
-      { time: '14:00', end_time: '16:00' },
-    ])
-  })
-
-  // ── Step 7 ─────────────────────────────────────────────────
-  it('Step 7 — user picks 10am, engine creates booking and shows summary', async () => {
-    await driveToCollectTime(engine, services, llm, SESSION)
-
-    ;(llm.extract as jest.Mock).mockResolvedValueOnce({ time: '10:00' })
-
-    const result = await engine.process('10am', SESSION)
-
-    // COLLECT_TIME → (silent) CREATE_BOOKING → CONFIRM_SUMMARY
-    expect(result.state).toBe('CONFIRM_SUMMARY')
+    reply = await say('yep that works')
+    expect(services.createAppointment).toHaveBeenCalledTimes(1)
     expect(services.createAppointment).toHaveBeenCalledWith(expect.objectContaining({
-      client_id: 'client-001',
-      date: '2026-04-10',
-      time: '10:00',
+      client_id: 'client-001', date: '2026-12-14', time: '14:00', service_type: 'regular', duration: 120,
     }))
-    expect(llm.generate).toHaveBeenCalledWith('confirm_summary', expect.objectContaining({
-      date: '2026-04-10',
-      time: '10:00',
-    }), 'en')
+    expect(conversion).toHaveBeenCalledTimes(1)
+    expect(conversion).toHaveBeenCalledWith(expect.objectContaining({
+      eventName: 'Schedule', customData: expect.objectContaining({ order_id: 'appt-001' }),
+    }))
+    expect(reply).toBe(REPLIES.ask_preference({}))
+    expect(context()).toMatchObject({ state: 'COLLECT_PREFERENCE', booking_id: 'appt-001' })
 
-    const savedCtx = (services.updateSession as jest.Mock).mock.calls.at(-1)?.[1]
-    expect(savedCtx?.booking_id).toBe('appt-001')
-    expect(savedCtx?.booking_confirmed).toBe(true)
-  })
-
-  // ── Step 8 ─────────────────────────────────────────────────
-  it('Step 8 — user confirms booking, then chooses WhatsApp, Carol says goodbye', async () => {
-    await driveToConfirmSummary(engine, services, llm, SESSION)
-
-    // User confirms the booking summary
-    ;(llm.classifyIntent as jest.Mock).mockResolvedValueOnce('yes')
-    const confirmResult = await engine.process('yes that looks good', SESSION)
-
-    // CONFIRM_SUMMARY(yes) → COLLECT_PREFERENCE (asks for SMS/WhatsApp)
-    expect(confirmResult.state).toBe('COLLECT_PREFERENCE')
-    expect(services.confirmAppointment).toHaveBeenCalledWith('appt-001')
-    expect(llm.generate).toHaveBeenCalledWith('ask_preference', expect.anything(), expect.anything())
-
-    // User says they prefer WhatsApp
-    ;(llm.extract as jest.Mock).mockResolvedValueOnce({ preference: 'whatsapp' })
-    const prefResult = await engine.process('whatsapp please', SESSION)
-
-    // COLLECT_PREFERENCE → (silent) UPDATE_PREFERENCE → DONE
-    expect(prefResult.state).toBe('DONE')
+    reply = await say('whatsapp')
+    expect(reply).toBe("You're all set, John! Your cleaning is booked for Monday, December 14 at 2:00 PM. We'll send you a reminder before the visit.")
     expect(services.updateLead).toHaveBeenCalledWith('client-001', { canal_preferencia: 'whatsapp' })
-    expect(llm.generate).toHaveBeenCalledWith('done_booking', expect.anything(), expect.anything())
-
-    const savedCtx = (services.updateSession as jest.Mock).mock.calls.at(-1)?.[1]
-    expect(savedCtx?.canal_preferencia).toBe('whatsapp')
+    expect(services.updateAppointmentPreference).toHaveBeenCalledWith('appt-001', 'whatsapp')
+    expect(context().state).toBe('DONE')
+    expect(services.createAppointment).toHaveBeenCalledTimes(1)
+    expect(conversion).toHaveBeenCalledTimes(1)
+    expect(services.cancelAppointment).not.toHaveBeenCalled()
+    expect(llm.classifyIntent).not.toHaveBeenCalled() // every yes/no here was read by code
   })
 
-  // ── Unhappy path: invalid phone number ────────────────────
-  it('stays at COLLECT_PHONE and increments retry_count when phone is invalid', async () => {
-    await driveToCollectPhone(engine, services, llm, SESSION)
+  it('"no" at the summary: nothing created, nothing cancelled', async () => {
+    const { services, say, context } = setup()
+    await toSummary(say)
 
-    // LLM can't extract a phone
-    ;(llm.extract as jest.Mock).mockResolvedValueOnce({ phone: null })
-
-    const result = await engine.process('not a phone number', SESSION)
-
-    expect(result.state).toBe('COLLECT_PHONE')
-    expect(llm.generate).toHaveBeenCalledWith('invalid_phone', expect.anything(), expect.anything())
-
-    const savedCtx = (services.updateSession as jest.Mock).mock.calls.at(-1)?.[1]
-    expect(savedCtx?.retry_count).toBe(1)
+    expect(await say('no')).toBe(REPLIES.booking_cancelled_by_user({}))
+    expect(services.createAppointment).not.toHaveBeenCalled()
+    expect(services.cancelAppointment).not.toHaveBeenCalled()
+    expect(context()).toMatchObject({ state: 'DETECT_INTENT', selected_date: null, selected_time: null, booking_id: null })
   })
 
-  // ── Unhappy path: ZIP not covered ─────────────────────────
-  it('redirects to DONE with "zip_not_covered" message when ZIP is outside service area', async () => {
-    ;(services.checkZipCoverage as jest.Mock).mockResolvedValue({
-      covered: false,
-      area_name: null,
-      additional_fee: 0,
+  it.each(['no wait, make it 3pm', 'actually tuesday'])('correction at the summary (%s) clears date and time and asks the date', async text => {
+    const { services, say, context } = setup()
+    await toSummary(say)
+
+    expect(await say(text)).toBe(REPLIES.booking_correction({}))
+    expect(context()).toMatchObject({ state: 'ASK_DATE', selected_date: null, selected_time: null, booking_id: null })
+    expect(services.createAppointment).not.toHaveBeenCalled()
+    expect(services.cancelAppointment).not.toHaveBeenCalled()
+  })
+
+  it('a summary that is not understood never writes; the third time Carol offers a call back', async () => {
+    const { services, say, context } = setup()
+    await toSummary(say)
+
+    expect(await say('hmm')).toBe(SUMMARY)
+    expect(await say('how long does it take')).toBe(SUMMARY)
+    expect(await say('maybe')).toBe(REPLIES.callback_offer({}))
+    expect(context().state).toBe('ASK_CALLBACK_TIME')
+    expect(services.createAppointment).not.toHaveBeenCalled()
+    expect(services.cancelAppointment).not.toHaveBeenCalled()
+    expect(conversion).not.toHaveBeenCalledWith(expect.objectContaining({ eventName: 'Schedule' }))
+  })
+
+  it('conflict on the yes: says which times are open, books nothing, then books the new time', async () => {
+    const { services, say, context } = setup()
+    await toSummary(say)
+    services.createAppointment.mockResolvedValueOnce({ status: 'conflict', available_times: ['10:00', '16:00'] })
+
+    expect(await say('yes')).toBe('2:00 PM is not open that day. I can do 10:00 AM or 4:00 PM. Which one works?')
+    expect(context()).toMatchObject({ state: 'COLLECT_TIME', booking_id: null, selected_time: null })
+    expect(context().available_slots).toEqual([{ time: '10:00', end_time: '12:00' }, { time: '16:00', end_time: '18:00' }])
+    expect(conversion).not.toHaveBeenCalledWith(expect.objectContaining({ eventName: 'Schedule' }))
+
+    expect(await say('4pm')).toContain('• Time: 4:00 PM')
+    expect(services.createAppointment).toHaveBeenCalledTimes(1)
+    expect(await say('yes')).toBe(REPLIES.ask_preference({}))
+    expect(services.createAppointment).toHaveBeenCalledTimes(2)
+    expect(services.createAppointment).toHaveBeenLastCalledWith(expect.objectContaining({ date: '2026-12-14', time: '16:00' }))
+    expect(context().booking_id).toBe('appt-001')
+  })
+
+  it('conflict with nothing left that day: offers other days', async () => {
+    const { services, say, context } = setup()
+    await toSummary(say)
+    services.createAppointment.mockResolvedValueOnce({ status: 'conflict', available_times: [] })
+    services.getAvailableSlotsMultiDay.mockResolvedValue({
+      days: [{ date: '2026-12-15', day_name: 'terça-feira', day_name_en: 'Tuesday', slots: [{ time: '09:00', end_time: '11:00' }] }],
+      duration_requested: 120, total_available: 1,
     })
 
-    await driveToNewCustomerAddress(engine, services, llm, SESSION)
-
-    ;(llm.extract as jest.Mock).mockResolvedValueOnce({ address: '999 Far Away Ave, Miami FL 33101', zip_code: '33101' })
-
-    const result = await engine.process('999 Far Away Ave, Miami FL 33101', SESSION)
-
-    expect(result.state).toBe('DONE')
-    expect(llm.generate).toHaveBeenCalledWith('zip_not_covered', expect.anything(), expect.anything())
+    expect(await say('yes')).toBe(REPLIES.no_slots_alternatives({ date: '2026-12-14', alternatives: [{ date: '2026-12-15', slots: ['09:00'] }] }))
+    expect(context()).toMatchObject({ state: 'COLLECT_DATE', booking_id: null, selected_time: null })
   })
 
-  // ── Unhappy path: user picks unavailable time ─────────────
-  it('stays at COLLECT_TIME when user picks a time not in available slots', async () => {
-    await driveToCollectTime(engine, services, llm, SESSION)
+  it('a second "yes" after the booking does not book again', async () => {
+    const { services, say, context } = setup()
+    await toSummary(say)
+    await say('yes')
 
-    // User asks for a time that is not in the mocked slots
-    ;(llm.extract as jest.Mock).mockResolvedValueOnce({ time: '08:00' })
+    expect(await say('yes')).toBe(REPLIES.ask_preference_again({}))
+    expect(services.createAppointment).toHaveBeenCalledTimes(1)
+    expect(conversion.mock.calls.filter(([c]) => c.eventName === 'Schedule')).toHaveLength(1)
+    expect(context()).toMatchObject({ state: 'COLLECT_PREFERENCE', booking_id: 'appt-001' })
+  })
 
-    const result = await engine.process('8am', SESSION)
+  it('status limit: offers a call back and books nothing', async () => {
+    const { services, say, context } = setup()
+    await toSummary(say)
+    services.createAppointment.mockResolvedValueOnce({ status: 'limit' })
 
-    expect(result.state).toBe('COLLECT_TIME')
-    expect(llm.generate).toHaveBeenCalledWith('time_not_available', expect.anything(), expect.anything())
+    expect(await say('yes')).toBe(REPLIES.booking_limit({}))
+    expect(context()).toMatchObject({ state: 'ASK_CALLBACK_TIME', booking_id: null })
+    expect(conversion).not.toHaveBeenCalledWith(expect.objectContaining({ eventName: 'Schedule' }))
+    expect(await say('yes please')).toBe(REPLIES.ask_callback_time({}))
+  })
+
+  it('status error: says so, clears the date, creates nothing', async () => {
+    const { services, say, context } = setup()
+    await toSummary(say)
+    services.createAppointment.mockResolvedValueOnce({ status: 'error' })
+
+    expect(await say('yes')).toBe(REPLIES.booking_error({}))
+    expect(context()).toMatchObject({ state: 'ASK_DATE', booking_id: null, selected_date: null, selected_time: null })
+    expect(conversion).not.toHaveBeenCalledWith(expect.objectContaining({ eventName: 'Schedule' }))
+  })
+
+  it('the third missed preference still ends with the booked confirmation', async () => {
+    const { services, say, context } = setup()
+    await toSummary(say)
+    await say('yes')
+
+    expect(await say('hmm')).toBe(REPLIES.ask_preference_again({}))
+    expect(await say('not sure')).toBe(REPLIES.ask_preference_again({}))
+    expect(await say('whatever')).toBe(REPLIES.done_booking({ name: 'John Smith', date: '2026-12-14', time: '14:00' }))
+    expect(context().state).toBe('DONE')
+    expect(services.updateLead).not.toHaveBeenCalled() // no preference was given
+    expect(services.updateAppointmentPreference).not.toHaveBeenCalled()
+    expect(services.createAppointment).toHaveBeenCalledTimes(1)
+  })
+
+  it('the customer IP goes with the booking (for the per-IP limit)', async () => {
+    const services = buildMockServices(makeContext({
+      state: 'CONFIRM_SUMMARY', cliente_id: 'c1', cliente_nome: 'John Smith', cliente_telefone: '7045551234',
+      cliente_endereco: ADDRESS, service_type: 'regular', duration_minutes: 120, selected_date: '2026-12-14', selected_time: '14:00',
+    }))
+    services.createAppointment.mockResolvedValue({ status: 'created', appointment_id: 'appt-001' })
+    const { say } = startConversation(services, buildMockLlm(), 'ip-session')
+
+    await say('yes', '203.0.113.7')
+    expect(services.createAppointment).toHaveBeenCalledWith(expect.objectContaining({ client_ip: '203.0.113.7' }))
+  })
+
+  it('a wrong phone is asked again', async () => {
+    const { say, context } = setup()
+    await say('hi')
+
+    expect(await say('not a phone number')).toBe(REPLIES.ask_phone_retry({}))
+    expect(context().state).toBe('COLLECT_PHONE')
+  })
+
+  it('a ZIP outside the service area ends the conversation without a visit', async () => {
+    const { services, say, context } = setup()
+    services.checkZipCoverage.mockResolvedValue({ covered: false, area_name: null, additional_fee: 0 })
+    await say('hi')
+    await say('704-555-1234')
+    await say('yes')
+    await say('John Smith')
+
+    expect(await say(ADDRESS)).toBe(REPLIES.zip_not_covered({ name: 'John Smith', cities: ['Charlotte NC', 'Fort Mill SC'] }))
+    expect(context().state).toBe('DONE')
+    expect(services.createAppointment).not.toHaveBeenCalled()
+  })
+
+  it('a time that is not open is asked again, with the open times', async () => {
+    const { services, say, context } = setup()
+    await say('hi')
+    await say('704-555-1234')
+    await say('yes')
+    await say('John Smith')
+    await say(ADDRESS)
+    await say('regular cleaning')
+    await say('december 14')
+
+    expect(await say('8am')).toBe('8:00 AM is not open that day. I can do 10:00 AM, 2:00 PM, or 4:00 PM. Which one works?')
+    expect(context().state).toBe('COLLECT_TIME')
+    expect(services.createAppointment).not.toHaveBeenCalled()
+  })
+})
+
+describe('booking handlers: guards', () => {
+  const booked = (o: Record<string, unknown> = {}) => makeContext({
+    cliente_id: 'c1', cliente_nome: 'John Smith', cliente_telefone: '7045551234', cliente_endereco: ADDRESS,
+    service_type: 'regular', duration_minutes: 120, selected_date: '2026-12-14', selected_time: '14:00', ...o,
+  })
+
+  it('CREATE_BOOKING with a booking already made never creates a second one', async () => {
+    const services = buildMockServices()
+    const r = await handleCreateBooking('', booked({ booking_id: 'appt-001' }), services, buildMockLlm())
+    expect(services.createAppointment).not.toHaveBeenCalled()
+    expect(conversion).not.toHaveBeenCalled()
+    expect(r).toMatchObject({ nextState: 'COLLECT_PREFERENCE', response: REPLIES.ask_preference({}) })
+  })
+
+  it('CREATE_BOOKING reached by a new message (the last try failed) shows the summary again instead of booking', async () => {
+    const services = buildMockServices()
+    const r = await handleCreateBooking('no, forget it', booked(), services, buildMockLlm())
+    expect(services.createAppointment).not.toHaveBeenCalled()
+    expect(r).toMatchObject({ nextState: 'CONFIRM_SUMMARY', silent: true })
+  })
+
+  it('a tracking failure does not fail the booking', async () => {
+    const services = buildMockServices()
+    services.createAppointment.mockResolvedValue({ status: 'created', appointment_id: 'appt-001' })
+    conversion.mockImplementationOnce(() => { throw new Error('tracking down') })
+    const r = await handleCreateBooking('', booked(), services, buildMockLlm())
+    expect(r).toMatchObject({ nextState: 'COLLECT_PREFERENCE', response: REPLIES.ask_preference({}) })
+    expect(r.contextUpdates).toMatchObject({ booking_id: 'appt-001', pending_conversion: null })
+  })
+
+  it('missing_address from the service goes to the address step with its question', async () => {
+    const services = buildMockServices()
+    services.createAppointment.mockResolvedValue({ status: 'missing_address' })
+    const r = await handleCreateBooking('', booked(), services, buildMockLlm())
+    expect(r).toMatchObject({ nextState: 'NEW_CUSTOMER_ADDRESS', response: REPLIES.need_address({}) })
+    expect(r.contextUpdates?.booking_id).toBeUndefined()
+  })
+
+  it.each([
+    [{ cliente_endereco: null }, { nextState: 'NEW_CUSTOMER_ADDRESS', response: REPLIES.need_address({}) }],
+    [{ selected_date: null }, { nextState: 'ASK_DATE', silent: true }],
+    [{ selected_time: null }, { nextState: 'COLLECT_TIME', silent: true }],
+    [{ cliente_id: null }, { nextState: 'COLLECT_PHONE', response: REPLIES.no_client_id({}) }],
+  ])('summary data missing %j goes back to the step that collects it, never booking_error', async (missing, expected) => {
+    for (const message of ['', 'yes']) {
+      const services = buildMockServices()
+      const r = await handleConfirmSummary(message, booked(missing), services, buildMockLlm())
+      expect(r).toMatchObject(expected)
+      expect(r.response).not.toBe(REPLIES.booking_error({}))
+      expect(services.createAppointment).not.toHaveBeenCalled()
+    }
+  })
+
+  it('UPDATE_PREFERENCE: booking_error only when the booking that should exist does not', async () => {
+    const services = buildMockServices()
+    const none = await handleUpdatePreference('', booked({ canal_preferencia: 'sms' }), services, buildMockLlm())
+    expect(none).toMatchObject({ nextState: 'ASK_DATE', response: REPLIES.booking_error({}) })
+    expect(services.updateAppointmentPreference).not.toHaveBeenCalled()
+
+    const done = await handleUpdatePreference('', booked({ booking_id: 'appt-001', canal_preferencia: 'sms' }), services, buildMockLlm())
+    expect(done).toMatchObject({ nextState: 'DONE', response: REPLIES.done_booking({ name: 'John Smith', date: '2026-12-14', time: '14:00' }) })
+    expect(services.updateAppointmentPreference).toHaveBeenCalledWith('appt-001', 'sms')
   })
 })

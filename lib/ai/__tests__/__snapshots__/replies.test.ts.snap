@@ -32,6 +32,7 @@ You can pick one or more, or say skip.",
   "booking_conflict": "Sorry, 2:00 PM was just taken. Which other time or date works for you?",
   "booking_correction": "No problem, let's pick a new date. What day works for you?",
   "booking_error": "Sorry, something went wrong while booking. Could you try again?",
+  "booking_limit": "I can't book another visit from this chat right now. Would you like someone from our team to call you to arrange it?",
   "callback_error": "Sorry, I could not schedule the call back. Could you try again in a moment?",
   "callback_need_phone": "I need a phone number to schedule the call back. What is the best number?",
   "callback_offer": "I'm having trouble understanding. Would you like someone to call you back?",
@@ -98,6 +99,13 @@ exports[`every reply reads well with no name, empty lists and odd inputs (snapsh
   "greet_no_name": "Hi, welcome back! How can I help you today?",
   "info_updated_three": "Done, I updated your name, address, and email.",
   "no_upcoming_no_name": "You have no upcoming visits. Would you like to schedule one?",
+  "summary_no_duration": "Here's what I have, John:
+• Service: Regular cleaning
+• Date: Monday, December 14
+• Time: 2:00 PM
+• Address: 123 Main St, Fort Mill, SC 29708
+• Phone: (704) 555-1234
+Should I book it? (yes / no / change something)",
   "summary_odd_duration": "Here's what I have, John:
 • Service: Regular cleaning (about 2 hours 20 minutes)
 • Date: Monday, December 14

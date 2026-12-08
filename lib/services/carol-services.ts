@@ -5,7 +5,12 @@
 import { createAdminClient } from '@/lib/supabase/server'
 import { logger } from '@/lib/logger'
 import { env } from '@/lib/env'
+import { checkRateLimit, RATE_LIMITS } from '@/lib/rate-limit'
+import { normalizeClock } from '@/lib/ai/state-machine/parsers'
 import type { CarolState } from '@/lib/ai/state-machine/types'
+
+/** A customer with this many visits ahead (not cancelled) books the next one with a person, not in chat. */
+const MAX_FUTURE_VISITS = 3
 
 // ═══════════════════════════════════════════
 // TYPES
@@ -153,11 +158,16 @@ export interface CreateAppointmentParams {
     notes?: string | null
     addons?: AddonInfo[]
     equipe_id?: string | null
+    /** The customer's IP, for the per-IP booking limit. Missing (or 'unknown'): that limit is skipped. */
+    client_ip?: string | null
 }
 
 export interface AppointmentResult {
-    status: 'created' | 'conflict' | 'missing_address' | 'error'
+    /** `limit`: 3 future visits already, or 3 bookings in the last hour from this IP. Only `created` wrote a visit. */
+    status: 'created' | 'conflict' | 'missing_address' | 'limit' | 'error'
     appointment_id?: string
+    /** On `conflict`: the times still open that day ('HH:MM'), straight from get_available_slots. */
+    available_times?: string[]
     details?: {
         client_name: string
         service: string
@@ -166,8 +176,6 @@ export interface AppointmentResult {
         duration: number
         address: string | null
     }
-    message: string
-    suggested_times?: string[]
 }
 
 export interface CancelResult {
@@ -728,6 +736,11 @@ export class CarolServices {
         return { status: 'updated', client_id: clientId, updated_fields: Object.keys(filtered) }
     }
 
+    /**
+     * Books a visit. Called only after the customer confirmed (Carol) or by the internal actions route.
+     * Order: client and address, the 3-future-visits limit, the slot list, the per-IP limit, the insert,
+     * a re-check for a visit booked at the same moment (undone when it clashes).
+     */
     async createAppointment(params: CreateAppointmentParams, sessionId?: string): Promise<AppointmentResult> {
         logger.info('createAppointment', { client_id: params.client_id, date: params.date, time: params.time })
 
@@ -739,13 +752,12 @@ export class CarolServices {
             .single()
 
         if (clientError || !client) {
-            return { status: 'error', message: 'Client not found' }
+            return { status: 'error' }
         }
 
         if (!client.endereco_completo || !client.zip_code) {
             return {
                 status: 'missing_address',
-                message: 'Client address is required. Please provide address and ZIP code first.',
                 details: {
                     client_name: client.nome,
                     service: params.service_type,
@@ -757,50 +769,55 @@ export class CarolServices {
             }
         }
 
-        // 2. Verificar conflitos
-        const [hours, minutes] = params.time.split(':').map(Number)
-        const startMinutes = hours * 60 + minutes
-        const endMinutes = startMinutes + params.duration
-
-        const { data: conflicts } = await this.supabase
+        // 2. Limite por cliente: visitas futuras não canceladas (as linhas antigas de 'deslocamento' não são visitas)
+        const { count: futureVisits, error: countError } = await this.supabase
             .from('agendamentos')
-            .select('id, horario_inicio, duracao_minutos')
-            .eq('data', params.date)
+            .select('id', { count: 'exact', head: true })
+            .eq('cliente_id', params.client_id)
+            .neq('tipo', 'deslocamento')
             .not('status', 'in', '("cancelado","reagendado")')
+            .gte('data', getTodayStr())
 
-        const hasConflict = conflicts?.some((apt: any) => {
-            const aptParts = apt.horario_inicio.split(':').map(Number)
-            const aptStartMin = aptParts[0] * 60 + aptParts[1]
-            const aptEndMin = aptStartMin + (apt.duracao_minutos || 180)
-            return (startMinutes < aptEndMin) && (endMinutes > aptStartMin)
-        })
-
-        if (hasConflict) {
-            // Sugerir horários alternativos
-            const allTimes = ['09:00', '10:00', '11:00', '13:00', '14:00', '15:00', '16:00']
-            const bookedTimes = conflicts?.map((c: any) => c.horario_inicio?.substring(0, 5)) || []
-            const suggested = allTimes.filter(t => !bookedTimes.includes(t)).slice(0, 3)
-
-            return {
-                status: 'conflict',
-                message: 'This time slot is already booked.',
-                suggested_times: suggested
-            }
+        if (countError) {
+            logger.error('createAppointment: future visits count failed', { client_id: params.client_id, code: countError.code })
+            return { status: 'error' }
+        }
+        if ((futureVisits ?? 0) >= MAX_FUTURE_VISITS) {
+            return { status: 'limit' }
         }
 
-        // 3. Calcular horário de fim
-        const endH = Math.floor(endMinutes / 60)
-        const endM = endMinutes % 60
-        const endTime = `${String(endH).padStart(2, '0')}:${String(endM).padStart(2, '0')}`
+        // 3. Vaga: o horário pedido tem de estar na lista de get_available_slots
+        let openTimes: string[]
+        try {
+            openTimes = (await this.getAvailableSlots(params.date, params.duration)).slots.map(s => s.time)
+        } catch {
+            return { status: 'error' } // getAvailableSlots já registrou o erro
+        }
+        const time = normalizeClock(params.time)
+        if (!time || !openTimes.includes(time)) {
+            return { status: 'conflict', available_times: openTimes }
+        }
 
-        // 4. Criar agendamento
+        // 4. Limite por IP. checkRateLimit conta sempre, por isso fica colado no insert:
+        //    uma tentativa recusada acima (limite, conflito) não gasta as 3 do cliente.
+        const ip = params.client_ip
+        if (ip && ip !== 'unknown' && !checkRateLimit(ip, RATE_LIMITS.booking)) {
+            return { status: 'limit' }
+        }
+
+        // 5. Criar agendamento
+        const [hours, minutes] = time.split(':').map(Number)
+        const startMinutes = hours * 60 + minutes
+        const endMinutes = startMinutes + params.duration
+        const endTime = `${String(Math.floor(endMinutes / 60)).padStart(2, '0')}:${String(endMinutes % 60).padStart(2, '0')}`
+
         const { data: appointment, error } = await this.supabase
             .from('agendamentos')
             .insert({
                 cliente_id: params.client_id,
                 tipo: cleanValue(params.service_type) || 'regular',
                 data: params.date,
-                horario_inicio: params.time,
+                horario_inicio: time,
                 horario_fim_estimado: endTime,
                 duracao_minutos: params.duration,
                 status: 'agendado',
@@ -812,110 +829,49 @@ export class CarolServices {
             .select()
             .single()
 
-        if (error) {
-            logger.error('createAppointment error', { error })
-            return { status: 'error', message: error.message }
+        if (error || !appointment) {
+            logger.error('createAppointment: insert failed', { client_id: params.client_id, date: params.date, time, code: error?.code })
+            return { status: 'error' }
         }
 
-        // 4b. Re-verify conflict after insert (race condition protection)
-        const { data: postInsertConflicts } = await this.supabase
+        // 6. Reconferir depois do insert (corrida): outra visita do mesmo dia que se sobrepõe desfaz a nossa
+        const { data: sameDay } = await this.supabase
             .from('agendamentos')
-            .select('id')
+            .select('id, horario_inicio, duracao_minutos')
             .eq('data', params.date)
             .not('status', 'in', '("cancelado","reagendado")')
             .neq('id', appointment.id)
 
-        const hasPostConflict = postInsertConflicts?.some((apt: any) => {
-            // We need to re-check time overlap, but we only have IDs here
-            // Simple approach: if another appointment was inserted between our check and insert,
-            // we should re-run the full overlap check
-            return false // Placeholder - full check below
+        const clash = sameDay?.some((apt: any) => {
+            const aptParts = apt.horario_inicio.split(':').map(Number)
+            const aptStartMin = aptParts[0] * 60 + aptParts[1]
+            const aptEndMin = aptStartMin + (apt.duracao_minutos || 180)
+            return (startMinutes < aptEndMin) && (endMinutes > aptStartMin)
         })
 
-        // Full post-insert conflict check with time overlap
-        if (postInsertConflicts && postInsertConflicts.length > 0) {
-            const { data: detailedConflicts } = await this.supabase
-                .from('agendamentos')
-                .select('id, horario_inicio, duracao_minutos')
-                .eq('data', params.date)
-                .not('status', 'in', '("cancelado","reagendado")')
-                .neq('id', appointment.id)
-
-            const realConflict = detailedConflicts?.some((apt: any) => {
-                const aptParts = apt.horario_inicio.split(':').map(Number)
-                const aptStartMin = aptParts[0] * 60 + aptParts[1]
-                const aptEndMin = aptStartMin + (apt.duracao_minutos || 180)
-                return (startMinutes < aptEndMin) && (endMinutes > aptStartMin)
+        if (clash) {
+            const { error: undoError } = await this.supabase.from('agendamentos').delete().eq('id', appointment.id)
+            if (undoError) {
+                // A visita ficou gravada em cima de outra: nunca dizer 'created'; alguém precisa olhar
+                logger.error('createAppointment: clash after insert and the undo failed', {
+                    appointmentId: appointment.id, date: params.date, time, code: undoError.code
+                })
+                return { status: 'error' }
+            }
+            logger.warn('createAppointment: post-insert conflict detected, rolled back', {
+                appointmentId: appointment.id, date: params.date, time
             })
-
-            if (realConflict) {
-                // Rollback: delete the appointment we just created
-                await this.supabase.from('agendamentos').delete().eq('id', appointment.id)
-                logger.warn('createAppointment: post-insert conflict detected, rolled back', {
-                    appointmentId: appointment.id, date: params.date, time: params.time
-                })
-                const allTimes = ['09:00', '10:00', '11:00', '13:00', '14:00', '15:00', '16:00']
-                const bookedTimes = detailedConflicts?.map((c: any) => c.horario_inicio?.substring(0, 5)) || []
-                const suggested = allTimes.filter(t => !bookedTimes.includes(t)).slice(0, 3)
-                return {
-                    status: 'conflict',
-                    message: 'This time slot was just booked by someone else.',
-                    suggested_times: suggested
-                }
-            }
+            const stillOpen = await this.getAvailableSlots(params.date, params.duration)
+                .then(r => r.slots.map(s => s.time), () => openTimes.filter(t => t !== time))
+            return { status: 'conflict', available_times: stillOpen }
         }
 
-        // 4c. Criar bloco de deslocamento 1h antes se o horário estiver livre
-        const [apptH, apptM] = params.time.split(':').map(Number)
-        const deslocEndMin = apptH * 60 + apptM
-        const deslocStartMin = deslocEndMin - 60
-        if (deslocStartMin >= 0) {
-            const deslocStartStr = `${String(Math.floor(deslocStartMin / 60)).padStart(2, '0')}:${String(deslocStartMin % 60).padStart(2, '0')}`
-            // Check if that 1h slot is free (no appointment ends after deslocStartStr before params.time)
-            const { data: priorConflict } = await this.supabase
-                .from('agendamentos')
-                .select('id')
-                .eq('data', params.date)
-                .not('status', 'in', '("cancelado","reagendado")')
-                .neq('id', appointment.id)
-                .lt('horario_inicio', params.time)
-                .gt('horario_fim_estimado', deslocStartStr)
-                .limit(1)
-
-            if (!priorConflict || priorConflict.length === 0) {
-                await this.supabase.from('agendamentos').insert({
-                    cliente_id: params.client_id,
-                    tipo: 'deslocamento',
-                    data: params.date,
-                    horario_inicio: deslocStartStr,
-                    horario_fim_estimado: params.time,
-                    duracao_minutos: 60,
-                    status: 'agendado',
-                    origem: 'chat_carol',
-                    notas: `Deslocamento para atendimento ${appointment.id}`,
-                    equipe_id: params.equipe_id ?? null,
-                })
-            }
-        }
-
-        // 5. Tracking event (Schedule)
-        this.fireTrackingEvent('Schedule', {
-            event_id: `schedule_${appointment.id}`,
-            user_data: { external_id: params.client_id },
-            custom_data: {
-                content_name: params.service_type || 'Cleaning Service',
-                content_category: 'Appointment',
-                value: appointment.valor || 0,
-                currency: 'USD'
-            }
-        })
-
-        // 6. Log da ação
+        // 7. Log da ação
         if (sessionId) {
             await this.supabase.from('action_logs').insert({
                 session_id: sessionId,
                 action_type: 'create_appointment',
-                params: { client_id: params.client_id, date: params.date, time: params.time },
+                params: { client_id: params.client_id, date: params.date, time },
                 result: { appointment_id: appointment.id }
             })
         }
@@ -927,11 +883,10 @@ export class CarolServices {
                 client_name: client.nome,
                 service: params.service_type,
                 date: params.date,
-                time: params.time,
+                time,
                 duration: params.duration,
                 address: client.endereco_completo
-            },
-            message: `Appointment created successfully! ID: ${appointment.id}`
+            }
         }
     }
 

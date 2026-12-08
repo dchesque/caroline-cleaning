@@ -80,4 +80,17 @@ describe('checkRateLimit', () => {
     expect(checkRateLimit('a', config)).toBe(false)
     expect(checkRateLimit('b', config)).toBe(true)
   })
+
+  it('the cleanup run by a short-window limiter keeps a long-window count', () => {
+    jest.useFakeTimers()
+    try {
+      const hour = { prefix: 'cleanup-long', limit: 1, windowMs: 60 * 60_000 }
+      expect(checkRateLimit('a', hour)).toBe(true)
+      jest.advanceTimersByTime(6 * 60_000) // past the cleanup interval, well inside the hour
+      expect(checkRateLimit('b', { prefix: 'cleanup-short', limit: 1, windowMs: 1000 })).toBe(true) // runs the cleanup
+      expect(checkRateLimit('a', hour)).toBe(false)
+    } finally {
+      jest.useRealTimers()
+    }
+  })
 })
