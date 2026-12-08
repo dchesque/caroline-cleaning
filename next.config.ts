@@ -2,14 +2,9 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   output: "standalone",
-  reactStrictMode: false,
+  reactStrictMode: true,
   compress: true,
   poweredByHeader: false,
-
-  // Ignorar warnings do Supabase sobre Edge Runtime
-  eslint: {
-    ignoreDuringBuilds: true,
-  },
 
   typescript: {
     // ⚠️ Apenas temporariamente se necessário
