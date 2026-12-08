@@ -117,6 +117,12 @@ describe('occurrences', () => {
     expect(dates({ ...base, dias_semana: ['monday'], dia_preferido: null }, '2026-12-07', '2026-12-13')).toEqual(['2026-12-07'])
   })
 
+  it('a list with no known weekday falls back to dia_preferido', () => {
+    expect(dates({ ...base, dias_semana: ['segunda'], dia_preferido: 'thursday' }, '2026-12-07', '2026-12-20')).toEqual(['2026-12-10', '2026-12-17'])
+    expect(dates({ ...base, dias_semana: ['segunda', 'friday'], dia_preferido: 'thursday' }, '2026-12-07', '2026-12-13')).toEqual(['2026-12-11'])
+    expect(occurrences({ ...base, dias_semana: ['segunda'], dia_preferido: 'quinta' }, '2026-12-07', '2026-12-20')).toEqual([])
+  })
+
   it('unknown frequency or no usable weekday gives nothing', () => {
     expect(occurrences({ ...base, frequencia: 'one_time' }, '2026-12-07', '2026-12-21')).toEqual([])
     expect(occurrences({ ...base, dia_preferido: 'segunda' }, '2026-12-07', '2026-12-21')).toEqual([])
@@ -137,6 +143,7 @@ function fakeSupabase(recs: Row[], visits: Row[] = [], pageSize = 1000) {
     updateError: null as Row | null,
     beforeInsert: undefined as undefined | (() => void),
     reject: undefined as undefined | ((rows: Row[]) => Row | null), // a constraint: refuses any insert holding a bad row
+    lostAnswer: null as Row | null, // the next insert is stored, but the caller gets this error (the answer never arrived)
   }
 
   const run = (table: string, q: Row) => {
@@ -153,6 +160,12 @@ function fakeSupabase(recs: Row[], visits: Row[] = [], pageSize = 1000) {
     if (table === 'agendamentos' && q.op === 'insert') {
       state.beforeInsert?.()
       calls.inserts.push(q.rows)
+      if (state.lostAnswer) {
+        const error = state.lostAnswer
+        state.lostAnswer = null
+        visits.push(...q.rows)
+        return { error }
+      }
       const error = insertErrors.shift() ?? state.reject?.(q.rows) ?? null
       if (!error) visits.push(...q.rows)
       return { error }
@@ -334,6 +347,16 @@ describe('generateRecurringAppointments', () => {
       expect(db.calls.inserts[0].map((r) => r.data)).toEqual(['2027-03-09'])
     })
 
+    it.each([
+      ['its visit was deleted', []],
+      ['its visit was moved to the month before', [{ recorrencia_id: 'rec-1', data: '2027-02-27', status: 'agendado' }]],
+    ])('the month of ultimo_agendamento is covered even when %s', async (_case, visits) => {
+      // the old job's last date was 03-02; the pattern says 03-09 and 04-13
+      const db = fakeSupabase([rec({ ...monthly, ultimo_agendamento: '2027-03-02' })], visits)
+      expect(await generateRecurringAppointments(db.client, '2027-02-20')).toEqual({ created: 1 }) // window 02-21 .. 04-21
+      expect(db.calls.inserts[0].map((r) => r.data)).toEqual(['2027-04-13'])
+    })
+
     it('counts a visit of that month outside the window, before it or after it', async () => {
       // 4th Tuesday: 12-22 and 01-26 in the window. December already has a visit on 12-01, before the window.
       const early = fakeSupabase(
@@ -402,9 +425,28 @@ describe('generateRecurringAppointments', () => {
     expect(logger.error).toHaveBeenCalledTimes(1)
   })
 
-  it('one recurrence with a bad row does not block the others, and the run still reports an error', async () => {
+  it.each(['', 'PGRST301', '57014', '40001', undefined])(
+    'an insert that failed without a database refusal (code %p) is not sent again',
+    async (code) => {
+      const recs = [rec(), rec({ id: 'rec-2', cliente_id: 'cli-2' })]
+      const db = fakeSupabase(recs)
+      db.state.lostAnswer = { code, message: 'TypeError: fetch failed' } // stored by the database, answer lost
+
+      expect(await generateRecurringAppointments(db.client, TODAY)).toEqual({ created: 0, error: 'insert_failed' })
+      expect(db.calls.inserts).toHaveLength(1)
+      expect(db.calls.updates).toHaveLength(0)
+      expect(db.visits).toHaveLength(16)
+      expect(new Set(db.visits.map((v) => `${v.recorrencia_id}|${v.data}`)).size).toBe(16)
+
+      // the next night reads what is there: nothing twice
+      expect(await generateRecurringAppointments(db.client, TODAY)).toEqual({ created: 0 })
+      expect(db.visits).toHaveLength(16)
+    }
+  )
+
+  it.each(['23514', '22P02'])('one recurrence with a bad row (code %s) does not block the others, and the run still reports an error', async (code) => {
     const db = fakeSupabase([rec(), rec({ id: 'rec-2', cliente_id: 'cli-2', tipo_servico: 'not-a-type' }), rec({ id: 'rec-3', cliente_id: 'cli-3' })])
-    db.state.reject = (rows) => (rows.some((r) => r.tipo === 'not-a-type') ? { code: '23514', message: 'check violation' } : null)
+    db.state.reject = (rows) => (rows.some((r) => r.tipo === 'not-a-type') ? { code, message: 'check violation' } : null)
 
     expect(await generateRecurringAppointments(db.client, TODAY)).toEqual({ created: 16, error: 'insert_failed' })
     expect(db.calls.inserts.map((rows) => rows.length)).toEqual([24, 8, 8, 8]) // one insert, then one per recurrence
@@ -413,7 +455,7 @@ describe('generateRecurringAppointments', () => {
       { id: 'rec-1', ultimo_agendamento: '2027-02-01' },
       { id: 'rec-3', ultimo_agendamento: '2027-02-01' },
     ])
-    expect((logger.error as jest.Mock).mock.calls).toEqual([[expect.any(String), { recurrenceId: 'rec-2', code: '23514', rows: 8 }]])
+    expect((logger.error as jest.Mock).mock.calls).toEqual([[expect.any(String), { recurrenceId: 'rec-2', code, rows: 8 }]])
   })
 
   it('unique violation (another run got there first): one re-read, then only what is still missing', async () => {

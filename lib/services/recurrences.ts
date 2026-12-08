@@ -40,12 +40,13 @@ const weekdayName = (value: unknown) => String(value ?? '').trim().toLowerCase()
 
 function chosenWeekdays(rec: RecurrenceRule): string[] {
   const preferred = weekdayName(rec.dia_preferido)
-  const list = (rec.dias_semana ?? []).map(weekdayName)
+  const named = (rec.dias_semana ?? []).map(weekdayName)
+  const list = named.filter((day) => WEEKDAYS.includes(day))
   // dias_semana has a column DEFAULT of ['monday'], so a row saved without it (Agenda form, contract page)
   // carries a Monday nobody chose: exactly that list next to another dia_preferido is the default, not a choice.
-  const isColumnDefault = list.join() === 'monday' && WEEKDAYS.includes(preferred) && preferred !== 'monday'
-  const days = list.length > 0 && !isColumnDefault ? list : [preferred]
-  return days.filter((day) => WEEKDAYS.includes(day))
+  const isColumnDefault = named.join() === 'monday' && WEEKDAYS.includes(preferred) && preferred !== 'monday'
+  if (list.length > 0 && !isColumnDefault) return list
+  return WEEKDAYS.includes(preferred) ? [preferred] : []
 }
 
 function serviceFor(rec: RecurrenceRule, day: string): string {
@@ -128,7 +129,8 @@ interface VisitRow {
  *    back, and a change of weekdays takes effect after the last generated visit. NULL = whole window.
  * 2. A visit with the same recurrence and date exists, whatever its status or time (covers a run that
  *    died before writing `ultimo_agendamento`, and two runs at once).
- * 3. Monthly only: the calendar month already holds any visit of the recurrence, whatever its status or day.
+ * 3. Monthly only: the calendar month already holds any visit of the recurrence, whatever its status or day,
+ *    or is the month of `ultimo_agendamento` (its visit may have been deleted or moved out of the month).
  *
  * `error` is set when something was not created; `created` still says how many visits were.
  */
@@ -155,9 +157,10 @@ export async function generateRecurringAppointments(
       logger.warn('[recurrences] recurrence skipped', { recurrenceId: rec.id, reason })
       continue
     }
-    if (rec.frequencia === 'monthly') monthly.add(rec.id)
+    const isMonthly = rec.frequencia === 'monthly'
+    if (isMonthly) monthly.add(rec.id)
     const last = parseISO(rec.ultimo_agendamento ?? '')
-    const after = isValid(last) ? iso(addDays(last, 1)) : from
+    const after = isValid(last) ? iso(addDays(isMonthly ? endOfMonth(last) : last, 1)) : from
     const duration = rec.duracao_minutos || 180
     for (const { date, service } of occurrences(rec, after > from ? after : from, to)) {
       wanted.push({
@@ -198,6 +201,8 @@ export async function generateRecurringAppointments(
         return { created: 0, error: 'read_failed' }
       }
       if (!data || data.length === 0) break // only an empty page ends it: a short page may be the server's own cap
+      // shortcut: a visit deleted by someone between two pages shifts the rest and one row can be skipped;
+      // page by id (gt last id) if the future recurring visits ever stop fitting in one page.
       for (const visit of data) {
         taken.add(`${visit.recorrencia_id}|${visit.data}`)
         taken.add(`${visit.recorrencia_id}|${String(visit.data).slice(0, 7)}`)
@@ -221,10 +226,17 @@ export async function generateRecurringAppointments(
       return { created: 0, error: 'insert_failed' }
     }
 
+    // Anything that is not the database refusing the data (SQLSTATE class 22 or 23) may be an insert that
+    // went in and whose answer was lost: nothing is sent again, the next run reads what is there.
+    if (error && !/^2[23][0-9A-Z]{3}$/.test(error.code ?? '')) {
+      logger.error('[recurrences] insert failed, nothing was sent again', { code: error.code, rows: missing.length })
+      return { created: 0, error: 'insert_failed' }
+    }
+
     let refused = 0
     if (error) {
-      // One row the database refuses takes the whole insert down with it. Each recurrence alone, so that
-      // a bad one (a service code agendamentos.tipo does not accept) stops only itself.
+      // One row the database refuses takes the whole insert down with it (and stores nothing). Each
+      // recurrence alone, so that a bad one (a service code agendamentos.tipo does not accept) stops only itself.
       logger.warn('[recurrences] insert failed, trying one recurrence at a time', { code: error.code, rows: missing.length })
       for (const [recurrenceId, rows] of byRecurrence) {
         const { error: ownError } = await supabase.from('agendamentos').insert(rows)
