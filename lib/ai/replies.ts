@@ -258,7 +258,6 @@ export const REPLIES = {
   zip_check_error: (_: NoData) =>
     'I had trouble checking your area. Could you confirm your address with ZIP code?',
   anything_else: (_: NoData) => 'Is there anything else I can help you with?',
-  faq_fallback: (_: NoData) => FAQ_FALLBACK,
 
   // ── Deflections ──
   deflect_price: (_: NoData) =>

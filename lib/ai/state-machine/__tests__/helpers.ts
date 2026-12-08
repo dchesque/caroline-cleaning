@@ -76,7 +76,6 @@ export function buildMockServices(initial: SessionContext = makeContext()): jest
     getAvailableSlots: jest.fn(),
     getAvailableSlotsMultiDay: jest.fn(),
     checkZipCoverage: jest.fn(),
-    getServicePricing: jest.fn(),
     getBusinessInfo: jest.fn(),
     createLead: jest.fn(),
     updateLead: jest.fn(),
@@ -86,7 +85,6 @@ export function buildMockServices(initial: SessionContext = makeContext()): jest
     confirmAppointment: jest.fn(),
     updateAppointmentPreference: jest.fn(),
     scheduleCallback: jest.fn(),
-    getHistory: jest.fn(),
   } as unknown as jest.Mocked<CarolServices>
 }
 

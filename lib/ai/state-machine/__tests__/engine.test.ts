@@ -52,7 +52,6 @@ function makeServices(contextOverride?: Partial<SessionContext>): jest.Mocked<Ca
     getAvailableSlots: jest.fn(),
     getAvailableSlotsMultiDay: jest.fn(),
     checkZipCoverage: jest.fn(),
-    getServicePricing: jest.fn(),
     getBusinessInfo: jest.fn(),
     createLead: jest.fn(),
     updateLead: jest.fn(),
@@ -60,7 +59,6 @@ function makeServices(contextOverride?: Partial<SessionContext>): jest.Mocked<Ca
     cancelAppointment: jest.fn(),
     confirmAppointment: jest.fn(),
     scheduleCallback: jest.fn(),
-    getHistory: jest.fn(),
   } as unknown as jest.Mocked<CarolServices>
 }
 

@@ -12,6 +12,7 @@ import { sendSMS } from '@/lib/twilio'
 import { getServiceAreaCities } from '@/lib/ai/coverage'
 import { formatTime12 } from '@/lib/ai/replies'
 import { formatPhoneUS, normalizePhone } from '@/lib/formatters'
+import { todayNY } from '@/lib/utils'
 import type { CarolState } from '@/lib/ai/state-machine/types'
 
 /** A customer with this many visits ahead (not cancelled) books the next one with a person, not in chat. */
@@ -288,10 +289,6 @@ export interface SessionContext {
 // HELPERS
 // ═══════════════════════════════════════════
 
-function escapeLikePattern(value: string): string {
-    return value.replace(/[%_\\]/g, '\\$&');
-}
-
 function cleanValue(val: any): string | null {
     if (val === null || val === undefined) return null
     const cleaned = String(val).trim()
@@ -302,11 +299,6 @@ function cleanValue(val: any): string | null {
 function getNowNY(): Date {
     const nowStr = new Date().toLocaleString('en-US', { timeZone: 'America/New_York' })
     return new Date(nowStr)
-}
-
-function getTodayStr(): string {
-    const now = getNowNY()
-    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
 }
 
 // ═══════════════════════════════════════════
@@ -361,7 +353,7 @@ export class CarolServices {
         }
 
         // Buscar agendamentos futuros
-        const todayStr = getTodayStr()
+        const todayStr = todayNY()
         const { data: appointments, error: appointmentsError } = await this.supabase
             .from('agendamentos')
             .select('id, data, horario_inicio, horario_fim_estimado, status, tipo')
@@ -411,7 +403,7 @@ export class CarolServices {
             .select('id, tipo, data, horario_inicio, status, valor, duracao_minutos, addons')
             .eq('cliente_id', clientId)
             .in('status', ['agendado', 'confirmado'])
-            .gte('data', getTodayStr())
+            .gte('data', todayNY())
             .order('data', { ascending: true })
             .order('horario_inicio', { ascending: true })
             .limit(limit)
@@ -483,7 +475,7 @@ export class CarolServices {
         let availableSlots = (data || []).filter((s: any) => s.disponivel)
 
         // Se for hoje, filtrar horários passados (+3h de antecedência)
-        const todayStr = getTodayStr()
+        const todayStr = todayNY()
         if (date === todayStr) {
             const now = getNowNY()
             const minTime = new Date(now.getTime() + 3 * 60 * 60 * 1000)
@@ -576,36 +568,6 @@ export class CarolServices {
             covered: isCovered,
             area_name: isCovered ? data[0].nome : null,
             additional_fee: isCovered ? (data[0].taxa_deslocamento || 0) : 0
-        }
-    }
-
-    async getServicePricing(serviceType?: string): Promise<{ services: any[]; note: string }> {
-        let query = this.supabase
-            .from('servicos_tipos')
-            .select('codigo, nome, descricao, multiplicador_preco, duracao_base_minutos')
-            .eq('ativo', true)
-            .order('ordem')
-
-        if (serviceType) {
-            query = query.ilike('nome', `%${escapeLikePattern(serviceType)}%`)
-        }
-
-        const { data: services } = await query
-        const { data: basePrices } = await this.supabase.from('precos_base').select('*')
-
-        return {
-            services: (services || []).map((s: any) => {
-                const baseMin = basePrices?.[0]?.preco_minimo || 120
-                const multiplier = parseFloat(s.multiplicador_preco || '1')
-                return {
-                    code: s.codigo,
-                    name: s.nome,
-                    description: s.descricao,
-                    price_range: `$${Math.round(baseMin * multiplier)} - $${Math.round(baseMin * multiplier * 1.5)}`,
-                    duration_minutes: s.duracao_base_minutos
-                }
-            }),
-            note: 'Final price depends on home size and condition.'
         }
     }
 
@@ -838,7 +800,7 @@ export class CarolServices {
         }
 
         // Uma conversa parada no resumo por dias não agenda o passado
-        const today = getTodayStr()
+        const today = todayNY()
         if (params.date < today) {
             return { status: 'conflict', available_times: [] }
         }
@@ -1045,7 +1007,7 @@ export class CarolServices {
             .eq('id', appointmentId)
             .eq('cliente_id', clienteId)
             .in('status', ['agendado', 'confirmado'])
-            .gte('data', getTodayStr())
+            .gte('data', todayNY())
             .select('id')
 
         if (error) {
@@ -1241,16 +1203,5 @@ export class CarolServices {
                 intent_detected: meta?.state || null,
                 execution_logs: meta?.execution_logs || null
             })
-    }
-
-    async getHistory(sessionId: string, limit: number = 20): Promise<Array<{ role: string; content: string }>> {
-        const { data } = await this.supabase
-            .from('mensagens_chat')
-            .select('role, content')
-            .eq('session_id', sessionId)
-            .order('created_at', { ascending: true })
-            .limit(limit)
-
-        return data || []
     }
 }

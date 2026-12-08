@@ -8,6 +8,7 @@ import { REPLIES, FAQ_FALLBACK, type ReplyKey } from './replies'
 import type { ChatCompletionCreateParamsNonStreaming } from 'openai/resources/chat/completions'
 import type { BusinessFacts } from '@/lib/services/carol-services'
 import { SERVICE_TYPES } from './state-machine/parsers'
+import { todayNY } from '@/lib/utils'
 
 // ═══ TYPES ═══
 
@@ -35,12 +36,9 @@ export type ExtractionType =
   | 'time'
   | 'service_type'
   | 'preference'
-  | 'correction'
   | 'appointment_selection'
   | 'callback_time'
   | 'client_update'
-  | 'pet_info'
-  | 'allergy_info'
   | 'visit_preferences'
   | 'addons_selection'
 
@@ -61,10 +59,6 @@ export const EXTRACTION_SCHEMAS: Record<ExtractionType, z.ZodType> = {
   time: z.object({ time: hhmm }),
   service_type: z.object({ service_type: serviceType }),
   preference: z.object({ canal: z.enum(['sms', 'whatsapp']).nullish().catch(null) }),
-  correction: z.object({
-    field: z.enum(['phone', 'address', 'date', 'time', 'name']).nullish().catch(null),
-    new_value: text(),
-  }),
   appointment_selection: z.object({ index: z.number().int().min(1).nullish().catch(null) }),
   callback_time: z.object({ time: hhmm }),
   client_update: z.object({
@@ -75,8 +69,6 @@ export const EXTRACTION_SCHEMAS: Record<ExtractionType, z.ZodType> = {
       email: z.string().email().max(120).nullish().catch(null),
     }),
   }),
-  pet_info: z.object({ pets: text(500), details: text(500) }),
-  allergy_info: z.object({ allergies: text(500), details: text(500) }),
   visit_preferences: z.object({ service_type: serviceType, extra_notes: text(500) }),
   addons_selection: z.object({ selected_codigos: z.array(z.string().max(60)).max(20) }),
 }
@@ -97,8 +89,7 @@ function getExtractionPrompt(type: ExtractionType, extraContext?: any): string {
       return `${base} Extract the full street address and ZIP code. Return {"address": "full address here", "zip_code": "12345"}. Use null for any field not found.`
 
     case 'date': {
-      const now = new Date()
-      const eastern = new Date(now.toLocaleString('en-US', { timeZone: 'America/New_York' }))
+      const eastern = new Date(`${todayNY()}T12:00:00`) // noon: a DST shift cannot move the day
       const days: string[] = []
       const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
       for (let i = 0; i < 7; i++) {
@@ -127,9 +118,6 @@ function getExtractionPrompt(type: ExtractionType, extraContext?: any): string {
     case 'preference':
       return `${base} Detect if the user prefers SMS or WhatsApp for communication. Return {"canal": "sms"}, {"canal": "whatsapp"}, or {"canal": null} if unclear.`
 
-    case 'correction':
-      return `${base} The user is correcting previously provided info. Detect which field they are correcting and the new value. Fields: phone, address, date, time, name. Return {"field": "field_name", "new_value": "corrected value"} or {"field": null, "new_value": null}.`
-
     case 'appointment_selection': {
       const appointments = extraContext?.appointments
         ? JSON.stringify(extraContext.appointments).substring(0, 2000)
@@ -142,12 +130,6 @@ function getExtractionPrompt(type: ExtractionType, extraContext?: any): string {
 
     case 'client_update':
       return `${base} Extract fields the user wants to update. Possible fields: name, phone, address, email. Return {"updates": {"field": "new_value"}} with only the fields mentioned. Return {"updates": {}} if none found.`
-
-    case 'pet_info':
-      return `${base} Extract pet information from the message. Return {"pets": "description of pets", "details": "any special notes"} or {"pets": null} if no pet info found.`
-
-    case 'allergy_info':
-      return `${base} Extract allergy or sensitivity information from the message. Return {"allergies": "description of allergies", "details": "any special notes"} or {"allergies": null} if no allergy info found.`
 
     case 'visit_preferences':
       return `${base} Extract the type of cleaning service mentioned and any extra preferences. Service types: "regular", "deep", "move_in_out", "post_construction", "office". Return {"service_type": "type_or_null", "extra_notes": "any additional preferences or null"}.`

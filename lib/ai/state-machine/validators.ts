@@ -2,7 +2,6 @@
 // Helper functions for validation and normalization
 import { createHash } from 'crypto'
 import { formatPhoneUS } from '@/lib/formatters'
-import { todayNY } from '@/lib/utils'
 
 /**
  * Extract a US phone number from free text using regex.
@@ -53,22 +52,6 @@ export function extractZipFromAddress(address: string): string | null {
   if (!last) return null
   if (found.length === 1 && last.index === address.length - address.trimStart().length) return null
   return last.zip
-}
-
-/**
- * Check if a date string (YYYY-MM-DD) is in the future compared to today in NY timezone.
- */
-export function isFutureDate(dateStr: string): boolean {
-  return dateStr >= todayNY()
-}
-
-/**
- * Check if a date string (YYYY-MM-DD) falls on a Sunday.
- */
-export function isSunday(dateStr: string): boolean {
-  // Parse as noon UTC to avoid timezone shifting the day
-  const date = new Date(dateStr + 'T12:00:00Z')
-  return date.getUTCDay() === 0
 }
 
 /**

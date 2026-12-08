@@ -6,8 +6,6 @@ import {
   formatPhone,
   extractZipFromAddress,
   extractPhoneFromText,
-  isFutureDate,
-  isSunday,
   getDurationForService,
 } from '../validators'
 
@@ -151,75 +149,6 @@ describe('extractZipFromAddress', () => {
   it('does not match a 6-digit sequence as a ZIP', () => {
     // 6-digit number should not be extracted as a 5-digit ZIP (word boundary)
     expect(extractZipFromAddress('Order 123456 processed')).toBeNull()
-  })
-})
-
-// ─────────────────────────────────────────────────────────────
-// isFutureDate
-// ─────────────────────────────────────────────────────────────
-
-describe('isFutureDate', () => {
-  it('returns true for a clearly future date', () => {
-    expect(isFutureDate('2099-12-31')).toBe(true)
-  })
-
-  it('returns false for a clearly past date', () => {
-    expect(isFutureDate('2000-01-01')).toBe(false)
-  })
-
-  it('returns true for today (date >= today in NY timezone)', () => {
-    // Build today's date string in America/New_York for the comparison
-    const nowStr = new Date().toLocaleString('en-US', { timeZone: 'America/New_York' })
-    const now = new Date(nowStr)
-    const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
-    expect(isFutureDate(todayStr)).toBe(true)
-  })
-
-  it('returns false for yesterday', () => {
-    const nowStr = new Date().toLocaleString('en-US', { timeZone: 'America/New_York' })
-    const now = new Date(nowStr)
-    now.setDate(now.getDate() - 1)
-    const yesterdayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
-    expect(isFutureDate(yesterdayStr)).toBe(false)
-  })
-
-  it('returns true for tomorrow', () => {
-    const nowStr = new Date().toLocaleString('en-US', { timeZone: 'America/New_York' })
-    const now = new Date(nowStr)
-    now.setDate(now.getDate() + 1)
-    const tomorrowStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
-    expect(isFutureDate(tomorrowStr)).toBe(true)
-  })
-})
-
-// ─────────────────────────────────────────────────────────────
-// isSunday
-// ─────────────────────────────────────────────────────────────
-
-describe('isSunday', () => {
-  it('returns true for a known Sunday', () => {
-    // 2026-04-05 is a Sunday
-    expect(isSunday('2026-04-05')).toBe(true)
-  })
-
-  it('returns false for a known Monday', () => {
-    // 2026-04-06 is a Monday
-    expect(isSunday('2026-04-06')).toBe(false)
-  })
-
-  it('returns false for a Saturday', () => {
-    // 2026-04-04 is a Saturday
-    expect(isSunday('2026-04-04')).toBe(false)
-  })
-
-  it('returns false for a midweek day', () => {
-    // 2026-04-08 is a Wednesday
-    expect(isSunday('2026-04-08')).toBe(false)
-  })
-
-  it('returns true for another Sunday far in the future', () => {
-    // 2030-01-06 is a Sunday
-    expect(isSunday('2030-01-06')).toBe(true)
   })
 })
 
