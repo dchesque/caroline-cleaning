@@ -1,25 +1,12 @@
 // components/landing/about-us.tsx
 'use client'
 
-import { useState, useEffect } from 'react'
 import Image from 'next/image'
 import { CheckCircle2 } from 'lucide-react'
-import { getBusinessSettingsClient, BusinessSettings } from '@/lib/business-config'
+import { useBusinessSettings } from '@/lib/context/business-settings-context'
 
 export function AboutUs() {
-    const [settings, setSettings] = useState<BusinessSettings | null>(null)
-    const [isLoading, setIsLoading] = useState(true)
-
-    useEffect(() => {
-        const loadSettings = async () => {
-            const data = await getBusinessSettingsClient()
-            setSettings(data)
-            setIsLoading(false)
-        }
-        loadSettings()
-    }, [])
-
-    if (isLoading || !settings) return null
+    const settings = useBusinessSettings()
 
     return (
         <section id="about" className="py-16 md:py-24 bg-white">

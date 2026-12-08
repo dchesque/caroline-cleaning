@@ -1,7 +1,6 @@
 'use client'
 
-import { useState, useEffect } from 'react'
-import { getBusinessSettingsClient } from '@/lib/business-config'
+import { useBusinessSettings } from '@/lib/context/business-settings-context'
 import {
     Accordion,
     AccordionContent,
@@ -10,29 +9,10 @@ import {
 } from "@/components/ui/accordion"
 
 export function FAQ() {
-    const [faqItems, setFaqItems] = useState<{ question: string; answer: string }[]>([])
-    const [faqTitle, setFaqTitle] = useState('Frequently Asked Questions')
-    const [faqSubtitle, setFaqSubtitle] = useState('Common questions about our cleaning services.')
-    const [isLoading, setIsLoading] = useState(true)
-
-    useEffect(() => {
-        const loadSettings = async () => {
-            const settings = await getBusinessSettingsClient()
-            if (settings.faq_items) {
-                setFaqItems(settings.faq_items)
-            }
-            if (settings.faq_title) {
-                setFaqTitle(settings.faq_title)
-            }
-            if (settings.faq_subtitle) {
-                setFaqSubtitle(settings.faq_subtitle)
-            }
-            setIsLoading(false)
-        }
-        loadSettings()
-    }, [])
-
-    if (isLoading) return null
+    const settings = useBusinessSettings()
+    const faqItems = Array.isArray(settings.faq_items) ? settings.faq_items : []
+    const faqTitle = settings.faq_title || 'Frequently Asked Questions'
+    const faqSubtitle = settings.faq_subtitle || 'Common questions about our cleaning services.'
 
     return (
         <section id="faq" className="py-12 md:py-16 bg-white">

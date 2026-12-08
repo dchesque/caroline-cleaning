@@ -27,6 +27,7 @@ import {
     Navigation
 } from 'lucide-react'
 import { toast } from 'sonner'
+import { revalidateLandingPage } from '@/lib/actions/revalidate'
 
 // Interfaces
 interface AreaType {
@@ -184,6 +185,7 @@ export default function AreasPage() {
 
             setIsModalOpen(false)
             fetchAreas()
+            revalidateLandingPage().catch((e) => console.error('Landing revalidation failed:', e))
         } catch (error) {
             console.error('Error saving area:', error)
             toast.error('Erro ao salvar área')
@@ -204,6 +206,7 @@ export default function AreasPage() {
             if (error) throw error
             toast.success('Área excluída!')
             fetchAreas()
+            revalidateLandingPage().catch((e) => console.error('Landing revalidation failed:', e))
         } catch (error) {
             console.error('Error deleting area:', error)
             toast.error('Erro ao excluir área')
@@ -220,6 +223,7 @@ export default function AreasPage() {
             if (error) throw error
             toast.success(`Área ${!item.ativo ? 'ativada' : 'desativada'}!`)
             fetchAreas()
+            revalidateLandingPage().catch((e) => console.error('Landing revalidation failed:', e))
         } catch (error) {
             console.error('Error toggling area status:', error)
             toast.error('Erro ao atualizar status')

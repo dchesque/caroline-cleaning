@@ -34,6 +34,7 @@ import {
 } from 'lucide-react'
 import Link from 'next/link'
 import { toast } from 'sonner'
+import { revalidateLandingPage } from '@/lib/actions/revalidate'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
 
 interface PricingConfig {
@@ -115,6 +116,7 @@ export default function PricingConfigPage() {
             toast.success(pricingT.messages.successUpdate)
             setIsModalOpen(false)
             fetchPricing()
+            revalidateLandingPage().catch((e) => console.error('Landing revalidation failed:', e))
         }
 
         setIsSaving(false)
@@ -131,6 +133,7 @@ export default function PricingConfigPage() {
         } else {
             toast.success(item.is_active ? pricingT.messages.statusDeactivated : pricingT.messages.statusActivated)
             fetchPricing()
+            revalidateLandingPage().catch((e) => console.error('Landing revalidation failed:', e))
         }
     }
 
