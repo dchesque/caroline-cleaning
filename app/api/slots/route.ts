@@ -40,10 +40,10 @@ export async function GET(request: NextRequest) {
 
         if (error) throw error
 
-        const availableSlots = (data || []).filter((s: any) => s.disponivel)
+        const availableSlots = (data || []).filter((s: { disponivel: boolean }) => s.disponivel)
 
         return NextResponse.json({ success: true, date, slots: availableSlots })
-    } catch (error) {
+    } catch {
         return NextResponse.json(
             { success: false, error: 'Internal Server Error' },
             { status: 500 }

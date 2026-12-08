@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminClient } from '@/lib/supabase/server'
-import { CarolServices } from '@/lib/services/carol-services'
+import type { SupabaseClient } from '@supabase/supabase-js'
+import { CarolServices, type CreateLeadParams, type CreateAppointmentParams, type CallbackParams, type UpdateLeadParams } from '@/lib/services/carol-services'
 import { timingSafeEqual } from 'crypto'
 import { logger } from '@/lib/logger'
 import { CarolActionsSchema, parseJson } from '@/lib/validation/schemas'
@@ -11,20 +12,21 @@ import { fireServerConversion } from '@/lib/tracking/server'
 const errorCode = (err: unknown): string =>
     String((err as { code?: unknown } | null)?.code ?? (err instanceof Error ? err.name : 'unknown'))
 
-type ActionType =
-    | 'create_lead'
-    | 'update_lead'
-    | 'create_appointment'
-    | 'confirm_appointment'
-    | 'cancel_appointment'
-    | 'send_quote'
-    | 'schedule_callback'
-
-interface ActionPayload {
-    action: ActionType
-    session_id: string
-    params: Record<string, any>
+// What each action reads from `params`. The schema only checks that `params` is an object, so these are the
+// shapes the callers (n8n) send, not something validated here.
+type CreateLeadInput = Partial<CreateLeadParams>
+type UpdateLeadInput = { client_id?: string; phone?: string; updates?: UpdateLeadParams }
+type CreateAppointmentInput = Partial<Omit<CreateAppointmentParams, 'client_id'>> & { client_id?: string; phone?: string }
+type ConfirmAppointmentInput = { appointment_id?: string }
+type SendQuoteInput = {
+    client_id?: string
+    service_type?: string
+    estimated_price?: number
+    details?: unknown
+    bedrooms?: string | number
+    bathrooms?: string | number
 }
+type ScheduleCallbackInput = Partial<CallbackParams>
 
 export async function POST(request: NextRequest) {
     // Auth: internal-only bearer token
@@ -54,23 +56,23 @@ export async function POST(request: NextRequest) {
         const supabase = createAdminClient()
         const services = new CarolServices()
 
-        let result: any = null
+        let result: unknown = null
 
         switch (action) {
             case 'create_lead':
-                result = await actionCreateLead(services, session_id, params)
+                result = await actionCreateLead(services, session_id, params as CreateLeadInput)
                 break
 
             case 'update_lead':
-                result = await actionUpdateLead(supabase, services, params)
+                result = await actionUpdateLead(supabase, services, params as UpdateLeadInput)
                 break
 
             case 'create_appointment':
-                result = await actionCreateAppointment(supabase, services, session_id, params)
+                result = await actionCreateAppointment(supabase, services, session_id, params as CreateAppointmentInput)
                 break
 
             case 'confirm_appointment':
-                result = await actionConfirmAppointment(services, params)
+                result = await actionConfirmAppointment(services, params as ConfirmAppointmentInput)
                 break
 
             case 'cancel_appointment': {
@@ -84,11 +86,11 @@ export async function POST(request: NextRequest) {
             }
 
             case 'send_quote':
-                result = await actionSendQuote(supabase, session_id, params)
+                result = await actionSendQuote(supabase, session_id, params as SendQuoteInput)
                 break
 
             case 'schedule_callback':
-                result = await actionScheduleCallback(services, session_id, params)
+                result = await actionScheduleCallback(services, session_id, params as ScheduleCallbackInput)
                 break
 
             default:
@@ -106,8 +108,9 @@ export async function POST(request: NextRequest) {
 
         // A cancel is a success only when the visit was cancelled. not_found: no upcoming visit with that id
         // belongs to that client. Anything else: the cancel failed.
-        if (action === 'cancel_appointment' && result?.status !== 'cancelled') {
-            return NextResponse.json({ success: false, action, result }, { status: result?.status === 'not_found' ? 404 : 500 })
+        const status = (result as { status?: unknown } | null)?.status
+        if (action === 'cancel_appointment' && status !== 'cancelled') {
+            return NextResponse.json({ success: false, action, result }, { status: status === 'not_found' ? 404 : 500 })
         }
 
         return NextResponse.json({
@@ -123,11 +126,11 @@ export async function POST(request: NextRequest) {
 }
 
 // Criar lead
-async function actionCreateLead(services: CarolServices, sessionId: string, params: any) {
+async function actionCreateLead(services: CarolServices, sessionId: string, params: CreateLeadInput) {
     try {
         const { name, phone, email, zip_code, service_interest, notes } = params
         const result = await services.createLead(
-            { name, phone, email, zip_code, service_interest, notes },
+            { name, phone, email, zip_code, service_interest, notes } as CreateLeadParams,
             sessionId
         )
         if (result.status === 'created') {
@@ -157,7 +160,7 @@ async function actionCreateLead(services: CarolServices, sessionId: string, para
 }
 
 // Atualizar lead
-async function actionUpdateLead(supabase: any, services: CarolServices, params: any) {
+async function actionUpdateLead(supabase: SupabaseClient, services: CarolServices, params: UpdateLeadInput) {
     try {
         const { client_id, phone, updates } = params
 
@@ -179,7 +182,7 @@ async function actionUpdateLead(supabase: any, services: CarolServices, params: 
             return { status: 'not_found', message: 'Client not found' }
         }
 
-        return await services.updateLead(clientId, updates)
+        return await services.updateLead(clientId, updates as UpdateLeadParams)
     } catch (e) {
         logger.error('[Update Lead] Error', { error: errorCode(e) })
         return { status: 'error', message: 'Internal error processing request' }
@@ -187,7 +190,7 @@ async function actionUpdateLead(supabase: any, services: CarolServices, params: 
 }
 
 // Criar agendamento
-async function actionCreateAppointment(supabase: any, services: CarolServices, sessionId: string, params: any) {
+async function actionCreateAppointment(supabase: SupabaseClient, services: CarolServices, sessionId: string, params: CreateAppointmentInput) {
     try {
         const {
             client_id,
@@ -218,7 +221,7 @@ async function actionCreateAppointment(supabase: any, services: CarolServices, s
         }
 
         const result = await services.createAppointment(
-            { client_id: clientId, service_type, date, time, duration, notes },
+            { client_id: clientId, service_type, date, time, duration, notes } as CreateAppointmentParams,
             sessionId
         )
         // The body n8n has always received: status + message (+ suggested_times / details).
@@ -262,10 +265,12 @@ async function actionCreateAppointment(supabase: any, services: CarolServices, s
 }
 
 // Confirmar agendamento
-async function actionConfirmAppointment(services: CarolServices, params: any) {
+async function actionConfirmAppointment(services: CarolServices, params: ConfirmAppointmentInput) {
     try {
         const { appointment_id } = params
-        const result = await services.confirmAppointment(appointment_id) as any
+        const result = await services.confirmAppointment(appointment_id as string) as Awaited<ReturnType<CarolServices['confirmAppointment']>> & {
+            details?: { client_name?: string; service?: string; date?: string; time?: string }
+        }
         if (result.status === 'confirmed') {
             notifyAdmins('appointmentConfirmed', {
                 name: result.details?.client_name,
@@ -292,15 +297,15 @@ async function actionCancelAppointment(services: CarolServices, appointmentId: s
 }
 
 // Enviar orçamento (no equivalent in CarolServices, kept inline)
-async function actionSendQuote(supabase: any, sessionId: string, params: any) {
+async function actionSendQuote(supabase: SupabaseClient, sessionId: string, params: SendQuoteInput) {
     const { client_id, service_type, estimated_price, details, bedrooms, bathrooms } = params
 
     // Tentar usar a função do banco para precificação precisa se bedrooms/bathrooms presentes
     let finalPrice = estimated_price
     if (bedrooms && bathrooms) {
         const { data: priceData } = await supabase.rpc('calculate_service_price', {
-            p_bedrooms: parseInt(bedrooms),
-            p_bathrooms: parseFloat(bathrooms),
+            p_bedrooms: parseInt(String(bedrooms)),
+            p_bathrooms: parseFloat(String(bathrooms)),
             p_tipo_servico: service_type || 'regular'
         })
         if (priceData && priceData.length > 0) {
@@ -337,11 +342,11 @@ async function actionSendQuote(supabase: any, sessionId: string, params: any) {
 }
 
 // Agendar callback
-async function actionScheduleCallback(services: CarolServices, sessionId: string, params: any) {
+async function actionScheduleCallback(services: CarolServices, sessionId: string, params: ScheduleCallbackInput) {
     try {
         const { client_id, phone, preferred_time, notes } = params
         return await services.scheduleCallback(
-            { client_id, phone, preferred_time, notes },
+            { client_id, phone, preferred_time, notes } as CallbackParams,
             sessionId
         )
     } catch (e) {
