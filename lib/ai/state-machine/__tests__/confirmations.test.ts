@@ -4,6 +4,7 @@ import { handleConfirmReschedule } from '../handlers/reschedule'
 import { handleConfirmSummary, handleCollectDate, handleAskAddons, handleCollectTime } from '../handlers/booking'
 import { handleConfirmPhone } from '../handlers/phone'
 import { handleUpdateClientInfo } from '../handlers/guardrail'
+import { handleScheduleCallback } from '../handlers/callback'
 import { REPLIES } from '@/lib/ai/replies'
 
 const llm = () => ({
@@ -121,7 +122,7 @@ describe('CONFIRM_CANCEL / CONFIRM_RESCHEDULE: reassurance is unclear', () => {
 })
 
 describe('COLLECT_TIME: a negated or double answer never books', () => {
-  it.each(['not 2pm', 'anything but 2', '2pm or 10am'])('%s asks again and the model is not consulted', async m => {
+  it.each(['not 2pm', 'anything but 2', '2pm or 10am', 'cant do 2pm', 'the first one at 2pm', 'last one, 10am'])('%s asks again and the model is not consulted', async m => {
     const l = llm()
     l.extract.mockResolvedValue({ time: '14:00' }) // a model that would happily pick 2pm
     const r = await handleCollectTime(m, ctx({ available_slots: [{ time: '10:00' }, { time: '14:00' }] }), services() as any, l as any)
@@ -194,5 +195,27 @@ describe('UPDATE_CLIENT_INFO address', () => {
     expect(s.updateLead).not.toHaveBeenCalled()
     expect(r.response).toBe(REPLIES.need_zip_update({}))
     expect(r.nextState).toBe('UPDATE_CLIENT_INFO')
+  })
+})
+
+describe('COLLECT_DATE: a negated date is not read, not even by the model', () => {
+  it.each(['not friday', 'cant do friday'])('%s asks again', async m => {
+    const l = llm()
+    l.extract.mockResolvedValue({ date: '2099-01-02' })
+    const r = await handleCollectDate(m, ctx(), services() as any, l as any)
+    expect(r.nextState).toBe('COLLECT_DATE')
+    expect(l.extract).not.toHaveBeenCalled()
+  })
+})
+
+describe('SCHEDULE_CALLBACK: approximate times go to the model, not back to the customer', () => {
+  it.each(['call me at 3 or so', '3pm or later', 'between 2pm and 4pm', 'not before 3pm'])('%s', async m => {
+    const l = llm()
+    l.extract.mockResolvedValue({ time: '15:00' })
+    const s = { ...services(), scheduleCallback: jest.fn(async () => ({ status: 'scheduled' })) }
+    const r = await handleScheduleCallback(m, ctx(), s as any, l as any)
+    expect(l.extract).toHaveBeenCalledWith('callback_time', m)
+    expect(s.scheduleCallback).toHaveBeenCalledWith(expect.objectContaining({ preferred_time: '15:00' }))
+    expect(r.nextState).toBe('DONE')
   })
 })

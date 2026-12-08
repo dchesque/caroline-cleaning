@@ -228,3 +228,49 @@ describe('round 2: dates', () => {
     expect(parseDate('friday the 19th', T)).toBeNull() // next such date is 2027-02-19, 74 days away
   })
 })
+
+// ── Round 3: one table per question type, every sentence from the re-review ──
+
+const CANCEL_Q = { yes: /\bcancel\b/, no: /\b(?:keep|leave)\b|\bnever ?mind\b/, unclear: /\bno (?:problem|worries)\b|\b(?:that'?s|it'?s|that is|it is) fine\b/ }
+
+describe('table: yes/no (CONFIRM_SUMMARY, address, phone)', () => {
+  it.each([
+    ['yes please', 'yes'], ['yep that works', 'yes'], ['go ahead and book it', 'yes'], ['alright', 'yes'], ['ok thanks', 'yes'],
+    ['do it', 'yes'], ["I'm sure", 'yes'], ['yes please book', 'yes'], ['yes, book my appointment', 'yes'],
+    ['yes but change the time', 'correction'], ['yes, no wait', 'correction'],
+    ['no thanks', 'no'], ['nope', 'no'],
+    ["I don't think so", null], ['sure?', null], ['is that ok', null], ['is that ok?', null], ['is my appointment confirmed', null],
+    ["I'm fine", null], ["I'm fine, thanks", null], ["I'm ok", null], ['im okay thanks', null], ['I am alright', null], ["I'm good", null],
+  ])('%s -> %s', (text, want) => expect(parseYesNo(text as string)).toBe(want))
+})
+
+describe('table: yes/no on CONFIRM_CANCEL', () => {
+  it.each([
+    ['yes cancel it', 'yes'], ['I want to cancel', 'yes'], ['I would like to cancel', 'yes'],
+    ["please don't cancel", 'no'], ['keep it', 'no'], ["I'll keep it", 'no'],
+    ['no worries', null], ["it's fine", null], ["I'm fine", null],
+  ])('%s -> %s', (text, want) => expect(parseYesNo(text as string, CANCEL_Q)).toBe(want))
+})
+
+describe('table: time (slots 10:00 / 14:00)', () => {
+  const slots = ['10:00', '14:00']
+  it.each([
+    ['2', '14:00'], ['2pm', '14:00'], ['the second one', '14:00'],
+    ['10 or 2', null], ['not 2pm', null], ['at 2, not 10', null], ['cant do 2pm', null], ['cannot do 2pm', null],
+    ['dont want 2pm', null], ['2pm doesnt work', null], ['wont work at 2', null], ['the first one at 2pm', null],
+    ['last one, 10am', null], ['first or last', null],
+  ])('%s -> %s', (text, want) => expect(parseTime(text as string, slots)).toBe(want))
+})
+
+describe('table: dates (today Monday 2026-12-07)', () => {
+  it.each([
+    ['friday', '2026-12-11'], ['next friday', '2026-12-11'], ['the 14th', '2026-12-14'],
+    ['not friday', null], ['cant do friday', null], ['cannot do friday', null], ['friday wont work', null], ['I sat down', null],
+  ])('%s -> %s', (text, want) => expect(parseDate(text as string, T)).toBe(want))
+})
+
+describe('table: add-on declines', () => {
+  it.each([
+    ['no extras', true], ['none', true], ['no fridge, just the oven', false], ['no, add all of those', false], ['nah add those', false],
+  ])('%s -> %s', (text, want) => expect(parseDecline(text as string)).toBe(want))
+})

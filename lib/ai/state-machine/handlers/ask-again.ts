@@ -6,7 +6,7 @@ import type { CarolState, HandlerResult, SessionContext } from '../types'
 import { MAX_COLLECTION_RETRIES } from '../types'
 import { REPLIES } from '../../replies'
 import type { CarolLLM } from '../../llm'
-import { parseDate, parseYesNo, type Polarity } from '../parsers'
+import { isNegated, parseDate, parseYesNo, type Polarity } from '../parsers'
 import { todayNY } from '@/lib/utils'
 
 /** "no problem", "that's fine": on a question about cancelling or moving a visit they could mean yes or no. */
@@ -43,6 +43,8 @@ export async function readYesNo(
 
 /** A date from the customer's words. NOT yet validated: pass it through `validDate`. */
 export async function readDate(message: string, llm: CarolLLM): Promise<string | null> {
+  // "not friday": no date is read from it, by code or by the model
+  if (isNegated(message)) return null
   const parsed = parseDate(message, todayNY())
   if (parsed) return parsed
   const extracted = await llm.extract('date', message)

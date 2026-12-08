@@ -43,14 +43,24 @@ const ASSENT_PHRASES = [
 ]
 // Actions: a negator before one of these is a clear no ("don't book it")
 const ACTION_PHRASES = ['book it', 'go ahead', 'please do', 'do it']
-const NEGATORS = new Set(['no', 'n', 'nope', 'nah', 'nao', 'not', 'never', 'cannot', 'dont', 'cancel'])
+const NEGATORS = new Set([
+  'no', 'n', 'nope', 'nah', 'nao', 'not', 'never', 'cannot', 'cancel',
+  'cant', 'dont', 'doesnt', 'didnt', 'wont', 'isnt', 'arent', 'wasnt', 'wouldnt', 'couldnt', 'shouldnt',
+])
 const isNegator = (w: string): boolean => NEGATORS.has(w) || /^\w+n't$/.test(w)
 const FILLER = new Set([
   'please', 'pls', 'thanks', 'thank', 'thx', 'you', 'that', 'works', 'work', 'for', 'me', 'it', 'is', 'its',
   "it's", 'thats', "that's", 'great', 'sounds', 'good', 'i', 'am', 'the', 'a', 'so', 'much', 'mind', 'right',
   'then', 'now', 'too', 'this', 'my', 'appointment', 'visit', 'cleaning', 'booking', 'want', 'to', "i'm", "i'll",
-  "i'd", 'like', 'do', 'sir', 'thing', 'everything', 'looks', 'and',
+  "i'd", 'like', 'do', 'sir', 'thing', 'everything', 'looks', 'and', 'would', 'book',
 ])
+// "is that ok", "can you book it": a question typed without "?" is not an answer
+const QUESTION_WORDS = new Set([
+  'is', 'are', 'am', 'does', 'did', 'can', 'could', 'will', 'would', 'should', 'shall',
+  'what', 'when', 'where', 'why', 'how', 'who', 'which',
+])
+// "I'm fine", "I am ok, thanks": being fine is not saying yes
+const IM_FINE = /\b(?:i'm|im|i am)\s+(?:\S+\s+){0,2}?(?:fine|ok|okay|alright|good)\b/
 const YES_EMOJI = ['👍', '👌', '✅']
 const NO_EMOJI = ['👎', '❌']
 
@@ -80,6 +90,7 @@ export function parseYesNo(text: string, polarity?: Polarity): 'yes' | 'no' | 'c
   if (!t || t.length > MAX_ANSWER_LENGTH) return null
   for (const e of YES_EMOJI) t = t.split(e).join(' yes ')
   for (const e of NO_EMOJI) t = t.split(e).join(' no ')
+  if (IM_FINE.test(t) || QUESTION_WORDS.has(words(t)[0] ?? '')) return null
   if (polarity?.unclear?.test(t)) return null
   if (polarity) t = applyPolarity(t, polarity)
   if (CORRECTION.some(r => r.test(t))) return 'correction'
@@ -109,16 +120,17 @@ export function parseYesNo(text: string, polarity?: Polarity): 'yes' | 'no' | 'c
 }
 
 const DECLINE_LEAD = new Set(['no', 'nope', 'nah', 'none', 'nothing', 'skip', 'pass'])
+// No "add", "all", "those": "no, add all of those" is a request
 const DECLINE_TAIL = new Set([
-  'thanks', 'thank', 'you', 'thx', 'please', 'extras', 'extra', 'add', 'ons', 'on', 'addons', 'else', 'that', 'it',
-  'for', 'now', 'needed', 'more', 'anything', 'today', "i'm", 'im', 'good', 'all', 'set', 'fine', 'thats', "that's",
-  'the', 'a', 'any', 'of', 'those', 'these', 'this',
+  'thanks', 'thank', 'you', 'thx', 'please', 'extras', 'extra', 'addons', 'else', 'that', 'it',
+  'for', 'now', 'needed', 'more', 'anything', 'today', "i'm", 'im', 'good', 'set', 'fine', 'thats', "that's",
+  'the', 'a', 'any', 'of',
 ])
 
 /** "no", "no extras", "none, thanks", "skip that", "no I'm good": a refusal and nothing else. "no fridge, just the oven" is not. */
 export function parseDecline(text: string): boolean {
   if (parseYesNo(text) === 'no') return true
-  const w = words(norm(text))
+  const w = words(norm(text).replace(/\badd[- ]?ons?\b/g, 'addons'))
   return w.length > 0 && DECLINE_LEAD.has(w[0]) && w.slice(1).every(x => DECLINE_TAIL.has(x))
 }
 
@@ -167,7 +179,13 @@ function weekdaysIn(text: string): number[] {
 }
 
 /** "not friday", "can't do 2pm", "anything but 2": a cue under a negation says what the customer does NOT want. */
-const NEGATED = /\b(?:not|never|but|except|besides|rather|none)\b|\w+n't\b|\bother than\b/
+const NEGATED_WORDS = /\b(?:not|no longer|never|but|except|besides|rather|none|other than)\b|\w+n't\b/
+const NEGATED_NO_APOSTROPHE = /\b(?:cannot|cant|dont|doesnt|didnt|wont|isnt|arent|wasnt|wouldnt|couldnt|shouldnt)\b/
+/** Shared by dates and times; apostrophes (straight or curly) do not matter: "cant", "can't", "can’t". */
+export function isNegated(text: string): boolean {
+  const t = norm(text)
+  return NEGATED_WORDS.test(t) || NEGATED_NO_APOSTROPHE.test(t.replace(/'/g, ''))
+}
 
 
 /** First weekday named in the text (0 = Sunday), or null. */
@@ -190,7 +208,7 @@ function monthDay(m: number, d: number, today: string): string | null {
  */
 export function parseDate(text: string, today: string): string | null {
   let t = norm(text)
-  if (!t || NEGATED.test(t)) return null
+  if (!t || isNegated(t)) return null
   // The time of day is read by parseTime; it is not part of the date
   t = t
     .replace(/\b\d{1,2}(?::\d{2})?\s*[ap]\.?m\b/g, ' ')
@@ -309,7 +327,10 @@ function hourCandidates(h: number, min: number): string[] {
 export function timeIsUnclear(text: string): boolean {
   const t = norm(text)
   const clocks = new Set(t.match(/\b\d{1,2}(?::\d{2})?\s*[ap]\.?m\b|\b\d{1,2}:\d{2}\b/g) ?? [])
-  return NEGATED.test(t) || /\bor\b/.test(t) || clocks.size > 1
+  // A position word and a clock together ("the first one at 2pm") may disagree: ask which
+  const position = /\b(?:first|second|third|fourth|fifth|last|1st|2nd|3rd|4th|5th)\b/.test(t)
+  const clock = /\b\d{1,2}(?::\d{2})?\s*[ap]\.?m\b|\b\d{1,2}:\d{2}\b|\bnoon\b|\bat \d/.test(t)
+  return isNegated(t) || /\bor\b/.test(t) || clocks.size > 1 || (position && clock)
 }
 
 /** A time written with am/pm or on a 24h clock; null when it could be read two ways. */
@@ -389,6 +410,7 @@ export function parseTime(text: string, slots: string[]): string | null {
 /** Position in a list of `count` items, base 0. */
 export function parseIndex(text: string, count: number): number | null {
   const t = norm(text)
+  if (/\bor\b/.test(t)) return null // "first or last"
   // A number next to a date or a clock is not a position ("Dec 3", "3pm", "the one at 2pm")
   const month = new RegExp(`\\b(?:${MONTH_RE})\\b\\.?\\s*\\d|\\d(?:st|nd|rd|th)?\\s+(?:of\\s+)?(?:${MONTH_RE})\\b`)
   if (/[/:]/.test(t) || month.test(t) || /\d\s*[ap]\.?m\b/.test(t)) return null
