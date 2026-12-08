@@ -102,7 +102,12 @@ const complete = (overrides: Partial<LeadContext> = {}): LeadContext => ({
   ...overrides,
 })
 
+// The limiter keeps its counts for the whole file: each test starts two hours later, with every window over.
+let clock = Date.now()
+
 beforeEach(() => {
+  clock += 2 * 60 * 60_000
+  jest.spyOn(Date, 'now').mockReturnValue(clock)
   mockDb.existing = null
   mockDb.lookupError = null
   mockDb.zipError = null
@@ -407,7 +412,7 @@ describe('processLeadMessage when the forced save_lead returns no tool call', ()
 // The context is browser-supplied: one POST with a phone in it is enough to add a lead and alert the owners.
 describe('lead writes per IP', () => {
   const goodbye: MockChoice = { finish_reason: 'stop', message: { content: 'Our team will call you soon!' } }
-  const post = (phone: string, clientIp: string) => {
+  const post = (phone: string, clientIp?: string) => {
     mockDb.llm = [goodbye]
     return processLeadMessage({
       message: 'hello?',
@@ -469,6 +474,22 @@ describe('lead writes per IP', () => {
     expect(result).toMatchObject({ id: 'new-1', isNew: true })
     expect(mockDb.inserts).toEqual([expect.objectContaining({ telefone: '7045550031', status: 'lead' })])
     expect(notifyAdmins).toHaveBeenCalledTimes(1)
+  })
+
+  // A deploy without TRUST_PROXY=1 knows no IP: still a ceiling, shared and higher than the one per IP.
+  it('without a client IP every visitor shares one ceiling of 30 an hour', async () => {
+    for (let i = 0; i < 30; i++) await post(`70455502${String(i).padStart(2, '0')}`, i % 2 ? undefined : 'unknown')
+    expect(mockDb.inserts).toHaveLength(30)
+    expect(notifyAdmins).toHaveBeenCalledTimes(30)
+
+    await post('7045550298')
+    await post('7045550299', 'unknown')
+    expect(mockDb.inserts).toHaveLength(30)
+    expect(notifyAdmins).toHaveBeenCalledTimes(30)
+
+    // a visitor whose IP is known keeps the own limit
+    await post('7045550297', '203.0.113.20')
+    expect(mockDb.inserts).toHaveLength(31)
   })
 
   it('a failed early save keeps the row id the conversation already has', async () => {

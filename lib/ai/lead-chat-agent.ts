@@ -522,19 +522,23 @@ const TECHNICAL_ERROR_MESSAGES = [
 // this conversation already created is not counted, and neither is a write that failed.
 const LEAD_WRITE_LIMIT: RateLimitConfig = { prefix: 'lead-write', limit: 3, windowMs: 60 * 60_000 }
 
-/**
- * Looks at the limit and counts nothing: a write that fails must not use it up (see countLeadWrite).
- * An unknown IP is not limited: it would be one bucket for every visitor of the site.
- */
+// shortcut: with no client IP (deploy without TRUST_PROXY=1) every visitor shares this one bucket of 30 an hour, 10x the per-IP one; set TRUST_PROXY=1 to get the per-IP limit.
+const LEAD_WRITE_LIMIT_NO_IP: RateLimitConfig = { prefix: 'lead-write-all', limit: 30, windowMs: 60 * 60_000 }
+
+/** Where a lead write is counted: under the visitor's IP, or in the shared bucket when the IP is not known. */
+const leadWriteBucket = (ip?: string): [string, RateLimitConfig] =>
+  ip && ip !== 'unknown' ? [ip, LEAD_WRITE_LIMIT] : ['unknown', LEAD_WRITE_LIMIT_NO_IP]
+
+/** Looks at the limit and counts nothing: a write that fails must not use it up (see countLeadWrite). */
 function leadWriteAllowed(ip?: string): boolean {
-  if (!ip || ip === 'unknown' || !isRateLimited(ip, LEAD_WRITE_LIMIT)) return true
-  logger.warn('[lead-chat] lead write limit reached for this IP, nothing saved')
+  if (!isRateLimited(...leadWriteBucket(ip))) return true
+  logger.warn('[lead-chat] lead write limit reached, nothing saved', { knownIp: !!ip && ip !== 'unknown' })
   return false
 }
 
 /** Called once a lead is really on file and the admins are being told: a new row, or someone on file who wrote again. */
 function countLeadWrite(ip?: string): void {
-  if (ip && ip !== 'unknown') checkRateLimit(ip, LEAD_WRITE_LIMIT)
+  checkRateLimit(...leadWriteBucket(ip))
 }
 
 interface SaveLeadResult {
