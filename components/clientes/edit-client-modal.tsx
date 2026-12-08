@@ -368,18 +368,22 @@ export function EditClientModal({ open, onOpenChange, clientId, onSuccess }: Edi
 
                 // Visits already generated are never rewritten: they keep the old weekday, time and price (or stay
                 // booked after a switch to one-time). Count them and say so, or "saved" reads as "the Agenda changed".
-                if (loadedRecurrence) {
-                    const { count, error: countError } = await supabase
+                // Only for what the visits carry: a ticked add-on is a note and changes no visit.
+                const oneTime = formData.frequencia === 'one_time'
+                if (loadedRecurrence && (oneTime || Object.keys(change).some((column) => column !== 'addons_selecionados'))) {
+                    const live = supabase
                         .from('agendamentos')
                         .select('id', { count: 'exact', head: true })
-                        .eq('cliente_id', clientId)
-                        .not('recorrencia_id', 'is', null)
                         .gte('data', todayNY())
                         .not('status', 'in', '(cancelado,reagendado,concluido,no_show)')
+                    // One-time turned off every active row of the customer; otherwise only the edited recurrence counts.
+                    const { count, error: countError } = oneTime
+                        ? await live.eq('cliente_id', clientId).not('recorrencia_id', 'is', null)
+                        : await live.eq('recorrencia_id', loadedRecurrence.id)
                     const kept = countError ? null : count ?? 0
                     if (kept !== 0) {
                         toast.warning(
-                            formData.frequencia === 'one_time' ? clientsT.modal.oneTimeVisitsKept(kept) : clientsT.modal.recurrenceVisitsKept(kept),
+                            oneTime ? clientsT.modal.oneTimeVisitsKept(kept) : clientsT.modal.recurrenceVisitsKept(kept),
                             { duration: Infinity, closeButton: true }, // stays until dismissed: it is work left for the admin
                         )
                     }
