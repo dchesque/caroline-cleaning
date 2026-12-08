@@ -23,7 +23,7 @@ import {
 import { useAdminI18n } from '@/lib/admin-i18n/context'
 import { formatCurrencyInput } from '@/lib/formatters'
 import { HORARIOS } from '@/components/agenda/appointment-form/constants'
-import { recurrenceChange, recurrenceInputError } from '@/lib/recurrence-form'
+import { isServiceTypeRefused, recurrenceChange, recurrenceInputError } from '@/lib/recurrence-form'
 import { runRecurrencesNow } from '@/lib/actions/recurrences'
 
 interface ClientModalProps {
@@ -362,8 +362,8 @@ export function ClientModal({ open, onOpenChange, onSuccess }: ClientModalProps)
 
                 if (recurrenceError) {
                     // The customer exists: staying open for a retry would insert it twice. Say what is missing and close as on success.
-                    console.error('Error saving recurrence:', recurrenceError)
-                    toast.error(clientsT.modal.recurrenceNotSaved)
+                    console.error('Error saving recurrence:', recurrenceError.code)
+                    toast.error(isServiceTypeRefused(recurrenceError) ? `${clientsT.modal.recurrenceNotSaved} ${clientsT.modal.serviceTypeRefused}` : clientsT.modal.recurrenceNotSaved)
                     onOpenChange(false)
                     onSuccess?.()
                     resetForm()
@@ -382,8 +382,8 @@ export function ClientModal({ open, onOpenChange, onSuccess }: ClientModalProps)
             onSuccess?.()
             resetForm()
         } catch (error) {
-            console.error('Error saving client:', error)
-            toast.error(clientsT.modal.error)
+            console.error('Error saving client:', (error as { code?: string })?.code)
+            toast.error(isServiceTypeRefused(error as { code?: string; message?: string }) ? `${clientsT.modal.error}. ${clientsT.modal.serviceTypeRefused}` : clientsT.modal.error)
         } finally {
             setIsLoading(false)
         }

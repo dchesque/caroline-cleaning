@@ -27,7 +27,7 @@ import {
 import { useAdminI18n } from '@/lib/admin-i18n/context'
 import { formatCurrencyInput } from '@/lib/formatters'
 import { HORARIOS } from '@/components/agenda/appointment-form/constants'
-import { readInactiveRecurrences, recurrenceActivation, recurrenceChange, recurrenceFormFromRow, recurrenceInputError, type RecurrenceForm, type RecurrenceWrite } from '@/lib/recurrence-form'
+import { isServiceTypeRefused, readInactiveRecurrences, recurrenceActivation, recurrenceChange, recurrenceFormFromRow, recurrenceInputError, type RecurrenceForm, type RecurrenceWrite } from '@/lib/recurrence-form'
 import { runRecurrencesNow } from '@/lib/actions/recurrences'
 import { todayNY } from '@/lib/utils'
 import { editedClientColumns } from './client-columns'
@@ -360,8 +360,8 @@ export function EditClientModal({ open, onOpenChange, clientId, onSuccess }: Edi
                             : await supabase.from('recorrencias').insert([{ cliente_id: clientId, ...change }])
                 if (recurrenceError) {
                     // The customer is already saved: say so, refresh the page behind and keep the modal open to retry.
-                    console.error('Error saving recurrence:', recurrenceError)
-                    toast.error(clientsT.modal.recurrenceNotSaved)
+                    console.error('Error saving recurrence:', recurrenceError.code)
+                    toast.error(isServiceTypeRefused(recurrenceError) ? `${clientsT.modal.recurrenceNotSaved} ${clientsT.modal.serviceTypeRefused}` : clientsT.modal.recurrenceNotSaved)
                     onSuccess?.()
                     return
                 }
@@ -399,8 +399,10 @@ export function EditClientModal({ open, onOpenChange, clientId, onSuccess }: Edi
             onSuccess?.()
             onOpenChange(false)
         } catch (error) {
-            console.error('Error updating client:', error)
-            toast.error(`Erro ao atualizar cliente: ${(error as { message?: string })?.message}`)
+            console.error('Error updating client:', (error as { code?: string })?.code)
+            toast.error(isServiceTypeRefused(error as { code?: string; message?: string })
+                ? `${clientsT.modal.error}. ${clientsT.modal.serviceTypeRefused}`
+                : `Erro ao atualizar cliente: ${(error as { message?: string })?.message}`)
         } finally {
             setIsSaving(false)
         }

@@ -182,3 +182,12 @@ export async function readInactiveRecurrences(
   if (aheadError) return { error: aheadError }
   return { error: null, inactive, liveAhead: [...new Set((ahead ?? []).map((v) => v.recorrencia_id as string))] }
 }
+
+/**
+ * True when the database refused a write because of the CHECK on a service-type column (`clientes.tipo_servico_padrao`,
+ * `recorrencias.tipo_servico`, `agendamentos.tipo`, `contratos.tipo_servico`): those columns accept a fixed list,
+ * and the Services screen can create a code outside it.
+ */
+export function isServiceTypeRefused(error: { code?: string; message?: string } | null | undefined): boolean {
+  return error?.code === '23514' && /tipo/.test(error.message ?? '')
+}

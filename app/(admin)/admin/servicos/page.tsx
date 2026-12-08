@@ -57,6 +57,10 @@ import { toast } from 'sonner'
 import { formatCurrencyUSD, formatCurrencyInput, parseCurrency } from '@/lib/formatters'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
 
+// shortcut: a copy of the CHECK lists in the database (schema.sql and migration 39), only to warn the admin;
+// drop it when those columns reference servicos_tipos(codigo) instead of a fixed list.
+const DB_ACCEPTED_SERVICE_CODES = ['visit', 'regular', 'deep', 'move_in_out', 'office', 'airbnb', 'post_construction']
+
 interface ServicoTipo {
     id: string
     codigo: string
@@ -220,14 +224,22 @@ export default function ServicosPage() {
             return
         }
 
+        // An empty field would be saved as NULL, and the Agenda form breaks on a service with no duration.
+        const multiplicador_preco = parseFloat(servicoForm.multiplicador_preco)
+        const duracao_base_minutos = parseInt(servicoForm.duracao_base_minutos)
+        if (!(multiplicador_preco > 0) || !(duracao_base_minutos > 0)) {
+            toast.error(servicesT.modals.validation.durationAndMultiplier)
+            return
+        }
+
         setIsSaving(true)
         try {
             const data = {
                 codigo: servicoForm.codigo,
                 nome: servicoForm.nome,
                 descricao: servicoForm.descricao || null,
-                multiplicador_preco: parseFloat(servicoForm.multiplicador_preco),
-                duracao_base_minutos: parseInt(servicoForm.duracao_base_minutos),
+                multiplicador_preco,
+                duracao_base_minutos,
                 cor: servicoForm.cor,
                 ativo: servicoForm.ativo,
                 disponivel_agendamento_online: servicoForm.disponivel_agendamento_online,
@@ -246,6 +258,10 @@ export default function ServicosPage() {
                     .insert({ ...data, ordem: servicos.length })
                 if (error) throw error
                 toast.success(servicesT.modals.successCreate)
+                // The visit, recurrence, contract and client columns accept a fixed list of codes (CHECK in the database).
+                if (!DB_ACCEPTED_SERVICE_CODES.includes(data.codigo)) {
+                    toast.warning(servicesT.modals.newCodeWarning, { duration: Infinity, closeButton: true })
+                }
             }
 
             setShowServicoModal(false)

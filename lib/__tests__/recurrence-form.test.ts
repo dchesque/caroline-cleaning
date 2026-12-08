@@ -1,4 +1,4 @@
-import { readInactiveRecurrences, recurrenceActivation, recurrenceChange, recurrenceFormFromRow, recurrenceInputError, type RecurrenceForm } from '../recurrence-form'
+import { isServiceTypeRefused, readInactiveRecurrences, recurrenceActivation, recurrenceChange, recurrenceFormFromRow, recurrenceInputError, type RecurrenceForm } from '../recurrence-form'
 
 const base: RecurrenceForm = {
   frequencia: 'weekly',
@@ -210,5 +210,18 @@ describe('readInactiveRecurrences', () => {
     expect(await readInactiveRecurrences(fake({ recorrencias: { data: null, error: boom } }).client, 'c1')).toEqual({ error: boom })
     const visitsFail = fake({ recorrencias: { data: rows, error: null }, agendamentos: { data: null, error: boom } })
     expect(await readInactiveRecurrences(visitsFail.client, 'c1')).toEqual({ error: boom })
+  })
+})
+
+describe('isServiceTypeRefused', () => {
+  it('is true for the CHECK of a service-type column', () => {
+    expect(isServiceTypeRefused({ code: '23514', message: 'new row for relation "recorrencias" violates check constraint "recorrencias_tipo_servico_check"' })).toBe(true)
+    expect(isServiceTypeRefused({ code: '23514', message: 'new row for relation "clientes" violates check constraint "clientes_tipo_servico_padrao_check"' })).toBe(true)
+    expect(isServiceTypeRefused({ code: '23514', message: 'new row for relation "agendamentos" violates check constraint "agendamentos_tipo_check"' })).toBe(true)
+  })
+  it('is false for another CHECK, another error and no error', () => {
+    expect(isServiceTypeRefused({ code: '23514', message: 'violates check constraint "clientes_status_check"' })).toBe(false)
+    expect(isServiceTypeRefused({ code: '23505', message: 'duplicate key value violates unique constraint "servicos_tipos_codigo_key"' })).toBe(false)
+    expect(isServiceTypeRefused(null)).toBe(false)
   })
 })
