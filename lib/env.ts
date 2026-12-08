@@ -1,6 +1,8 @@
 // lib/env.ts
 // Validação de variáveis de ambiente em runtime
 
+import { logger } from '@/lib/logger'
+
 const requiredEnvVars = [
     'NEXT_PUBLIC_SUPABASE_URL',
     'NEXT_PUBLIC_SUPABASE_ANON_KEY',
@@ -45,6 +47,16 @@ export function validateEnv() {
             )
         }
     }
+}
+
+export type ChatMode = 'lead' | 'full'
+
+/** CHAT_MODE (legacy fallback NEXT_PUBLIC_CHAT_MODE): case and spaces do not matter; unknown values fall back to full with a warning. */
+export function resolveChatMode(raw: string | undefined = process.env.CHAT_MODE || process.env.NEXT_PUBLIC_CHAT_MODE): ChatMode {
+    const value = (raw ?? '').trim().toLowerCase()
+    if (value === 'lead' || value === 'full') return value
+    if (value) logger.warn('Unknown CHAT_MODE, using full', { value })
+    return 'full'
 }
 
 export const env = {

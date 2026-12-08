@@ -7,6 +7,7 @@ import { Header } from '@/components/landing/header'
 import { TrackingProvider } from '@/components/tracking/tracking-provider'
 
 import { DEFAULT_SETTINGS } from '@/lib/business-config'
+import { resolveChatMode } from '@/lib/env'
 import { getBusinessSettingsServer } from '@/lib/business-config-server'
 import { BusinessSettingsProvider } from '@/lib/context/business-settings-context'
 import { getSiteUrl } from '@/lib/site-url'
@@ -42,8 +43,7 @@ export default async function PublicLayout({
     // not baked into the client bundle — changing the env var + restarting the
     // server is enough to flip between flows, no rebuild required).
     // Falls back to the legacy NEXT_PUBLIC_CHAT_MODE for backwards compatibility.
-    const rawMode = process.env.CHAT_MODE ?? process.env.NEXT_PUBLIC_CHAT_MODE ?? 'full'
-    const chatMode = rawMode === 'lead' ? 'lead' : 'full'
+    const chatMode = resolveChatMode()
 
     // Derive tracking config server-side so pixel scripts mount on first
     // render (avoids client fetch roundtrip delay for Pixel Helper detection).
