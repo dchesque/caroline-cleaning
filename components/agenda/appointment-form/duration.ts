@@ -9,8 +9,19 @@ export function totalDuration(baseMinutes: number, addons: AddonMinutes[]): numb
     return baseMinutes + addonsMinutes(addons)
 }
 
-/** Base to show on open: saved total minus the saved add-ons; if that is not positive, keep the saved value as base. */
-export function baseFromSavedTotal(savedTotal: number, addons: AddonMinutes[]): number {
+/**
+ * Opening a saved visit. `catalogMinutes` is ONE lookup (by code, no `ativo` filter) used for both sides:
+ * each saved add-on gets its per-unit minutes frozen for this edit session, and the base is the saved
+ * total minus those minutes. If that is not positive (or a code is missing), the saved total is the base
+ * and the saved add-ons weigh 0 (their time is already inside the total), so an untouched save is a no-op.
+ */
+export function deriveOpenState<T extends { codigo: string; quantidade: number }>(
+    savedTotal: number,
+    saved: T[],
+    catalogMinutes: Record<string, number | null | undefined>
+): { base: number; addons: (T & { minutos_adicionais: number })[] } {
+    const addons = saved.map(a => ({ ...a, minutos_adicionais: catalogMinutes[a.codigo] || 0 }))
     const base = savedTotal - addonsMinutes(addons)
-    return base > 0 ? base : savedTotal
+    if (base > 0) return { base, addons }
+    return { base: savedTotal, addons: addons.map(a => ({ ...a, minutos_adicionais: 0 })) }
 }

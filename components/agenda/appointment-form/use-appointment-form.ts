@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo, useCallback } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { toast } from 'sonner'
 import { format } from 'date-fns'
-import { totalDuration, baseFromSavedTotal } from './duration'
+import { totalDuration, deriveOpenState } from './duration'
 import { parseCurrency, phoneSearchTerm } from '@/lib/formatters'
 import { ServicoTipo, Addon, AddonSelecionado, AppointmentFormData } from '../types'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
@@ -29,6 +29,8 @@ export function useAppointmentForm({
 
     const [isLoading, setIsLoading] = useState(false)
     const [isSaving, setIsSaving] = useState(false)
+    // an existing visit must be fully loaded (with its add-on snapshot) before it can be saved
+    const [visitReady, setVisitReady] = useState(false)
     const [clients, setClients] = useState<any[]>([])
     const [serviceTypes, setServiceTypes] = useState<ServicoTipo[]>([])
     const [addonsDisponiveis, setAddonsDisponiveis] = useState<Addon[]>([])
@@ -72,6 +74,7 @@ export function useAppointmentForm({
 
     // Controlar reset e inicialização quando o modal abre
     useEffect(() => {
+        setVisitReady(false)
         if (!open) return
 
         const init = async () => {
@@ -94,19 +97,19 @@ export function useAppointmentForm({
                             }))
                             : []
 
-                        // duracao_minutos is the saved TOTAL: take the add-ons' minutes out to get the base
-                        let baseMinutes: number = app.duracao_minutos
+                        // duracao_minutos is the saved TOTAL. One lookup (no `ativo` filter) feeds both the
+                        // base and each saved add-on's frozen minutes, so open and save agree.
+                        const catalogMinutes: Record<string, number | null> = {}
                         if (savedAddons.length > 0) {
                             const { data: minutes, error: minError } = await supabase
                                 .from('addons')
                                 .select('codigo, minutos_adicionais')
                                 .in('codigo', savedAddons.map(a => a.codigo))
                             if (minError) throw minError
-                            baseMinutes = baseFromSavedTotal(app.duracao_minutos, savedAddons.map(a => ({
-                                minutos_adicionais: minutes?.find(m => m.codigo === a.codigo)?.minutos_adicionais,
-                                quantidade: a.quantidade
-                            })))
+                            minutes?.forEach(m => { catalogMinutes[m.codigo] = m.minutos_adicionais })
                         }
+                        const { base: baseMinutes, addons: snapshotAddons } =
+                            deriveOpenState(app.duracao_minutos, savedAddons, catalogMinutes)
 
                         setFormData({
                             data: app.data,
@@ -122,7 +125,8 @@ export function useAppointmentForm({
                         setSelectedClient(app.cliente)
 
                         // Garantir que os addons carregados correspondam ao tipo AddonSelecionado
-                        setAddonsSelecionados(savedAddons)
+                        setAddonsSelecionados(snapshotAddons)
+                        setVisitReady(true)
                     }
                 } catch (error) {
                     console.error('Error loading appointment:', error)
@@ -131,6 +135,7 @@ export function useAppointmentForm({
                     setIsLoading(false)
                 }
             } else {
+                setVisitReady(true)
                 setFormData({
                     data: selectedDate ? format(selectedDate, 'yyyy-MM-dd') : '',
                     horario_inicio: '09:00',
@@ -215,11 +220,9 @@ export function useAppointmentForm({
     // Calcular duração total
     const duracaoTotal = useMemo(() => {
         const duracaoBase = parseInt(formData.duracao_minutos) || 180
-        return totalDuration(duracaoBase, addonsSelecionados.map(a => ({
-            minutos_adicionais: addonsDisponiveis.find(ad => ad.codigo === a.codigo)?.minutos_adicionais,
-            quantidade: a.quantidade
-        })))
-    }, [formData.duracao_minutos, addonsSelecionados, addonsDisponiveis])
+        // each selected add-on carries its own minutes (frozen at open, or from the catalogue when added now)
+        return totalDuration(duracaoBase, addonsSelecionados)
+    }, [formData.duracao_minutos, addonsSelecionados])
 
     // Calcular horário de término
     const calculateEndTime = (startTime: string, durationMinutes: number): string => {
@@ -241,7 +244,8 @@ export function useAppointmentForm({
                 codigo: addon.codigo,
                 nome: addon.nome,
                 preco: addon.preco,
-                quantidade: 1
+                quantidade: 1,
+                minutos_adicionais: addon.minutos_adicionais || 0
             }]
         })
     }, [])
@@ -268,6 +272,8 @@ export function useAppointmentForm({
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault()
+
+        if (!visitReady) return
 
         if (!selectedClient) {
             toast.error(agendaT.validation?.clientRequired)
@@ -300,7 +306,10 @@ export function useAppointmentForm({
                 valor: calculatedValues.valorBase || null,
                 valor_addons: calculatedValues.valorAddons || null,
                 desconto_percentual: calculatedValues.desconto || null,
-                addons: addonsSelecionados.length > 0 ? addonsSelecionados : null,
+                // minutes are session state, not part of the stored add-on shape
+                addons: addonsSelecionados.length > 0
+                    ? addonsSelecionados.map(({ codigo, nome, preco, quantidade }) => ({ codigo, nome, preco, quantidade }))
+                    : null,
                 notas: formData.notas.trim() || null
             }
 
@@ -325,13 +334,18 @@ export function useAppointmentForm({
                 if (formData.frequencia && formData.frequencia !== 'one_time') {
                     // Undo what this save created; the undo's own errors are read too
                     const undo = async (recurrenceId?: string) => {
-                        const { error: delAppErr } = await supabase.from('agendamentos').delete().eq('id', newApp.id)
-                        const delRecErr = recurrenceId
-                            ? (await supabase.from('recorrencias').delete().eq('id', recurrenceId)).error
-                            : null
-                        if (delAppErr || delRecErr) {
+                        // .select('id') so that 0 rows removed (RLS) counts as a failed undo
+                        const { data: delApp, error: delAppErr } = await supabase
+                            .from('agendamentos').delete().eq('id', newApp.id).select('id')
+                        let delRecErr: unknown = null
+                        if (recurrenceId) {
+                            const { data: delRec, error } = await supabase
+                                .from('recorrencias').delete().eq('id', recurrenceId).select('id')
+                            delRecErr = error ?? (delRec?.length ? null : new Error('recorrencia not removed'))
+                        }
+                        if (delAppErr || !delApp?.length || delRecErr) {
                             console.error('Undo of recurring save failed', delAppErr, delRecErr)
-                            toast.error('Falha ao desfazer o agendamento parcial; confira a agenda')
+                            toast.error(agendaT.undoFailed)
                         }
                     }
 
@@ -427,6 +441,7 @@ export function useAppointmentForm({
         duracaoTotal,
         calculateEndTime,
         isLoading,
-        isSaving
+        isSaving,
+        visitReady
     }
 }

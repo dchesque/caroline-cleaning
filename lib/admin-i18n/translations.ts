@@ -248,6 +248,7 @@ export const translations = {
                 addons: 'Adicionais',
                 notes: 'Observações',
             },
+            undoFailed: 'Falha ao desfazer o agendamento parcial; confira a agenda',
         },
         leads: {
             title: 'Central de Leads',
@@ -1886,6 +1887,7 @@ export const translations = {
                 addons: 'Add-ons',
                 notes: 'Notes',
             },
+            undoFailed: 'Could not undo the partial appointment; please check the agenda',
         },
         leads: {
             title: 'Leads Hub',

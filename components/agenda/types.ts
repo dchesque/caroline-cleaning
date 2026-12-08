@@ -23,6 +23,8 @@ export interface AddonSelecionado {
     nome: string
     preco: number
     quantidade: number
+    /** Per-unit minutes frozen for this edit session; form state only, never written to the `addons` column */
+    minutos_adicionais?: number
 }
 
 export interface AppointmentFormData {
