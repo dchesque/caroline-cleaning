@@ -4,6 +4,7 @@ import type { HandlerResult, StateHandler } from '../types'
 import { parseConfirmation, parseIndex } from '../parsers'
 import { askAgain } from './ask-again'
 import { todayNY } from '@/lib/utils'
+import { notifyAdmins } from '@/lib/services/evolutionService'
 
 /** The chosen visit is not on the session's list: nothing is done to it, and the list is shown again in the same reply. */
 export const backToList: HandlerResult = {
@@ -212,6 +213,13 @@ export const handleCancelAppointment: StateHandler = async (message, context, se
   }
 
   if (result.status === 'cancelled') {
+    // The owners hear of it now, not at the customer's door. Only a visit cancelled in this turn gets here
+    // (a repeated "yes" is not_found), so it is one alert. Never awaited, never throws.
+    void notifyAdmins('appointmentCancelled', {
+      name: context.cliente_nome, phone: context.cliente_telefone, service: appointment.service_type,
+      date: appointment.date, time: appointment.time, source: 'Carol (chat)',
+    })
+
     const response = await llm.generate('cancel_success', {
       date: appointment.date,
       time: appointment.time,

@@ -10,12 +10,14 @@
 
 import { REPLIES } from '@/lib/ai/replies'
 import { fireServerConversion } from '@/lib/tracking/server'
+import { notifyAdmins } from '@/lib/services/evolutionService'
 import { handleCreateBooking, handleConfirmSummary, handleUpdatePreference } from '../handlers/booking'
 import { handleCreateLead } from '../handlers/customer'
 import { buildMockLlm, buildMockServices, confirmPhoneWithCode, makeContext, startConversation } from './helpers'
 
 jest.mock('@/lib/utils', () => ({ ...jest.requireActual('@/lib/utils'), todayNY: () => '2026-12-07' })) // a Monday
 jest.mock('@/lib/ai/coverage', () => ({ getServiceAreaCities: async () => ({ nc: ['Charlotte'], sc: ['Fort Mill'] }) }))
+jest.mock('@/lib/services/evolutionService', () => ({ notifyAdmins: jest.fn(async () => undefined) }))
 jest.mock('@/lib/tracking/server', () => ({
   fireServerConversion: jest.fn((input: { eventName: string; userData?: unknown; customData?: unknown }) => ({
     eventId: 'evt-1', eventName: input.eventName, userData: input.userData, customData: input.customData,
@@ -23,6 +25,7 @@ jest.mock('@/lib/tracking/server', () => ({
 }))
 
 const conversion = fireServerConversion as jest.Mock
+const alert = notifyAdmins as jest.Mock
 const ADDRESS = '123 Main St, Fort Mill, SC 29708'
 const SUMMARY =
 `Here's what I have, John:
@@ -61,7 +64,10 @@ async function toSummary(say: (message: string) => Promise<string>): Promise<str
   return say('2pm')
 }
 
-beforeEach(() => conversion.mockClear())
+beforeEach(() => {
+  conversion.mockClear()
+  alert.mockClear()
+})
 
 describe('new customer books a visit', () => {
   it('the model conversation: nothing is written before the yes', async () => {
@@ -80,6 +86,10 @@ describe('new customer books a visit', () => {
     expect(services.checkZipCoverage).toHaveBeenCalledWith('29708')
     expect(services.createLead).toHaveBeenCalledWith(expect.objectContaining({ name: 'John Smith', phone: '7045551234', zip_code: '29708' }))
     expect(context().cliente_id).toBe('client-001')
+    // The owners hear of the new lead as soon as its row exists, even if the customer stops here
+    expect(alert).toHaveBeenCalledTimes(1)
+    expect(alert).toHaveBeenCalledWith('newLead', expect.objectContaining({ name: 'John Smith', phone: '7045551234' }))
+    alert.mockClear()
     expect(await say('regular cleaning')).toBe(REPLIES.ask_date({}))
     expect(await say('december 14')).toBe('On Monday, December 14 I have these times open: 10:00 AM, 2:00 PM, 4:00 PM. Which one works for you?')
     expect(services.getAvailableSlots).toHaveBeenCalledWith('2026-12-14', 120)
@@ -89,6 +99,7 @@ describe('new customer books a visit', () => {
     expect(reply).toContain("Here's what I have, John:")
     expect(context().state).toBe('CONFIRM_SUMMARY')
     expect(services.createAppointment).not.toHaveBeenCalled() // the summary does not write
+    expect(alert).not.toHaveBeenCalled() // and alerts nobody
     expect(conversion).not.toHaveBeenCalledWith(expect.objectContaining({ eventName: 'Schedule' }))
     conversion.mockClear() // the Lead event of CREATE_LEAD
 
@@ -109,6 +120,10 @@ describe('new customer books a visit', () => {
     }))
     expect(reply).toBe(REPLIES.ask_preference({}))
     expect(context()).toMatchObject({ state: 'COLLECT_PREFERENCE', booking_id: 'appt-001' })
+    expect(alert).toHaveBeenCalledTimes(1)
+    expect(alert).toHaveBeenCalledWith('newAppointment', expect.objectContaining({
+      name: 'John Smith', phone: '7045551234', service: 'regular', date: '2026-12-14', time: '14:00', address: ADDRESS,
+    }))
 
     reply = await say('whatsapp')
     expect(reply).toBe("You're all set, John! Your cleaning is booked for Monday, December 14 at 2:00 PM. We'll send you a reminder before the visit.")
@@ -117,6 +132,7 @@ describe('new customer books a visit', () => {
     expect(context().state).toBe('DONE')
     expect(services.createAppointment).toHaveBeenCalledTimes(1)
     expect(conversion).toHaveBeenCalledTimes(1)
+    expect(alert).toHaveBeenCalledTimes(1) // one alert per visit: the preference step sends none
     expect(services.cancelAppointment).not.toHaveBeenCalled()
     expect(llm.classifyIntent).not.toHaveBeenCalled() // every yes/no here was read by code
   })
@@ -215,6 +231,7 @@ describe('new customer books a visit', () => {
     expect(await say('yes')).toBe(REPLIES.ask_preference_again({}))
     expect(services.createAppointment).toHaveBeenCalledTimes(1)
     expect(conversion.mock.calls.filter(([c]) => c.eventName === 'Schedule')).toHaveLength(1)
+    expect(alert.mock.calls.filter(([event]) => event === 'newAppointment')).toHaveLength(1)
     expect(context()).toMatchObject({ state: 'COLLECT_PREFERENCE', booking_id: 'appt-001' })
   })
 
@@ -226,6 +243,7 @@ describe('new customer books a visit', () => {
     expect(await say('yes')).toBe(REPLIES.booking_limit({}))
     expect(context()).toMatchObject({ state: 'ASK_CALLBACK_TIME', booking_id: null })
     expect(conversion).not.toHaveBeenCalledWith(expect.objectContaining({ eventName: 'Schedule' }))
+    expect(alert).not.toHaveBeenCalledWith('newAppointment', expect.anything()) // no visit, no alert
     expect(await say('yes please')).toBe(REPLIES.ask_callback_time({}))
   })
 
@@ -343,6 +361,25 @@ describe('booking handlers: guards', () => {
     expect(services.createAppointment).not.toHaveBeenCalled()
     expect(conversion).not.toHaveBeenCalled()
     expect(r).toMatchObject({ nextState: 'COLLECT_PREFERENCE', response: REPLIES.ask_preference({}) })
+  })
+
+  it('a visit that was already there (the same request again) is not a new visit: the owners are not told twice', async () => {
+    const services = buildMockServices()
+    services.createAppointment.mockResolvedValue({ status: 'created', appointment_id: 'appt-001', already_booked: true })
+    const r = await handleCreateBooking('', booked(), services, buildMockLlm())
+    expect(r.contextUpdates).toMatchObject({ booking_id: 'appt-001', booking_confirmed: true })
+    expect(alert).not.toHaveBeenCalled()
+  })
+
+  it('the alert carries the name and address on file, as the service returns them', async () => {
+    const services = buildMockServices()
+    services.createAppointment.mockResolvedValue({
+      status: 'created', appointment_id: 'appt-001',
+      details: { client_name: 'John A. Smith', service: 'regular', date: '2026-12-14', time: '14:00', duration: 120, address: '9 File Rd, Fort Mill, SC 29708' },
+    })
+    await handleCreateBooking('', booked(), services, buildMockLlm())
+    expect(alert).toHaveBeenCalledTimes(1)
+    expect(alert).toHaveBeenCalledWith('newAppointment', expect.objectContaining({ name: 'John A. Smith', address: '9 File Rd, Fort Mill, SC 29708' }))
   })
 
   it('CREATE_BOOKING reached by a new message (the last try failed) shows the summary again instead of booking', async () => {
@@ -585,6 +622,7 @@ describe('returning customer whose address is not on file (or is wrong)', () => 
     expect(r).toMatchObject({ nextState: 'NEW_CUSTOMER_ADDRESS', response: REPLIES.need_address({}) })
     expect(r.contextUpdates).toMatchObject({ cliente_endereco: null, cliente_zip: null })
     expect(conversion).not.toHaveBeenCalled()
+    expect(alert).not.toHaveBeenCalled() // a client that already existed is not a new lead
   })
 
   it('a brand-new client: the address went in with the lead, no second write', async () => {

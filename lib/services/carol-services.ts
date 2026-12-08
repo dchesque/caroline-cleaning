@@ -166,6 +166,8 @@ export interface AppointmentResult {
     /** `limit`: 3 future visits already, or 3 bookings in the last hour from this IP. Only `created` wrote a visit. */
     status: 'created' | 'conflict' | 'missing_address' | 'limit' | 'error'
     appointment_id?: string
+    /** On `created`: this client already held this visit and nothing was written now. Not a new visit to announce. */
+    already_booked?: true
     /** On `conflict`: the times still open that day ('HH:MM'), straight from get_available_slots. */
     available_times?: string[]
     details?: {
@@ -870,6 +872,7 @@ export class CarolServices {
             return {
                 status: 'created',
                 appointment_id: own[0].id,
+                already_booked: true,
                 details: {
                     client_name: client.nome,
                     service: params.service_type,

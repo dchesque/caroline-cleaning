@@ -4,11 +4,13 @@
 import { REPLIES } from '@/lib/ai/replies'
 import { logger } from '@/lib/logger'
 import { fireServerConversion } from '@/lib/tracking/server'
+import { notifyAdmins } from '@/lib/services/evolutionService'
 import { buildMockLlm, buildMockServices, confirmPhoneWithCode, makeContext, SMS_CODE, startConversation } from './helpers'
 import type { CarolState, SessionContext } from '../types'
 
 jest.mock('@/lib/utils', () => ({ ...jest.requireActual('@/lib/utils'), todayNY: () => '2026-12-07' })) // a Monday
 jest.mock('@/lib/ai/coverage', () => ({ getServiceAreaCities: async () => ({ nc: ['Charlotte'], sc: ['Fort Mill'] }) }))
+jest.mock('@/lib/services/evolutionService', () => ({ notifyAdmins: jest.fn(async () => undefined) }))
 jest.mock('@/lib/tracking/server', () => ({
   fireServerConversion: jest.fn((input: { eventName: string; userData?: unknown; customData?: unknown }) => ({
     eventId: 'evt-1', eventName: input.eventName, userData: input.userData, customData: input.customData,
@@ -16,6 +18,8 @@ jest.mock('@/lib/tracking/server', () => ({
 }))
 
 const conversion = fireServerConversion as jest.Mock
+const alert = notifyAdmins as jest.Mock
+beforeEach(() => alert.mockClear())
 const OLD_ADDRESS = '1 Old Rd, Fort Mill, SC 29708'
 const NEW_ADDRESS = '55 Oak St, Fort Mill, SC 29708'
 const VISIT = { id: 'appt-1', date: '2026-12-14', time: '14:00', end_time: '16:00', status: 'agendado', service_type: 'visit' }
@@ -725,6 +729,9 @@ describe('an address that was never saved does not stay in the session', () => {
     expect(lead.address ?? null).toBeNull() // createAppointment refuses a client with no address on file
     expect(lead.notes).toContain(UNCOVERED) // the team still sees where the request came from
     expect(context()).toMatchObject({ state: 'DONE', cliente_endereco: null, cliente_zip: null })
+    // The owners are told of the waitlist lead once, and that it is outside the area
+    expect(alert).toHaveBeenCalledTimes(1)
+    expect(alert).toHaveBeenCalledWith('newLead', expect.objectContaining({ name: 'John Smith', phone: '7045551234', source: expect.stringMatching(/fora da área/) }))
   })
 
   it('the area check fails: the address is asked again and not kept', async () => {

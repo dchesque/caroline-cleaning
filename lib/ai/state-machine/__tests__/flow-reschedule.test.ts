@@ -95,7 +95,11 @@ describe('returning customer reschedules a visit', () => {
     expect(services.createAppointment.mock.invocationCallOrder[0]).toBeLessThan(services.cancelAppointment.mock.invocationCallOrder[0])
     expect(context()).toMatchObject({ state: 'COLLECT_PREFERENCE', booking_id: 'appt-new', reschedule_from_id: null })
     expect(logger.error).not.toHaveBeenCalled()
-    expect(notifyAdmins).not.toHaveBeenCalled()
+    // One alert for the move (not "new visit" plus "cancelled"), with the old and the new day and time
+    expect(notifyAdmins).toHaveBeenCalledTimes(1)
+    expect(notifyAdmins).toHaveBeenCalledWith('appointmentRescheduled', expect.objectContaining({
+      name: 'Jane Doe', phone: '7045559876', service: 'regular', old_date: '2026-12-14', old_time: '14:00', ...NEW_VISIT,
+    }))
 
     expect(await say('sms')).toBe(REPLIES.done_booking({ name: 'Jane Doe', ...NEW_VISIT }))
     expect(services.cancelAppointment).toHaveBeenCalledTimes(1)
@@ -242,8 +246,10 @@ describe('returning customer reschedules a visit', () => {
     expect(logger.error).toHaveBeenCalledTimes(1)
     expect((logger.error as jest.Mock).mock.calls[0][1]).toEqual({ appointmentId: 'appt-new', rescheduleFromId: 'appt-1', status })
     // "our team will take care of that": the team is told, with the two ids and nothing else
-    expect(notifyAdmins).toHaveBeenCalledTimes(1)
     expect(notifyAdmins).toHaveBeenCalledWith('rescheduleOldVisitKept', { new_id: 'appt-new', old_id: 'appt-1' })
+    // and the new visit is a new visit in the schedule: it is not announced as a move
+    expect(notifyAdmins).toHaveBeenCalledWith('newAppointment', expect.objectContaining(NEW_VISIT))
+    expect(notifyAdmins).toHaveBeenCalledTimes(2)
   })
 
   it('ignores an appointment id that is not in the session list', async () => {
@@ -275,12 +281,13 @@ describe('CREATE_BOOKING on a reschedule: guards', () => {
 
   it('the "new" visit is the old one itself (same day and time asked again): it is not cancelled', async () => {
     const services = buildMockServices()
-    services.createAppointment.mockResolvedValue({ status: 'created', appointment_id: 'appt-1' })
+    services.createAppointment.mockResolvedValue({ status: 'created', appointment_id: 'appt-1', already_booked: true })
     const r = await handleCreateBooking('', atYes(), services, buildMockLlm())
 
     expect(services.cancelAppointment).not.toHaveBeenCalled()
     expect(r).toMatchObject({ nextState: 'COLLECT_PREFERENCE', response: REPLIES.ask_preference({}) })
     expect(r.contextUpdates).toMatchObject({ booking_id: 'appt-1', reschedule_from_id: null })
+    expect(notifyAdmins).not.toHaveBeenCalled() // nothing was written and nothing moved
   })
 
   it('a booking that is not a reschedule cancels nothing', async () => {

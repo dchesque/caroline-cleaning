@@ -9,6 +9,8 @@ export type EvolutionEventType =
     | 'newLead'
     | 'newAppointment'
     | 'appointmentConfirmed'
+    | 'appointmentCancelled'
+    | 'appointmentRescheduled'
     | 'paymentReceived'
     | 'lowRating'
     | 'rescheduleOldVisitKept'
@@ -38,7 +40,27 @@ const TEMPLATES: Record<EvolutionEventType, (d: Record<string, unknown>) => stri
         `*Data:* ${d.date || 'N/A'}\n` +
         `*Hora:* ${d.time || 'N/A'}\n` +
         (d.phone ? `*Telefone:* ${d.phone}\n` : '') +
-        (d.address ? `*Endereço:* ${d.address}\n` : ''),
+        (d.address ? `*Endereço:* ${d.address}\n` : '') +
+        (d.source ? `*Origem:* ${d.source}\n` : ''),
+
+    appointmentCancelled: (d) =>
+        `❌ *Agendamento Cancelado pelo cliente!*\n\n` +
+        `*Cliente:* ${d.name || 'N/A'}\n` +
+        `*Serviço:* ${d.service || 'N/A'}\n` +
+        `*Data:* ${d.date || 'N/A'}\n` +
+        `*Hora:* ${d.time || 'N/A'}\n` +
+        (d.phone ? `*Telefone:* ${d.phone}\n` : '') +
+        (d.source ? `*Origem:* ${d.source}\n` : ''),
+
+    appointmentRescheduled: (d) =>
+        `🔁 *Agendamento Remarcado pelo cliente!*\n\n` +
+        `*Cliente:* ${d.name || 'N/A'}\n` +
+        `*Serviço:* ${d.service || 'N/A'}\n` +
+        `*De:* ${d.old_date || 'N/A'} ${d.old_time || ''}\n` +
+        `*Para:* ${d.date || 'N/A'} ${d.time || ''}\n` +
+        (d.phone ? `*Telefone:* ${d.phone}\n` : '') +
+        (d.address ? `*Endereço:* ${d.address}\n` : '') +
+        (d.source ? `*Origem:* ${d.source}\n` : ''),
 
     appointmentConfirmed: (d) =>
         `✅ *Agendamento Confirmado!*\n\n` +
@@ -74,6 +96,8 @@ const PREF_KEY: Record<EvolutionEventType, string> = {
     newLead:              'newLead',
     newAppointment:       'newAppointment',
     appointmentConfirmed: 'newAppointment', // no separate pref for confirmations
+    appointmentCancelled: 'newAppointment', // whoever follows the schedule follows what leaves it
+    appointmentRescheduled: 'newAppointment',
     paymentReceived:      'paymentReceived',
     lowRating:            'lowRating',
     rescheduleOldVisitKept: 'newAppointment', // quem recebe os agendamentos recebe este aviso

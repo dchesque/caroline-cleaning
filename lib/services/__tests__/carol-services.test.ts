@@ -225,7 +225,8 @@ describe('createAppointment', () => {
 
     it('the same request again is that visit: created with its id, no second row', async () => {
       const { inserts } = db({ ...taken, rows: [orphan()] })
-      expect(await book()).toMatchObject({ status: 'created', appointment_id: 'orphan', details: { date: PARAMS.date, time: '14:00' } })
+      // already_booked: the caller must not announce it as a new visit
+      expect(await book()).toMatchObject({ status: 'created', appointment_id: 'orphan', already_booked: true, details: { date: PARAMS.date, time: '14:00' } })
       expect(inserts()).toHaveLength(0)
     })
 

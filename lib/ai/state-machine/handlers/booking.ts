@@ -659,6 +659,8 @@ export const handleCreateBooking: StateHandler = async (message, context, servic
   // A reschedule: the new visit exists, so the old one goes now, and only now. If that fails the new visit stays
   // (never undone) and the reply says so. The service booking the old visit itself again is not a move: nothing to cancel.
   let moved = ''
+  // The old visit, once it is really cancelled: the owners then read one "moved" alert, not a new visit
+  let replaced: { date: string; time: string } | null = null
   const oldId = context.reschedule_from_id
   if (oldId && oldId !== result.appointment_id) {
     // Only a visit from the session's own list, and the service cancels it only as a visit of this client
@@ -672,6 +674,7 @@ export const handleCreateBooking: StateHandler = async (message, context, servic
       }
     }
     if (old && status === 'cancelled') {
+      replaced = old
       moved = await llm.generate('reschedule_done', { old_date: old.date, old_time: old.time, date: visit.date, time: visit.time })
     } else {
       logger.error('[reschedule] new visit booked, old visit not cancelled', {
@@ -681,6 +684,21 @@ export const handleCreateBooking: StateHandler = async (message, context, servic
       void notifyAdmins('rescheduleOldVisitKept', { new_id: result.appointment_id, old_id: oldId })
       moved = await llm.generate('reschedule_old_kept', { date: visit.date, time: visit.time })
     }
+  }
+
+  // One WhatsApp alert to the owners per visit written. A visit this client already held (the same request
+  // again after a turn that failed) was announced when it was written. Never awaited, never throws.
+  if (!result.already_booked) {
+    void notifyAdmins(replaced ? 'appointmentRescheduled' : 'newAppointment', {
+      name: result.details?.client_name ?? context.cliente_nome,
+      phone: context.cliente_telefone,
+      service: visit.service,
+      date: visit.date,
+      time: visit.time,
+      address: result.details?.address ?? context.cliente_endereco,
+      source: 'Carol (chat)',
+      ...(replaced ? { old_date: replaced.date, old_time: replaced.time } : {}),
+    })
   }
 
   const askPreference = await llm.generate('ask_preference', {})

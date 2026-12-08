@@ -9,6 +9,7 @@ import { routeByIntent } from './guardrail'
 import { savePendingLeadInfo } from './faq'
 import { fireServerConversion } from '@/lib/tracking/server'
 import { getServiceAreaCities } from '../../coverage'
+import { notifyAdmins } from '@/lib/services/evolutionService'
 
 /**
  * NEW_CUSTOMER_NAME: Extract the customer's name from their message.
@@ -275,6 +276,11 @@ export const handleZipNotCovered: StateHandler = async (_message, context, servi
       })
       // A row this chat created is this session's own client; an account that already existed is not opened here
       if (lead.status === 'created' && lead.client_id) {
+        // One alert per row created (a number that already has a row is `existing`). Never awaited, never throws.
+        void notifyAdmins('newLead', {
+          name: lead.client_name ?? context.cliente_nome, phone: context.cliente_telefone,
+          source: `Carol (chat) — fora da área de atendimento${context.cliente_zip ? ` (ZIP ${context.cliente_zip})` : ''}`,
+        })
         contextUpdates.cliente_id = lead.client_id
         contextUpdates.pending_conversion = leadConversion(context)
         // Pet or allergy info given before there was a row to write it to
@@ -365,7 +371,14 @@ export const handleCreateLead: StateHandler = async (_message, context, services
 
   const contextUpdates: Partial<SessionContext> = { cliente_id: clientId }
   // One Lead conversion per lead created. A client that already existed (its address was just saved) is not a new lead.
-  if (result.status === 'created') contextUpdates.pending_conversion = leadConversion(context)
+  if (result.status === 'created') {
+    contextUpdates.pending_conversion = leadConversion(context)
+    // The owners hear of the lead now, even if the customer stops before booking. Never awaited, never throws.
+    void notifyAdmins('newLead', {
+      name: result.client_name ?? context.cliente_nome, phone: context.cliente_telefone,
+      service: context.service_type, source: 'Carol (chat)',
+    })
+  }
 
   // Pet or allergy info given before there was a row to write it to
   if (clientId && context.pending_lead_info) {
