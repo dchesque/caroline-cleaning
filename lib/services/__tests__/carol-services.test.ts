@@ -549,6 +549,63 @@ describe('createLead', () => {
   })
 })
 
+describe('a phone that is on more than one client row', () => {
+  const LEAD = { name: 'John Smith', phone: '7045551234', address: '9 Oak Ave, Charlotte, NC 28202', zip_code: '28202' }
+  const older = { ...CLIENT, id: 'c-old', created_at: '2024-03-01T10:00:00Z' }
+  const newer = { ...CLIENT, id: 'c-new', created_at: '2026-03-01T10:00:00Z' }
+  const PG = { code: '57014', message: 'canceling statement: John Smith 7045551234' }
+  const errors = () => JSON.stringify((logger.error as jest.Mock).mock.calls)
+
+  it.each([[[older, newer]], [[newer, older]]])('findCustomerByPhone finds the newest row, never "not found"', async clients => {
+    db({ clients })
+    expect(await new CarolServices().findCustomerByPhone('7045551234')).toMatchObject({ found: true, client_id: 'c-new' })
+  })
+
+  it('a deleted row is not the customer; with only deleted rows the phone is free', async () => {
+    db({ clients: [{ ...newer, deleted_at: '2026-04-01T00:00:00Z' }, older] })
+    expect(await new CarolServices().findCustomerByPhone('7045551234')).toMatchObject({ found: true, client_id: 'c-old' })
+    db({ clients: [{ ...newer, deleted_at: '2026-04-01T00:00:00Z' }] })
+    expect(await new CarolServices().findCustomerByPhone('7045551234')).toEqual({ found: false })
+  })
+
+  it('a phone stored as it was typed is still found', async () => {
+    db({ clients: [{ ...older, telefone: '(704) 555-1234' }] })
+    expect(await new CarolServices().findCustomerByPhone('(704) 555-1234')).toMatchObject({ found: true, client_id: 'c-old' })
+  })
+
+  it('another phone is not found', async () => {
+    db({ clients: [older, newer] })
+    expect(await new CarolServices().findCustomerByPhone('7045550000')).toEqual({ found: false })
+  })
+
+  it('a lookup that fails throws: the number is never taken for a new customer', async () => {
+    db({ readError: PG })
+    await expect(new CarolServices().findCustomerByPhone('7045551234')).rejects.toThrow(/^findCustomerByPhone failed$/)
+    expect(errors()).toContain('57014')
+    expect(errors()).not.toMatch(/John|7045551234|canceling/)
+  })
+
+  it('the visits of a found customer cannot be read: it throws, never "no visits ahead"', async () => {
+    db({ clients: [older], errors: { own: PG } })
+    await expect(new CarolServices().findCustomerByPhone('7045551234')).rejects.toThrow(/^findCustomerByPhone failed$/)
+    expect(errors()).not.toMatch(/John|7045551234|canceling/)
+  })
+
+  it('createLead: the newest row is the existing client, and no third row is written', async () => {
+    const { queries } = db({ clients: [older, newer] })
+    expect(await new CarolServices().createLead(LEAD)).toMatchObject({ status: 'existing', client_id: 'c-new' })
+    expect(queries.some(q => q.op === 'insert')).toBe(false)
+  })
+
+  it('createLead: the phone check fails: error, and no row is written on a guess', async () => {
+    const { queries } = db({ readError: PG })
+    expect((await new CarolServices().createLead(LEAD)).status).toBe('error')
+    expect(queries.some(q => q.op === 'insert')).toBe(false)
+    expect(errors()).toContain('57014')
+    expect(errors()).not.toMatch(/John|7045551234|canceling/)
+  })
+})
+
 describe('logs carry ids and error codes only', () => {
   const PG = { code: '57014', message: 'canceling statement: John Smith', details: 'Failing row contains (John Smith, 7045551234, 9 Oak Ave, 28202)' }
   const logged = () => JSON.stringify((['debug', 'info', 'warn', 'error'] as const).flatMap(m => (logger[m] as jest.Mock).mock.calls))

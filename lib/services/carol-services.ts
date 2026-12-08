@@ -332,11 +332,8 @@ export class CarolServices {
         const normalizedPhone = phone.replace(/\D/g, '')
         logger.debug('findCustomerByPhone')
 
-        // Try exact match first, then fallback to digits-only match
-        let data: any = null
-        let error: any = null
-
-        const exactResult = await this.supabase
+        // `telefone` is not unique: the newest row that is not deleted. Two rows are never an error, and never "not found".
+        const byPhone = (value: string) => this.supabase
             .from('clientes')
             .select(`
                 id, nome, telefone, email, status,
@@ -344,36 +341,28 @@ export class CarolServices {
                 tem_pets, pets_detalhes, notas, canal_preferencia,
                 data_primeiro_servico
             `)
-            .eq('telefone', normalizedPhone)
-            .single()
-
-        data = exactResult.data
-        error = exactResult.error
-
-        // If not found with normalized, try original format
-        if ((error || !data) && normalizedPhone !== phone) {
-            const fallbackResult = await this.supabase
-                .from('clientes')
-                .select(`
-                    id, nome, telefone, email, status,
-                    endereco_completo, cidade, estado, zip_code,
-                    tem_pets, pets_detalhes, notas, canal_preferencia,
-                    data_primeiro_servico
-                `)
-                .eq('telefone', phone)
-                .single()
-
-            data = fallbackResult.data
-            error = fallbackResult.error
+            .eq('telefone', value)
+            .is('deleted_at', null)
+            .order('created_at', { ascending: false })
+            .limit(1)
+        // A read that failed is not "no such customer": the number must not be taken for a new one
+        const failed = (code: unknown): never => {
+            logger.error('findCustomerByPhone error', { code })
+            throw new Error('findCustomerByPhone failed')
         }
 
-        if (error || !data) {
+        // Digits only first, then the format as it was given
+        let found = await byPhone(normalizedPhone)
+        if (!found.error && !found.data?.[0] && normalizedPhone !== phone) found = await byPhone(phone)
+        if (found.error) failed(found.error.code)
+        const data: any = found.data?.[0]
+        if (!data) {
             return { found: false }
         }
 
         // Buscar agendamentos futuros
         const todayStr = getTodayStr()
-        const { data: appointments } = await this.supabase
+        const { data: appointments, error: appointmentsError } = await this.supabase
             .from('agendamentos')
             .select('id, data, horario_inicio, horario_fim_estimado, status, tipo')
             .eq('cliente_id', data.id)
@@ -381,6 +370,7 @@ export class CarolServices {
             .gte('data', todayStr)
             .order('data', { ascending: true })
             .limit(5)
+        if (appointmentsError) failed(appointmentsError.code)
 
         return {
             found: true,
@@ -675,12 +665,21 @@ export class CarolServices {
 
         // Verificar se já existe
         if (params.phone) {
-            const { data: existing } = await this.supabase
+            // The same row findCustomerByPhone finds: the newest one that is not deleted
+            const { data: rows, error: lookupError } = await this.supabase
                 .from('clientes')
                 .select('id, nome, status')
                 .eq('telefone', params.phone)
-                .single()
+                .is('deleted_at', null)
+                .order('created_at', { ascending: false })
+                .limit(1)
 
+            // Not knowing whether the client exists writes no new row
+            if (lookupError) {
+                logger.error('createLead: phone lookup failed', { code: lookupError.code })
+                return { status: 'error', client_id: null, client_name: null, message: 'Lookup failed' }
+            }
+            const existing = rows?.[0]
             if (existing) {
                 return {
                     status: 'existing',

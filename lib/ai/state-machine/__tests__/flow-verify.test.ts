@@ -289,6 +289,32 @@ describe('an existing account opens only with the texted code', () => {
     expect(context()).toMatchObject({ state: 'VERIFY_PHONE', verify_attempts: 1, cliente_telefone: '7045551234' })
   })
 
+  it('a lookup that fails is not "no such customer": nobody is onboarded as new, and the next message looks again', async () => {
+    const { services, say, context } = setup()
+    services.findCustomerByPhone.mockRejectedValueOnce(new Error('findCustomerByPhone failed'))
+    const reply = await toCodeStep(say)
+    expect(reply).toBe(TECHNICAL_ISSUE)
+    expect(reply).not.toBe(REPLIES.ask_name({}))
+    expect(context()).toMatchObject({ state: 'LOOKUP_CUSTOMER', cliente_id: null, pending_cliente_id: null })
+    expect(services.createLead).not.toHaveBeenCalled()
+
+    expect(await say('hello?')).toBe(REPLIES.verify_code_sent({})) // the read works now: the account is found, the code texted
+    expect(context()).toMatchObject({ state: 'VERIFY_PHONE', pending_cliente_id: 'client-001' })
+  })
+
+  it('the account cannot be read after the right code: nothing is opened or closed, and the code works on the next try', async () => {
+    const { services, say, context } = setup()
+    await toCodeStep(say)
+    services.findCustomerByPhone.mockRejectedValueOnce(new Error('findCustomerByPhone failed'))
+    const reply = await say(SMS_CODE)
+    expect(reply).toBe(TECHNICAL_ISSUE)
+    expect(context()).toMatchObject({ state: 'VERIFY_PHONE', phone_verified: false, cliente_id: null, cliente_nome: null })
+    expect(context().verify_code_hash).toEqual(expect.any(String))
+
+    expect(await say(SMS_CODE)).toBe(REPLIES.greet_returning({ name: 'John Smith' }))
+    expect(context()).toMatchObject({ phone_verified: true, cliente_id: 'client-001' })
+  })
+
   it('the account changed hands between the code and the read: nothing is opened', async () => {
     const { services, say, context } = setup()
     await toCodeStep(say)

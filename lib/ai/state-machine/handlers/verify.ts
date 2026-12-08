@@ -136,7 +136,8 @@ export const handleVerifyPhone: StateHandler = async (message, context, services
   // The code is right: only now is the account read. It must still be the one the code was texted for.
   const result = await services.findCustomerByPhone(phone)
   if (!result.found || !result.customer || !result.client_id) {
-    // "not found" is also what the service answers when the read itself failed
+    // The account is gone since the code was texted. A read that fails throws instead: the engine answers its
+    // technical-problem reply and the step stays here, so the code can be typed again (the try was counted).
     logger.warn('[verify] account not readable after the right code', { sessionId })
     return offerCallBack(await llm.generate('verify_failed', {}))
   }
