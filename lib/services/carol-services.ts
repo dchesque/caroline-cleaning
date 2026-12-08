@@ -2,10 +2,23 @@
 // Service Layer unificado - toda lógica de negócio da Carol em funções diretas
 // Sem overhead de HTTP. Reutilizável pela State Machine e pelas API routes.
 
+import { randomInt } from 'crypto'
 import { createAdminClient } from '@/lib/supabase/server'
 import { logger } from '@/lib/logger'
-import { env } from '@/lib/env'
+import { checkRateLimit, isRateLimited, RATE_LIMITS, SMS_CODE_GLOBAL_KEY } from '@/lib/rate-limit'
+import { normalizeClock } from '@/lib/ai/state-machine/parsers'
+import { hashVerificationCode } from '@/lib/ai/state-machine/validators'
+import { sendSMS } from '@/lib/twilio'
+import { getServiceAreaCities } from '@/lib/ai/coverage'
+import { formatTime12 } from '@/lib/ai/replies'
+import { formatPhoneUS, normalizePhone } from '@/lib/formatters'
 import type { CarolState } from '@/lib/ai/state-machine/types'
+
+/** A customer with this many visits ahead (not cancelled) books the next one with a person, not in chat. */
+const MAX_FUTURE_VISITS = 3
+
+/** How long a texted verification code can be typed back. */
+const VERIFY_CODE_TTL_MS = 10 * 60_000
 
 // ═══════════════════════════════════════════
 // TYPES
@@ -49,6 +62,8 @@ export interface ClientHistoryResult {
         time: string
         status: string
         value: number | null
+        duration_minutes?: number | null
+        addons?: AddonInfo[] | null
     }>
     total_appointments: number
     total_spent: number
@@ -83,29 +98,14 @@ export interface ZipCoverageResult {
     additional_fee: number
 }
 
-export interface ServiceInfo {
-    code: string
-    name: string
-    duration_minutes: number
-    price_multiplier: number
-}
-
-export interface SystemConfig {
-    services: ServiceInfo[]
-    operating_start: string
-    operating_end: string
-    default_duration: number
-}
-
-export interface BusinessInfo {
+/** What the admin stored about the business. A value that is not stored is '' or [] — never a made-up default. */
+export interface BusinessFacts {
     name: string
     phone: string
     email: string
-    hours: {
-        start: string
-        end: string
-        days: string[]
-    }
+    hours: string
+    cities: string[]
+    faq: { question: string; answer: string }[]
 }
 
 export interface CreateLeadParams {
@@ -130,7 +130,8 @@ export interface UpdateLeadParams {
 }
 
 export interface UpdateResult {
-    status: 'updated' | 'not_found' | 'error'
+    /** `no_changes`: the client exists and no value given could be written. Only `updated` wrote something. */
+    status: 'updated' | 'no_changes' | 'not_found' | 'error'
     client_id: string | null
     updated_fields: string[]
     message?: string
@@ -153,11 +154,18 @@ export interface CreateAppointmentParams {
     notes?: string | null
     addons?: AddonInfo[]
     equipe_id?: string | null
+    /** The customer's IP, for the per-IP booking limit. Missing (or 'unknown'): that limit is skipped. */
+    client_ip?: string | null
+    /** A reschedule: the visit this one replaces. It is cancelled after the booking, so it is left out of the limit of 3. */
+    reschedule_from_id?: string | null
 }
 
 export interface AppointmentResult {
-    status: 'created' | 'conflict' | 'missing_address' | 'error'
+    /** `limit`: 3 future visits already, or 3 bookings in the last hour from this IP. Only `created` wrote a visit. */
+    status: 'created' | 'conflict' | 'missing_address' | 'limit' | 'error'
     appointment_id?: string
+    /** On `conflict`: the times still open that day ('HH:MM'), straight from get_available_slots. */
+    available_times?: string[]
     details?: {
         client_name: string
         service: string
@@ -166,14 +174,23 @@ export interface AppointmentResult {
         duration: number
         address: string | null
     }
-    message: string
-    suggested_times?: string[]
 }
 
+/** `not_found`: no upcoming visit with that id belongs to that client. Nothing was changed. */
 export interface CancelResult {
-    status: 'cancelled' | 'error'
-    appointment_id: string
-    message: string
+    status: 'cancelled' | 'not_found'
+}
+
+/** A visit as the session lists it: what findCustomerByPhone and getClientHistory both return. */
+export interface SessionAppointment {
+    id: string
+    date: string
+    time: string
+    status: string
+    service_type: string
+    /** What a move keeps. Only getClientHistory fills them. */
+    duration_minutes?: number | null
+    addons?: AddonInfo[] | null
 }
 
 export interface CallbackParams {
@@ -193,13 +210,31 @@ export interface SessionContext {
     state: CarolState
     previousState: CarolState | null
     language?: never
+    /** Set by the engine on every turn: handlers do not receive the session id any other way. */
+    session_id?: string
     cliente_id: string | null
     cliente_nome: string | null
     cliente_telefone: string | null
+    /** An address is here only when it is saved on the client row or, before the lead exists, passed the area check. */
     cliente_endereco: string | null
     cliente_zip: string | null
+    /** An address given without its ZIP, kept only while Carol asks for the ZIP. */
+    address_awaiting_zip?: string | null
     cliente_email: string | null
     is_returning: boolean
+    /**
+     * The phone belongs to this existing account, not opened yet: until `phone_verified`, nothing of it
+     * (`cliente_id`, name, address, visits) is in the context and the engine keeps every account state closed.
+     */
+    pending_cliente_id: string | null
+    /** sha256(code + session id) of the texted code, and when it stops being accepted. Never logged, never sent to the browser. */
+    verify_code_hash: string | null
+    verify_expires_at: string | null
+    /** Wrong codes since the last code was texted. */
+    verify_attempts: number
+    /** Codes texted in this session. */
+    verify_sends: number
+    phone_verified: boolean
     service_type: string | null
     selected_addons: AddonInfo[] | null
     selected_date: string | null
@@ -207,7 +242,9 @@ export interface SessionContext {
     duration_minutes: number | null
     available_slots: SlotInfo[] | null
     target_appointment_id: string | null
-    appointments: any[] | null
+    /** A reschedule in progress: the visit to cancel once the new one is booked. Never cancelled before that. */
+    reschedule_from_id: string | null
+    appointments: SessionAppointment[] | null
     booking_confirmed: boolean
     booking_id: string | null
     canal_preferencia: 'sms' | 'whatsapp' | null
@@ -215,10 +252,18 @@ export interface SessionContext {
     last_error: string | null
     pets_info: string | null
     allergy_info: string | null
+    /** Pet / allergy info given when the session had no client row to write it to: written when the lead is created. */
+    pending_lead_info?: { pets?: string; allergy?: string } | null
     // Intent routing
     intent_flow: 'cancel' | 'reschedule' | null
     intent_retry_count: number
     faq_question: string | null
+    /** The last reply asked "Would you like a call back?"; the next message answers it */
+    callback_offered?: boolean
+    /** The last reply asked "Want me to schedule it?"; the next message answers it */
+    schedule_offered?: boolean
+    /** A call back asked for when the session had no phone: recorded as soon as a phone is confirmed, then cleared. */
+    pending_callback?: { preferred_time: string } | null
     update_request: string | null
     // Internal counters (prefixed _ to distinguish from user-facing fields)
     _callback_retries: number
@@ -285,13 +330,10 @@ export class CarolServices {
     async findCustomerByPhone(phone: string): Promise<CustomerResult> {
         // Normalize to digits-only for consistent matching
         const normalizedPhone = phone.replace(/\D/g, '')
-        logger.debug('findCustomerByPhone', { phone, normalizedPhone })
+        logger.debug('findCustomerByPhone')
 
-        // Try exact match first, then fallback to digits-only match
-        let data: any = null
-        let error: any = null
-
-        const exactResult = await this.supabase
+        // `telefone` is not unique: the newest row that is not deleted. Two rows are never an error, and never "not found".
+        const byPhone = (value: string) => this.supabase
             .from('clientes')
             .select(`
                 id, nome, telefone, email, status,
@@ -299,36 +341,28 @@ export class CarolServices {
                 tem_pets, pets_detalhes, notas, canal_preferencia,
                 data_primeiro_servico
             `)
-            .eq('telefone', normalizedPhone)
-            .single()
-
-        data = exactResult.data
-        error = exactResult.error
-
-        // If not found with normalized, try original format
-        if ((error || !data) && normalizedPhone !== phone) {
-            const fallbackResult = await this.supabase
-                .from('clientes')
-                .select(`
-                    id, nome, telefone, email, status,
-                    endereco_completo, cidade, estado, zip_code,
-                    tem_pets, pets_detalhes, notas, canal_preferencia,
-                    data_primeiro_servico
-                `)
-                .eq('telefone', phone)
-                .single()
-
-            data = fallbackResult.data
-            error = fallbackResult.error
+            .eq('telefone', value)
+            .is('deleted_at', null)
+            .order('created_at', { ascending: false })
+            .limit(1)
+        // A read that failed is not "no such customer": the number must not be taken for a new one
+        const failed = (code: unknown): never => {
+            logger.error('findCustomerByPhone error', { code })
+            throw new Error('findCustomerByPhone failed')
         }
 
-        if (error || !data) {
+        // Digits only first, then the format as it was given
+        let found = await byPhone(normalizedPhone)
+        if (!found.error && !found.data?.[0] && normalizedPhone !== phone) found = await byPhone(phone)
+        if (found.error) failed(found.error.code)
+        const data: any = found.data?.[0]
+        if (!data) {
             return { found: false }
         }
 
         // Buscar agendamentos futuros
         const todayStr = getTodayStr()
-        const { data: appointments } = await this.supabase
+        const { data: appointments, error: appointmentsError } = await this.supabase
             .from('agendamentos')
             .select('id, data, horario_inicio, horario_fim_estimado, status, tipo')
             .eq('cliente_id', data.id)
@@ -336,6 +370,7 @@ export class CarolServices {
             .gte('data', todayStr)
             .order('data', { ascending: true })
             .limit(5)
+        if (appointmentsError) failed(appointmentsError.code)
 
         return {
             found: true,
@@ -370,12 +405,22 @@ export class CarolServices {
     async getClientHistory(clientId: string, limit: number = 10): Promise<ClientHistoryResult> {
         logger.debug('getClientHistory', { clientId, limit })
 
-        const { data: appointments } = await this.supabase
+        // The visits that can still be cancelled or moved, the soonest first: the limit must not cut the next one
+        const { data: appointments, error } = await this.supabase
             .from('agendamentos')
-            .select('id, tipo, data, horario_inicio, status, valor')
+            .select('id, tipo, data, horario_inicio, status, valor, duracao_minutos, addons')
             .eq('cliente_id', clientId)
-            .order('data', { ascending: false })
+            .in('status', ['agendado', 'confirmado'])
+            .gte('data', getTodayStr())
+            .order('data', { ascending: true })
+            .order('horario_inicio', { ascending: true })
             .limit(limit)
+
+        // A read that failed is not "no visits"
+        if (error) {
+            logger.error('getClientHistory error', { code: error.code })
+            throw new Error('getClientHistory failed')
+        }
 
         const { data: financial } = await this.supabase
             .from('financeiro')
@@ -394,7 +439,9 @@ export class CarolServices {
                 date: a.data,
                 time: a.horario_inicio?.substring(0, 5) || '',
                 status: a.status,
-                value: a.valor
+                value: a.valor,
+                duration_minutes: a.duracao_minutos ?? null,
+                addons: Array.isArray(a.addons) ? a.addons : [],
             })),
             total_appointments: appointments?.length || 0,
             total_spent: totalSpent,
@@ -420,20 +467,17 @@ export class CarolServices {
     async getAvailableSlots(date: string, durationMinutes: number, equipeId?: string | null): Promise<SlotsResult> {
         logger.debug('getAvailableSlots', { date, durationMinutes, equipeId })
 
-        // Always pass p_equipe_id (null if unset) to disambiguate between the
-        // 2-arg and 3-arg overloads of get_available_slots in Postgres — otherwise
-        // PostgREST returns "function is not unique" and the call fails silently.
-        const rpcParams: Record<string, unknown> = {
+        // PostgREST finds the function by these argument names: the same before and after migration 39,
+        // which leaves one function that applies the travel buffer itself.
+        const { data, error } = await this.supabase.rpc('get_available_slots', {
             p_data: date,
             p_duracao_minutos: durationMinutes,
             p_equipe_id: equipeId ?? null,
-        }
-
-        const { data, error } = await this.supabase.rpc('get_available_slots', rpcParams)
+        })
 
         if (error) {
-            logger.error('getAvailableSlots RPC error', { error, date, durationMinutes, equipeId })
-            throw new Error(`getAvailableSlots failed: ${error.message}`)
+            logger.error('getAvailableSlots RPC error', { code: error.code, date, durationMinutes, equipeId })
+            throw new Error('getAvailableSlots failed')
         }
 
         let availableSlots = (data || []).filter((s: any) => s.disponivel)
@@ -485,14 +529,20 @@ export class CarolServices {
             const dateStr = `${current.getFullYear()}-${String(current.getMonth() + 1).padStart(2, '0')}-${String(current.getDate()).padStart(2, '0')}`
             const dayOfWeek = current.getDay()
             return this.getAvailableSlots(dateStr, durationMinutes)
-                .then(slotsResult => ({ dateStr, dayOfWeek, slots: slotsResult.slots }))
-                .catch(() => ({ dateStr, dayOfWeek, slots: [] as SlotInfo[] }))
+                .then(slotsResult => ({ dateStr, dayOfWeek, slots: slotsResult.slots as SlotInfo[] | null }))
+                .catch(() => ({ dateStr, dayOfWeek, slots: null })) // null: this day could not be checked
         })
 
         const results = await Promise.all(dayPromises)
 
+        // Every day failed: "could not check" must not read as "nothing free". Some failed: keep the rest.
+        const asked = results.filter(entry => entry !== null)
+        if (asked.length > 0 && asked.every(entry => entry.slots === null)) {
+            throw new Error('getAvailableSlotsMultiDay failed: no day could be checked')
+        }
+
         for (const entry of results) {
-            if (!entry || entry.slots.length === 0) continue
+            if (!entry || !entry.slots || entry.slots.length === 0) continue
             result.days.push({
                 date: entry.dateStr,
                 day_name: weekdaysPt[entry.dayOfWeek],
@@ -506,7 +556,7 @@ export class CarolServices {
     }
 
     async checkZipCoverage(zipCode: string): Promise<ZipCoverageResult> {
-        logger.debug('checkZipCoverage', { zipCode })
+        logger.debug('checkZipCoverage')
 
         const { data, error } = await this.supabase
             .from('areas_atendidas')
@@ -516,8 +566,9 @@ export class CarolServices {
             .limit(1)
 
         if (error) {
-            logger.error('checkZipCoverage error', { error })
-            return { covered: false, area_name: null, additional_fee: 0 }
+            logger.error('checkZipCoverage error', { code: error.code })
+            // "Could not check" is not "we don't cover your area": the callers answer zip_check_error / update_failed
+            throw new Error('checkZipCoverage failed')
         }
 
         const isCovered = data && data.length > 0
@@ -558,55 +609,50 @@ export class CarolServices {
         }
     }
 
-    async getBusinessInfo(): Promise<BusinessInfo> {
-        const keys = ['business_name', 'business_phone', 'business_email', 'horario_inicio', 'horario_fim']
-        const { data } = await this.supabase
+    /** Throws when the read fails: the FAQ handler then shows the fixed fallback instead of guessing. */
+    async getBusinessInfo(): Promise<BusinessFacts> {
+        const { data, error } = await this.supabase
             .from('configuracoes')
             .select('chave, valor')
-            .in('chave', keys)
+            .in('chave', ['empresa_nome', 'empresa_telefone', 'empresa_email', 'horario_inicio', 'horario_fim', 'operating_days', 'faq_items'])
+        if (error) throw new Error(`getBusinessInfo: ${error.message}`)
 
-        const settings: Record<string, any> = {}
-        data?.forEach((item: any) => {
-            settings[item.chave] = item.valor
-        })
-
-        return {
-            name: settings.business_name || 'Chesque Premium Cleaning',
-            phone: settings.business_phone || '(551) 389-7394',
-            email: settings.business_email || 'hello@chesquecleaning.com',
-            hours: {
-                start: settings.horario_inicio || '08:00',
-                end: settings.horario_fim || '18:00',
-                days: ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday']
-            }
+        const raw: Record<string, unknown> = {}
+        for (const row of (data ?? []) as { chave: string; valor: unknown }[]) raw[row.chave] = row.valor
+        // valor is JSONB: plain text may arrive as '"text"' (same unwrapping as business-config's parseValue)
+        const text = (v: unknown): string => {
+            const t = typeof v === 'string' || typeof v === 'number' ? String(v).trim() : ''
+            return t.length > 1 && t.startsWith('"') && t.endsWith('"') ? t.slice(1, -1).trim() : t
         }
-    }
 
-    async getSystemConfig(): Promise<SystemConfig> {
-        const { data: settings } = await this.supabase
-            .from('business_settings')
-            .select('chave, valor')
-            .in('chave', ['operating_start', 'operating_end', 'booking_default_duration'])
+        let items: unknown = raw.faq_items
+        if (typeof items === 'string') {
+            try { items = JSON.parse(items) } catch { items = [] }
+        }
+        const faq = (Array.isArray(items) ? items : [])
+            .map((i: any) => ({ question: text(i?.question), answer: text(i?.answer) }))
+            .filter(i => i.question && i.answer)
 
-        const { data: services } = await this.supabase
-            .from('servicos_tipos')
-            .select('codigo, nome, duracao_base_minutos, multiplicador_preco')
-            .eq('ativo', true)
-            .eq('disponivel_agendamento_online', true)
-            .order('ordem', { ascending: true })
-
-        const settingsMap = new Map(settings?.map((s: any) => [s.chave, s.valor]) || [])
+        const start = formatTime12(text(raw.horario_inicio))
+        const end = formatTime12(text(raw.horario_fim))
+        const cities = await getServiceAreaCities()
+        const phone = text(raw.empresa_telefone)
+        // Same shape business-config stores: ['monday', ...]; a row that is missing or unreadable adds nothing
+        let days: unknown = raw.operating_days
+        if (typeof days === 'string') { try { days = JSON.parse(days) } catch { days = [] } }
+        const dayNames = (Array.isArray(days) ? days : [])
+            .filter((d): d is string => typeof d === 'string' && d.trim() !== '')
+            .map(d => d.trim().charAt(0).toUpperCase() + d.trim().slice(1))
+        const times = start && end ? `${start} to ${end}` : ''
 
         return {
-            services: (services || []).map((s: any) => ({
-                code: s.codigo,
-                name: s.nome,
-                duration_minutes: s.duracao_base_minutos,
-                price_multiplier: parseFloat(s.multiplicador_preco || '1')
-            })),
-            operating_start: (settingsMap.get('operating_start') as string) || '08:00',
-            operating_end: (settingsMap.get('operating_end') as string) || '17:00',
-            default_duration: parseInt((settingsMap.get('booking_default_duration') as string) || '60', 10)
+            name: text(raw.empresa_nome),
+            // Only a plain 10-digit US number is reformatted; anything else is shown as stored
+            phone: normalizePhone(phone) ? formatPhoneUS(phone) : phone,
+            email: text(raw.empresa_email),
+            hours: dayNames.length && times ? `${dayNames.join(', ')}: ${times}` : times,
+            cities: [...cities.nc.map(c => `${c} NC`), ...cities.sc.map(c => `${c} SC`)],
+            faq,
         }
     }
 
@@ -615,16 +661,25 @@ export class CarolServices {
     // ═══════════════════════════════════════
 
     async createLead(params: CreateLeadParams, sessionId?: string): Promise<LeadResult> {
-        logger.info('createLead', { name: params.name, phone: params.phone })
+        logger.info('createLead', { sessionId: sessionId ?? null })
 
         // Verificar se já existe
         if (params.phone) {
-            const { data: existing } = await this.supabase
+            // The same row findCustomerByPhone finds: the newest one that is not deleted
+            const { data: rows, error: lookupError } = await this.supabase
                 .from('clientes')
                 .select('id, nome, status')
                 .eq('telefone', params.phone)
-                .single()
+                .is('deleted_at', null)
+                .order('created_at', { ascending: false })
+                .limit(1)
 
+            // Not knowing whether the client exists writes no new row
+            if (lookupError) {
+                logger.error('createLead: phone lookup failed', { code: lookupError.code })
+                return { status: 'error', client_id: null, client_name: null, message: 'Lookup failed' }
+            }
+            const existing = rows?.[0]
             if (existing) {
                 return {
                     status: 'existing',
@@ -656,24 +711,11 @@ export class CarolServices {
             .single()
 
         if (error) {
-            logger.error('createLead error', { error })
+            logger.error('createLead error', { code: error.code })
             return { status: 'error', client_id: null, client_name: null, message: error.message }
         }
 
-        // Tracking event (Lead)
-        this.fireTrackingEvent('Lead', {
-            event_id: `lead_chat_${data.id}`,
-            user_data: {
-                phone: params.phone,
-                email: params.email || undefined,
-                first_name: params.name?.split(' ')[0],
-                zip_code: params.zip_code || undefined
-            },
-            custom_data: {
-                content_name: 'Chat Carol',
-                content_category: 'Lead'
-            }
-        })
+        // No tracking event here: the one Lead conversion is fired by the caller that knows the browser (as for Schedule)
 
         return {
             status: 'created',
@@ -711,23 +753,62 @@ export class CarolServices {
             }
         }
 
+        // Nothing to write is not 'updated', and a client that does not exist is still 'not_found'
         if (Object.keys(filtered).length === 0) {
-            return { status: 'updated', client_id: clientId, updated_fields: [], message: 'No fields to update' }
+            const { data: row } = await this.supabase.from('clientes').select('id').eq('id', clientId).maybeSingle()
+            return row
+                ? { status: 'no_changes', client_id: clientId, updated_fields: [], message: 'No fields to update' }
+                : { status: 'not_found', client_id: clientId, updated_fields: [], message: 'Client not found' }
         }
 
-        const { error } = await this.supabase
+        const { data: written, error } = await this.supabase
             .from('clientes')
             .update(filtered)
             .eq('id', clientId)
+            .select('id')
 
         if (error) {
-            logger.error('updateLead error', { error })
+            logger.error('updateLead error', { clientId, code: error.code })
             return { status: 'error', client_id: clientId, updated_fields: [], message: error.message }
+        }
+
+        // Um update que não acha a linha não é erro para o banco: sem isto responderia 'updated' sem gravar nada
+        if (!written?.length) {
+            return { status: 'not_found', client_id: clientId, updated_fields: [], message: 'Client not found' }
         }
 
         return { status: 'updated', client_id: clientId, updated_fields: Object.keys(filtered) }
     }
 
+    /**
+     * Adds a line to the client's notes and keeps what is already there: the current notes are read here, in the
+     * call that writes them. Empty notes: the line alone, no leading newline.
+     */
+    // shortcut: read then write, so two notes for one client in the same instant can lose one; an SQL concat if that ever happens
+    async appendLeadNote(clientId: string, note: string): Promise<UpdateResult> {
+        const { data: row, error } = await this.supabase
+            .from('clientes')
+            .select('notas')
+            .eq('id', clientId)
+            .maybeSingle()
+
+        if (error) {
+            logger.error('appendLeadNote: read failed', { clientId, code: error.code })
+            return { status: 'error', client_id: clientId, updated_fields: [] }
+        }
+        if (!row) {
+            return { status: 'not_found', client_id: clientId, updated_fields: [], message: 'Client not found' }
+        }
+
+        return this.updateLead(clientId, { notas: [cleanValue(row.notas), cleanValue(note)].filter(Boolean).join('\n') })
+    }
+
+    /**
+     * Books a visit. Called only after the customer confirmed (Carol) or by the internal actions route.
+     * Order: client and address, not a past date, the limit of 3 future one-off visits, the slot list,
+     * the per-IP limit, the insert, a re-check for a visit booked at the same moment (undone when it clashes
+     * or cannot be checked). A request for a visit this client already holds returns that visit as `created`.
+     */
     async createAppointment(params: CreateAppointmentParams, sessionId?: string): Promise<AppointmentResult> {
         logger.info('createAppointment', { client_id: params.client_id, date: params.date, time: params.time })
 
@@ -739,13 +820,12 @@ export class CarolServices {
             .single()
 
         if (clientError || !client) {
-            return { status: 'error', message: 'Client not found' }
+            return { status: 'error' }
         }
 
         if (!client.endereco_completo || !client.zip_code) {
             return {
                 status: 'missing_address',
-                message: 'Client address is required. Please provide address and ZIP code first.',
                 details: {
                     client_name: client.nome,
                     service: params.service_type,
@@ -757,165 +837,180 @@ export class CarolServices {
             }
         }
 
-        // 2. Verificar conflitos
-        const [hours, minutes] = params.time.split(':').map(Number)
-        const startMinutes = hours * 60 + minutes
-        const endMinutes = startMinutes + params.duration
+        // Uma conversa parada no resumo por dias não agenda o passado
+        const today = getTodayStr()
+        if (params.date < today) {
+            return { status: 'conflict', available_times: [] }
+        }
 
-        const { data: conflicts } = await this.supabase
-            .from('agendamentos')
-            .select('id, horario_inicio, duracao_minutos')
-            .eq('data', params.date)
-            .not('status', 'in', '("cancelado","reagendado")')
+        const time = normalizeClock(params.time)
 
-        const hasConflict = conflicts?.some((apt: any) => {
-            const aptParts = apt.horario_inicio.split(':').map(Number)
-            const aptStartMin = aptParts[0] * 60 + aptParts[1]
-            const aptEndMin = aptStartMin + (apt.duracao_minutos || 180)
-            return (startMinutes < aptEndMin) && (endMinutes > aptStartMin)
-        })
-
-        if (hasConflict) {
-            // Sugerir horários alternativos
-            const allTimes = ['09:00', '10:00', '11:00', '13:00', '14:00', '15:00', '16:00']
-            const bookedTimes = conflicts?.map((c: any) => c.horario_inicio?.substring(0, 5)) || []
-            const suggested = allTimes.filter(t => !bookedTimes.includes(t)).slice(0, 3)
-
+        // Um turno que morreu depois do insert deixa a visita gravada sem a conversa saber o id. O mesmo pedido de novo
+        // (mesmo cliente, dia e hora) É essa visita: não é conflito nem conta nos limites. Falha na busca = segue normal.
+        // Só uma visita avulsa ainda de pé: nunca uma do plano, uma já feita ou uma linha de deslocamento do código antigo.
+        const alreadyBooked = async (): Promise<AppointmentResult | null> => {
+            if (!time) return null
+            const { data: own, error: ownError } = await this.supabase
+                .from('agendamentos')
+                .select('id')
+                .eq('cliente_id', params.client_id)
+                .eq('data', params.date)
+                .eq('horario_inicio', time)
+                .is('recorrencia_id', null)
+                .neq('tipo', 'deslocamento')
+                .in('status', ['agendado', 'confirmado'])
+                .limit(1)
+            if (ownError || !own?.[0]) return null
             return {
-                status: 'conflict',
-                message: 'This time slot is already booked.',
-                suggested_times: suggested
+                status: 'created',
+                appointment_id: own[0].id,
+                details: {
+                    client_name: client.nome,
+                    service: params.service_type,
+                    date: params.date,
+                    time,
+                    duration: params.duration,
+                    address: client.endereco_completo
+                }
             }
         }
 
-        // 3. Calcular horário de fim
-        const endH = Math.floor(endMinutes / 60)
-        const endM = endMinutes % 60
-        const endTime = `${String(endH).padStart(2, '0')}:${String(endM).padStart(2, '0')}`
+        // 2. Limite por cliente: visitas avulsas futuras não canceladas. As do plano (recorrencia_id) não contam:
+        //    um cliente semanal tem sempre 3 ou mais.
+        let futureVisitsQuery = this.supabase
+            .from('agendamentos')
+            .select('id', { count: 'exact', head: true })
+            .eq('cliente_id', params.client_id)
+            .is('recorrencia_id', null)
+            .neq('tipo', 'deslocamento') // linhas de deslocamento do código antigo não são visitas
+            .not('status', 'in', '("cancelado","reagendado")')
+            .gte('data', today)
+        // Remarcação: a visita que esta substitui sai logo depois, não conta
+        if (params.reschedule_from_id) {
+            futureVisitsQuery = futureVisitsQuery.neq('id', params.reschedule_from_id)
+        }
+        const { count: futureVisits, error: countError } = await futureVisitsQuery
 
-        // 4. Criar agendamento
+        if (countError) {
+            logger.error('createAppointment: future visits count failed', { client_id: params.client_id, code: countError.code })
+            return { status: 'error' }
+        }
+        if ((futureVisits ?? 0) >= MAX_FUTURE_VISITS) {
+            return (await alreadyBooked()) ?? { status: 'limit' }
+        }
+
+        // 3. Vaga: o horário pedido tem de estar na lista de get_available_slots
+        let openTimes: string[]
+        try {
+            openTimes = (await this.getAvailableSlots(params.date, params.duration)).slots.map(s => s.time)
+        } catch {
+            return { status: 'error' } // getAvailableSlots já registrou o erro
+        }
+        if (!time || !openTimes.includes(time)) {
+            return (await alreadyBooked()) ?? { status: 'conflict', available_times: openTimes }
+        }
+
+        // A move keeps what the admin set on the old visit and the chat never holds: price, team, notes.
+        // Only from a visit of this same client; a read that fails writes nothing.
+        let kept: { valor?: number | null; equipe_id?: string | null; notas?: string | null } = {}
+        if (params.reschedule_from_id) {
+            const { data: old, error: oldError } = await this.supabase
+                .from('agendamentos')
+                .select('valor, equipe_id, notas')
+                .eq('id', params.reschedule_from_id)
+                .eq('cliente_id', params.client_id)
+                .limit(1)
+            if (oldError) {
+                logger.error('createAppointment: the visit being moved could not be read', { client_id: params.client_id, code: oldError.code })
+                return { status: 'error' }
+            }
+            kept = old?.[0] ?? {}
+        }
+
+        // 4. Limite por IP. checkRateLimit conta sempre, por isso fica colado no insert:
+        //    uma tentativa recusada acima (limite, conflito) não gasta as 3 do cliente.
+        const ip = params.client_ip
+        if (ip && ip !== 'unknown' && !checkRateLimit(ip, RATE_LIMITS.booking)) {
+            return { status: 'limit' }
+        }
+
+        // 5. Criar agendamento
+        const [hours, minutes] = time.split(':').map(Number)
+        const startMinutes = hours * 60 + minutes
+        const endMinutes = startMinutes + params.duration
+        const endTime = `${String(Math.floor(endMinutes / 60)).padStart(2, '0')}:${String(endMinutes % 60).padStart(2, '0')}`
+
         const { data: appointment, error } = await this.supabase
             .from('agendamentos')
             .insert({
                 cliente_id: params.client_id,
                 tipo: cleanValue(params.service_type) || 'regular',
                 data: params.date,
-                horario_inicio: params.time,
+                horario_inicio: time,
                 horario_fim_estimado: endTime,
                 duracao_minutos: params.duration,
                 status: 'agendado',
                 origem: 'chat_carol',
-                notas: cleanValue(params.notes),
+                notas: cleanValue(params.notes) ?? kept.notas ?? null,
                 addons: params.addons && params.addons.length > 0 ? params.addons : [],
-                equipe_id: params.equipe_id ?? null,
+                equipe_id: params.equipe_id ?? kept.equipe_id ?? null,
+                ...(kept.valor != null ? { valor: kept.valor } : {}),
             })
             .select()
             .single()
 
-        if (error) {
-            logger.error('createAppointment error', { error })
-            return { status: 'error', message: error.message }
+        if (error || !appointment) {
+            logger.error('createAppointment: insert failed', { client_id: params.client_id, date: params.date, time, code: error?.code })
+            return { status: 'error' }
         }
 
-        // 4b. Re-verify conflict after insert (race condition protection)
-        const { data: postInsertConflicts } = await this.supabase
+        // 6. Reconferir depois do insert (corrida): outra visita do mesmo dia que se sobrepõe desfaz a nossa
+        const { data: sameDay, error: recheckError } = await this.supabase
             .from('agendamentos')
-            .select('id')
+            .select('id, horario_inicio, duracao_minutos')
             .eq('data', params.date)
+            .neq('tipo', 'deslocamento')
             .not('status', 'in', '("cancelado","reagendado")')
             .neq('id', appointment.id)
 
-        const hasPostConflict = postInsertConflicts?.some((apt: any) => {
-            // We need to re-check time overlap, but we only have IDs here
-            // Simple approach: if another appointment was inserted between our check and insert,
-            // we should re-run the full overlap check
-            return false // Placeholder - full check below
+        const clash = sameDay?.some((apt: any) => {
+            const aptParts = apt.horario_inicio.split(':').map(Number)
+            const aptStartMin = aptParts[0] * 60 + aptParts[1]
+            const aptEndMin = aptStartMin + (apt.duracao_minutos || 180)
+            return (startMinutes < aptEndMin) && (endMinutes > aptStartMin)
         })
 
-        // Full post-insert conflict check with time overlap
-        if (postInsertConflicts && postInsertConflicts.length > 0) {
-            const { data: detailedConflicts } = await this.supabase
-                .from('agendamentos')
-                .select('id, horario_inicio, duracao_minutos')
-                .eq('data', params.date)
-                .not('status', 'in', '("cancelado","reagendado")')
-                .neq('id', appointment.id)
-
-            const realConflict = detailedConflicts?.some((apt: any) => {
-                const aptParts = apt.horario_inicio.split(':').map(Number)
-                const aptStartMin = aptParts[0] * 60 + aptParts[1]
-                const aptEndMin = aptStartMin + (apt.duracao_minutos || 180)
-                return (startMinutes < aptEndMin) && (endMinutes > aptStartMin)
+        // Sem conseguir conferir também desfaz: nunca 'created' sobre uma corrida não verificada
+        if (recheckError || clash) {
+            const { error: undoError } = await this.supabase.from('agendamentos').delete().eq('id', appointment.id)
+            if (undoError) {
+                // A visita ficou gravada em cima de outra: nunca dizer 'created'; alguém precisa olhar
+                logger.error('createAppointment: clash after insert and the undo failed', {
+                    appointmentId: appointment.id, date: params.date, time, code: undoError.code, recheckCode: recheckError?.code
+                })
+                return { status: 'error' }
+            }
+            if (recheckError) {
+                logger.error('createAppointment: race re-check failed, visit undone', {
+                    appointmentId: appointment.id, date: params.date, time, code: recheckError.code
+                })
+                return { status: 'error' }
+            }
+            logger.warn('createAppointment: post-insert conflict detected, rolled back', {
+                appointmentId: appointment.id, date: params.date, time
             })
-
-            if (realConflict) {
-                // Rollback: delete the appointment we just created
-                await this.supabase.from('agendamentos').delete().eq('id', appointment.id)
-                logger.warn('createAppointment: post-insert conflict detected, rolled back', {
-                    appointmentId: appointment.id, date: params.date, time: params.time
-                })
-                const allTimes = ['09:00', '10:00', '11:00', '13:00', '14:00', '15:00', '16:00']
-                const bookedTimes = detailedConflicts?.map((c: any) => c.horario_inicio?.substring(0, 5)) || []
-                const suggested = allTimes.filter(t => !bookedTimes.includes(t)).slice(0, 3)
-                return {
-                    status: 'conflict',
-                    message: 'This time slot was just booked by someone else.',
-                    suggested_times: suggested
-                }
-            }
+            // Quando os dois desfazem um ao outro o horário volta a aparecer livre: não oferecer de volta o que acabou de falhar
+            const stillOpen = await this.getAvailableSlots(params.date, params.duration)
+                .then(r => r.slots.map(s => s.time), () => openTimes)
+            return { status: 'conflict', available_times: stillOpen.filter(t => t !== time) }
         }
 
-        // 4c. Criar bloco de deslocamento 1h antes se o horário estiver livre
-        const [apptH, apptM] = params.time.split(':').map(Number)
-        const deslocEndMin = apptH * 60 + apptM
-        const deslocStartMin = deslocEndMin - 60
-        if (deslocStartMin >= 0) {
-            const deslocStartStr = `${String(Math.floor(deslocStartMin / 60)).padStart(2, '0')}:${String(deslocStartMin % 60).padStart(2, '0')}`
-            // Check if that 1h slot is free (no appointment ends after deslocStartStr before params.time)
-            const { data: priorConflict } = await this.supabase
-                .from('agendamentos')
-                .select('id')
-                .eq('data', params.date)
-                .not('status', 'in', '("cancelado","reagendado")')
-                .neq('id', appointment.id)
-                .lt('horario_inicio', params.time)
-                .gt('horario_fim_estimado', deslocStartStr)
-                .limit(1)
-
-            if (!priorConflict || priorConflict.length === 0) {
-                await this.supabase.from('agendamentos').insert({
-                    cliente_id: params.client_id,
-                    tipo: 'deslocamento',
-                    data: params.date,
-                    horario_inicio: deslocStartStr,
-                    horario_fim_estimado: params.time,
-                    duracao_minutos: 60,
-                    status: 'agendado',
-                    origem: 'chat_carol',
-                    notas: `Deslocamento para atendimento ${appointment.id}`,
-                    equipe_id: params.equipe_id ?? null,
-                })
-            }
-        }
-
-        // 5. Tracking event (Schedule)
-        this.fireTrackingEvent('Schedule', {
-            event_id: `schedule_${appointment.id}`,
-            user_data: { external_id: params.client_id },
-            custom_data: {
-                content_name: params.service_type || 'Cleaning Service',
-                content_category: 'Appointment',
-                value: appointment.valor || 0,
-                currency: 'USD'
-            }
-        })
-
-        // 6. Log da ação
+        // 7. Log da ação
         if (sessionId) {
             await this.supabase.from('action_logs').insert({
                 session_id: sessionId,
                 action_type: 'create_appointment',
-                params: { client_id: params.client_id, date: params.date, time: params.time },
+                params: { client_id: params.client_id, date: params.date, time },
                 result: { appointment_id: appointment.id }
             })
         }
@@ -927,42 +1022,38 @@ export class CarolServices {
                 client_name: client.nome,
                 service: params.service_type,
                 date: params.date,
-                time: params.time,
+                time,
                 duration: params.duration,
                 address: client.endereco_completo
-            },
-            message: `Appointment created successfully! ID: ${appointment.id}`
+            }
         }
     }
 
-    async cancelAppointment(appointmentId: string, reason?: string): Promise<CancelResult> {
-        logger.info('cancelAppointment', { appointmentId, reason })
+    /**
+     * Cancels a visit of THIS client: the id alone is never enough. Only a visit still ahead (agendado/confirmado,
+     * today or later) is cancelled; anything else is `not_found` and nothing changes. A database error throws.
+     */
+    async cancelAppointment(appointmentId: string, clienteId: string, reason: string): Promise<CancelResult> {
+        logger.info('cancelAppointment', { appointmentId, clienteId })
 
-        const { error } = await this.supabase
+        const { data, error } = await this.supabase
             .from('agendamentos')
             .update({
                 status: 'cancelado',
                 motivo_cancelamento: cleanValue(reason) || 'Cancelled via chat'
             })
             .eq('id', appointmentId)
+            .eq('cliente_id', clienteId)
+            .in('status', ['agendado', 'confirmado'])
+            .gte('data', getTodayStr())
+            .select('id')
 
         if (error) {
-            logger.error('cancelAppointment error', { error })
-            return { status: 'error', appointment_id: appointmentId, message: error.message }
+            logger.error('cancelAppointment failed', { appointmentId, clienteId, code: error.code })
+            throw new Error('cancelAppointment failed')
         }
 
-        // Also cancel the linked deslocamento block (if one was created for this appointment)
-        await this.supabase
-            .from('agendamentos')
-            .update({ status: 'cancelado' })
-            .eq('tipo', 'deslocamento')
-            .like('notas', `%${appointmentId}%`)
-
-        return {
-            status: 'cancelled',
-            appointment_id: appointmentId,
-            message: 'Appointment cancelled successfully'
-        }
+        return { status: data && data.length > 0 ? 'cancelled' : 'not_found' }
     }
 
     async confirmAppointment(appointmentId: string): Promise<{ status: string; appointment_id: string }> {
@@ -985,7 +1076,7 @@ export class CarolServices {
     }
 
     async scheduleCallback(params: CallbackParams, sessionId?: string): Promise<CallbackResult> {
-        logger.info('scheduleCallback', { phone: params.phone })
+        logger.info('scheduleCallback', { clientId: params.client_id ?? null, sessionId: sessionId ?? null })
 
         const { data, error } = await this.supabase
             .from('callbacks')
@@ -1001,7 +1092,7 @@ export class CarolServices {
             .single()
 
         if (error) {
-            logger.error('scheduleCallback error', { error })
+            logger.error('scheduleCallback error', { code: error.code })
             return { status: 'error', message: error.message }
         }
 
@@ -1009,6 +1100,44 @@ export class CarolServices {
             status: 'scheduled',
             callback_id: data.id,
             message: 'Callback scheduled. Team will contact soon!'
+        }
+    }
+
+    /**
+     * Texts a 6-digit code to the phone and returns only its hash and expiry. `sent: false` when the phone already
+     * got 3 codes this hour, when 30 were texted this hour to everyone together, or the SMS could not be sent
+     * (Twilio not configured, or failed). The code and the phone are never logged.
+     */
+    async sendVerificationCode(phone: string, sessionId: string): Promise<{ sent: boolean; codeHash?: string; expiresAt?: string }> {
+        const digits = normalizePhone(phone)
+        // The limit of everyone is looked at first and counted last: a phone refused by it keeps its own 3 codes,
+        // and a phone over its own limit does not use up the limit of everyone.
+        const refused = !digits ? 'invalid_number'
+            : isRateLimited(SMS_CODE_GLOBAL_KEY, RATE_LIMITS.smsCodeGlobal) ? 'global_limit'
+            : !checkRateLimit(digits, RATE_LIMITS.smsCode) ? 'rate_limit'
+            : !checkRateLimit(SMS_CODE_GLOBAL_KEY, RATE_LIMITS.smsCodeGlobal) ? 'global_limit'
+            : null
+        if (!digits || refused) {
+            logger.warn('sendVerificationCode: refused', { sessionId, reason: refused })
+            return { sent: false }
+        }
+
+        const code = String(randomInt(100000, 1000000))
+        let delivered = false
+        try {
+            delivered = (await sendSMS(digits, `Chesque Premium Cleaning: your verification code is ${code}. It expires in 10 minutes.`)).success
+        } catch {
+            // answered below
+        }
+        if (!delivered) {
+            logger.warn('sendVerificationCode: refused', { sessionId, reason: 'sms_failed' })
+            return { sent: false }
+        }
+
+        return {
+            sent: true,
+            codeHash: hashVerificationCode(code, sessionId),
+            expiresAt: new Date(Date.now() + VERIFY_CODE_TTL_MS).toISOString(),
         }
     }
 
@@ -1042,12 +1171,19 @@ export class CarolServices {
             cliente_zip: null,
             cliente_email: null,
             is_returning: false,
+            pending_cliente_id: null,
+            verify_code_hash: null,
+            verify_expires_at: null,
+            verify_attempts: 0,
+            verify_sends: 0,
+            phone_verified: false,
             service_type: null,
             selected_date: null,
             selected_time: null,
             duration_minutes: null,
             available_slots: null,
             target_appointment_id: null,
+            reschedule_from_id: null,
             appointments: null,
             booking_confirmed: false,
             booking_id: null,
@@ -1082,7 +1218,10 @@ export class CarolServices {
             })
 
         if (error) {
-            logger.error('updateSession error', { sessionId, error: error.message })
+            logger.error('updateSession error', { sessionId, code: error.code })
+            // The caller must know: a count that was not stored is a count that does not exist.
+            // The code only: Postgres quotes the row in its message.
+            throw Object.assign(new Error('updateSession failed'), { code: error.code })
         }
     }
 
@@ -1113,25 +1252,5 @@ export class CarolServices {
             .limit(limit)
 
         return data || []
-    }
-
-    // ═══════════════════════════════════════
-    // INTERNAL HELPERS
-    // ═══════════════════════════════════════
-
-    private fireTrackingEvent(eventName: string, payload: any): void {
-        // Fire-and-forget, não bloqueia o fluxo
-        const siteUrl = env.appUrl
-        fetch(`${siteUrl}/api/tracking/event`, {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'Authorization': `Bearer ${process.env.CRON_SECRET}`,
-            },
-            body: JSON.stringify({
-                event_name: eventName,
-                ...payload
-            })
-        }).catch(e => logger.error('Tracking event error', { error: e }))
     }
 }

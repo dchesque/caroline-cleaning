@@ -33,3 +33,4 @@ export function todayNY(now: Date = new Date()): string {
     day: '2-digit',
   }).format(now)
 }
+

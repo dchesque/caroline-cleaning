@@ -5,6 +5,11 @@ import { timingSafeEqual } from 'crypto'
 import { logger } from '@/lib/logger'
 import { CarolActionsSchema, parseJson } from '@/lib/validation/schemas'
 import { notifyAdmins } from '@/lib/services/evolutionService'
+import { fireServerConversion } from '@/lib/tracking/server'
+
+/** What a log line may say about an error: its code or name. The message can quote a row (name, phone, address). */
+const errorCode = (err: unknown): string =>
+    String((err as { code?: unknown } | null)?.code ?? (err instanceof Error ? err.name : 'unknown'))
 
 type ActionType =
     | 'create_lead'
@@ -68,9 +73,15 @@ export async function POST(request: NextRequest) {
                 result = await actionConfirmAppointment(services, params)
                 break
 
-            case 'cancel_appointment':
-                result = await actionCancelAppointment(services, params)
+            case 'cancel_appointment': {
+                // The visit is cancelled only as a visit of this client: the id alone is never enough
+                const { appointment_id, client_id, reason } = params
+                if (typeof appointment_id !== 'string' || !appointment_id || typeof client_id !== 'string' || !client_id) {
+                    return NextResponse.json({ error: 'appointment_id and client_id are required' }, { status: 400 })
+                }
+                result = await actionCancelAppointment(services, appointment_id, client_id, typeof reason === 'string' ? reason : '')
                 break
+            }
 
             case 'send_quote':
                 result = await actionSendQuote(supabase, session_id, params)
@@ -93,6 +104,12 @@ export async function POST(request: NextRequest) {
             created_at: new Date().toISOString()
         })
 
+        // A cancel is a success only when the visit was cancelled. not_found: no upcoming visit with that id
+        // belongs to that client. Anything else: the cancel failed.
+        if (action === 'cancel_appointment' && result?.status !== 'cancelled') {
+            return NextResponse.json({ success: false, action, result }, { status: result?.status === 'not_found' ? 404 : 500 })
+        }
+
         return NextResponse.json({
             success: true,
             action,
@@ -100,7 +117,7 @@ export async function POST(request: NextRequest) {
         })
 
     } catch (error) {
-        logger.error('[Carol Actions] Error', { error: error instanceof Error ? error.message : String(error) })
+        logger.error('[Carol Actions] Error', { error: errorCode(error) })
         return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
     }
 }
@@ -115,10 +132,26 @@ async function actionCreateLead(services: CarolServices, sessionId: string, para
         )
         if (result.status === 'created') {
             notifyAdmins('newLead', { name: result.client_name ?? name, phone, service: service_interest, source: 'carol_chat' }).catch(() => {})
+            // The one Lead conversion of this lead: createLead fires none itself. Tracking never fails the action.
+            try {
+                fireServerConversion({
+                    eventName: 'Lead',
+                    userData: {
+                        phone: phone || undefined,
+                        email: email || undefined,
+                        first_name: typeof name === 'string' ? name.split(' ')[0] : undefined,
+                        zip_code: zip_code || undefined,
+                        country: 'us',
+                    },
+                    customData: { content_name: 'Chat Carol', content_category: 'Lead' },
+                })
+            } catch {
+                // the lead is created either way
+            }
         }
         return result
     } catch (e) {
-        logger.error('[Create Lead] Error', { error: e instanceof Error ? e.message : String(e) })
+        logger.error('[Create Lead] Error', { error: errorCode(e) })
         return { status: 'error', message: 'Internal error processing request' }
     }
 }
@@ -148,7 +181,7 @@ async function actionUpdateLead(supabase: any, services: CarolServices, params: 
 
         return await services.updateLead(clientId, updates)
     } catch (e) {
-        logger.error('[Update Lead] Error', { error: e instanceof Error ? e.message : String(e) })
+        logger.error('[Update Lead] Error', { error: errorCode(e) })
         return { status: 'error', message: 'Internal error processing request' }
     }
 }
@@ -188,18 +221,42 @@ async function actionCreateAppointment(supabase: any, services: CarolServices, s
             { client_id: clientId, service_type, date, time, duration, notes },
             sessionId
         )
-        if (result.status === 'created') {
-            notifyAdmins('newAppointment', {
-                name: result.details?.client_name,
-                service: result.details?.service ?? service_type,
-                date: result.details?.date ?? date,
-                time: result.details?.time ?? time,
-                phone,
-            }).catch(() => {})
+        // The body n8n has always received: status + message (+ suggested_times / details).
+        // `limit` did not exist before, so it goes out as an error with its own message.
+        switch (result.status) {
+            case 'created':
+                notifyAdmins('newAppointment', {
+                    name: result.details?.client_name,
+                    service: result.details?.service ?? service_type,
+                    date: result.details?.date ?? date,
+                    time: result.details?.time ?? time,
+                    phone,
+                }).catch(() => {})
+                return {
+                    status: 'created',
+                    appointment_id: result.appointment_id,
+                    details: result.details,
+                    message: `Appointment created successfully! ID: ${result.appointment_id}`,
+                }
+            case 'conflict':
+                return {
+                    status: 'conflict',
+                    message: 'This time slot is already booked.',
+                    suggested_times: (result.available_times ?? []).slice(0, 3),
+                }
+            case 'missing_address':
+                return {
+                    status: 'missing_address',
+                    message: 'Client address is required. Please provide address and ZIP code first.',
+                    details: result.details,
+                }
+            case 'limit':
+                return { status: 'error', message: 'Booking limit reached for this client. A team member must schedule it.' }
+            default:
+                return { status: 'error', message: 'Could not create the appointment.' }
         }
-        return result
     } catch (e) {
-        logger.error('[Create Appointment] Error', { error: e instanceof Error ? e.message : String(e) })
+        logger.error('[Create Appointment] Error', { error: errorCode(e) })
         return { status: 'error', message: 'Internal error processing request' }
     }
 }
@@ -219,18 +276,17 @@ async function actionConfirmAppointment(services: CarolServices, params: any) {
         }
         return result
     } catch (e) {
-        logger.error('[Confirm Appointment] Error', { error: e instanceof Error ? e.message : String(e) })
+        logger.error('[Confirm Appointment] Error', { error: errorCode(e) })
         return { status: 'error', message: 'Internal error processing request' }
     }
 }
 
 // Cancelar agendamento
-async function actionCancelAppointment(services: CarolServices, params: any) {
+async function actionCancelAppointment(services: CarolServices, appointmentId: string, clienteId: string, reason: string) {
     try {
-        const { appointment_id, reason } = params
-        return await services.cancelAppointment(appointment_id, reason)
+        return await services.cancelAppointment(appointmentId, clienteId, reason)
     } catch (e) {
-        logger.error('[Cancel Appointment] Error', { error: e instanceof Error ? e.message : String(e) })
+        logger.error('[Cancel Appointment] Error', { error: errorCode(e) })
         return { status: 'error', message: 'Internal error processing request' }
     }
 }
@@ -268,7 +324,7 @@ async function actionSendQuote(supabase: any, sessionId: string, params: any) {
         .single()
 
     if (error) {
-        logger.error('[Send Quote] Error', { error: error.message })
+        logger.error('[Send Quote] Error', { error: errorCode(error) })
         return { status: 'error', message: 'Failed to create quote' }
     }
 
@@ -289,7 +345,7 @@ async function actionScheduleCallback(services: CarolServices, sessionId: string
             sessionId
         )
     } catch (e) {
-        logger.error('[Schedule Callback] Error', { error: e instanceof Error ? e.message : String(e) })
+        logger.error('[Schedule Callback] Error', { error: errorCode(e) })
         return { status: 'error', message: 'Internal error processing request' }
     }
 }

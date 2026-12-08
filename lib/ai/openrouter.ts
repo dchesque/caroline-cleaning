@@ -12,7 +12,8 @@ export const getOpenRouter = () => {
         _openrouter = new OpenAI({
             apiKey: env.openRouterKey,
             baseURL: 'https://openrouter.ai/api/v1',
-            timeout: 30000, // 30 second timeout
+            timeout: 12_000,
+            maxRetries: 1,
             defaultHeaders: {
                 'HTTP-Referer': env.appUrl,
                 'X-Title': 'Chesque Premium Cleaning'

@@ -2,19 +2,20 @@
 // Centralized in-memory rate limiter with auto-cleanup
 
 // In-memory layer (fast, per-instance)
-const memoryMap = new Map<string, { count: number; timestamp: number }>()
+const memoryMap = new Map<string, { count: number; timestamp: number; windowMs: number }>()
 
 // Periodic cleanup of expired entries (prevent memory leak)
 const CLEANUP_INTERVAL = 5 * 60_000 // 5 minutes
 let lastCleanup = Date.now()
 
-function cleanupExpiredEntries(windowMs: number): void {
+function cleanupExpiredEntries(): void {
   const now = Date.now()
   if (now - lastCleanup < CLEANUP_INTERVAL) return
   lastCleanup = now
 
+  // Each entry expires by its OWN window: a 1-minute limiter must not wipe the 1-hour booking counter
   for (const [key, entry] of memoryMap) {
-    if (now - entry.timestamp > windowMs * 2) {
+    if (now - entry.timestamp > entry.windowMs * 2) {
       memoryMap.delete(key)
     }
   }
@@ -36,12 +37,12 @@ export function checkRateLimit(
   const key = `${config.prefix}:${ip}`
   const now = Date.now()
 
-  cleanupExpiredEntries(config.windowMs)
+  cleanupExpiredEntries()
 
   const entry = memoryMap.get(key)
 
   if (!entry || now - entry.timestamp > config.windowMs) {
-    memoryMap.set(key, { count: 1, timestamp: now })
+    memoryMap.set(key, { count: 1, timestamp: now, windowMs: config.windowMs })
     return true
   }
 
@@ -51,6 +52,12 @@ export function checkRateLimit(
 
   entry.count++
   return true
+}
+
+/** True when the next `checkRateLimit(ip, config)` would be refused. Counts nothing. */
+export function isRateLimited(ip: string, config: RateLimitConfig): boolean {
+  const entry = memoryMap.get(`${config.prefix}:${ip}`)
+  return !!entry && Date.now() - entry.timestamp <= config.windowMs && entry.count >= config.limit
 }
 
 /**
@@ -64,7 +71,16 @@ export const RATE_LIMITS = {
   slots: { prefix: 'slots', limit: 30, windowMs: 60_000 } as RateLimitConfig,
   admin: { prefix: 'admin', limit: 60, windowMs: 60_000 } as RateLimitConfig,
   tracking: { prefix: 'tracking', limit: 120, windowMs: 60_000 } as RateLimitConfig,
+  // Visits created from the chat: 3 per hour per IP (counted in CarolServices.createAppointment, right before the insert)
+  booking: { prefix: 'booking', limit: 3, windowMs: 60 * 60_000 } as RateLimitConfig,
+  // Verification codes texted from the chat: 3 per hour per phone number (the key is the phone, not an IP)
+  smsCode: { prefix: 'sms-code', limit: 3, windowMs: 60 * 60_000 } as RateLimitConfig,
+  // ...and 30 per hour for the whole process, whatever the phone: always counted under SMS_CODE_GLOBAL_KEY
+  smsCodeGlobal: { prefix: 'sms-code-all', limit: 30, windowMs: 60 * 60_000 } as RateLimitConfig,
 } as const
+
+/** The one key of `RATE_LIMITS.smsCodeGlobal`: no phone and no IP in it. */
+export const SMS_CODE_GLOBAL_KEY = 'all'
 
 /**
  * Helper: extract client IP from request headers.

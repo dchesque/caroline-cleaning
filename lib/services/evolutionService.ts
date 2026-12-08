@@ -11,6 +11,7 @@ export type EvolutionEventType =
     | 'appointmentConfirmed'
     | 'paymentReceived'
     | 'lowRating'
+    | 'rescheduleOldVisitKept'
 
 function isConfigured(): boolean {
     return !!(
@@ -59,6 +60,13 @@ const TEMPLATES: Record<EvolutionEventType, (d: Record<string, any>) => string> 
         `*Nota:* ${'⭐'.repeat(Math.max(1, Number(d.rating) || 1))} (${d.rating}/5)\n` +
         (d.comment ? `*Comentário:* "${d.comment}"\n` : '') +
         (d.service ? `*Serviço:* ${d.service}\n` : ''),
+
+    // Ids only: no name, phone or address
+    rescheduleOldVisitKept: (d) =>
+        `⚠️ *Remarcação pela Carol: a visita antiga não foi cancelada*\n\n` +
+        `A nova visita foi agendada, mas a antiga continua na agenda. Cancele a antiga no painel.\n\n` +
+        `*Nova visita (ID):* ${d.new_id}\n` +
+        `*Visita antiga (ID):* ${d.old_id}\n`,
 }
 
 // Maps EvolutionEventType → notification_types JSONB key in user_profiles
@@ -68,6 +76,7 @@ const PREF_KEY: Record<EvolutionEventType, string> = {
     appointmentConfirmed: 'newAppointment', // no separate pref for confirmations
     paymentReceived:      'paymentReceived',
     lowRating:            'lowRating',
+    rescheduleOldVisitKept: 'newAppointment', // quem recebe os agendamentos recebe este aviso
 }
 
 async function sendText(to: string, text: string): Promise<void> {

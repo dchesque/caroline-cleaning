@@ -1,4 +1,4 @@
-import { checkRateLimit, getClientIp } from '../rate-limit'
+import { checkRateLimit, getClientIp, isRateLimited, RATE_LIMITS, SMS_CODE_GLOBAL_KEY } from '../rate-limit'
 
 const req = (headers: Record<string, string>) => new Request('http://localhost/', { headers })
 
@@ -79,5 +79,62 @@ describe('checkRateLimit', () => {
     expect(checkRateLimit('a', config)).toBe(true)
     expect(checkRateLimit('a', config)).toBe(false)
     expect(checkRateLimit('b', config)).toBe(true)
+  })
+
+  it('the cleanup run by a short-window limiter keeps a long-window count', () => {
+    jest.useFakeTimers()
+    try {
+      const hour = { prefix: 'cleanup-long', limit: 1, windowMs: 60 * 60_000 }
+      expect(checkRateLimit('a', hour)).toBe(true)
+      jest.advanceTimersByTime(6 * 60_000) // past the cleanup interval, well inside the hour
+      expect(checkRateLimit('b', { prefix: 'cleanup-short', limit: 1, windowMs: 1000 })).toBe(true) // runs the cleanup
+      expect(checkRateLimit('a', hour)).toBe(false)
+    } finally {
+      jest.useRealTimers()
+    }
+  })
+})
+
+describe('RATE_LIMITS.smsCodeGlobal', () => {
+  it('30 codes an hour for the whole process, under one key with no phone in it', () => {
+    expect(RATE_LIMITS.smsCodeGlobal).toMatchObject({ limit: 30, windowMs: 60 * 60_000 })
+    expect(RATE_LIMITS.smsCodeGlobal.prefix).not.toBe(RATE_LIMITS.smsCode.prefix)
+    expect(SMS_CODE_GLOBAL_KEY).not.toMatch(/\d/)
+
+    const now = jest.spyOn(Date, 'now')
+    try {
+      const t0 = 1_800_000_000_000
+      now.mockReturnValue(t0)
+      for (let i = 0; i < 30; i++) expect(checkRateLimit(SMS_CODE_GLOBAL_KEY, RATE_LIMITS.smsCodeGlobal)).toBe(true)
+      expect(checkRateLimit(SMS_CODE_GLOBAL_KEY, RATE_LIMITS.smsCodeGlobal)).toBe(false)
+      now.mockReturnValue(t0 + 59 * 60_000)
+      expect(checkRateLimit(SMS_CODE_GLOBAL_KEY, RATE_LIMITS.smsCodeGlobal)).toBe(false)
+      // The per-phone limit is another bucket
+      expect(checkRateLimit('7045550199', RATE_LIMITS.smsCode)).toBe(true)
+      now.mockReturnValue(t0 + 61 * 60_000)
+      expect(checkRateLimit(SMS_CODE_GLOBAL_KEY, RATE_LIMITS.smsCodeGlobal)).toBe(true)
+    } finally {
+      now.mockRestore()
+    }
+  })
+})
+
+describe('isRateLimited', () => {
+  it('says whether the next request would be refused, and counts nothing', () => {
+    const config = { prefix: 'peek-test', limit: 2, windowMs: 60_000 }
+    for (let i = 0; i < 10; i++) expect(isRateLimited('k', config)).toBe(false) // ten looks use nothing up
+    expect(checkRateLimit('k', config)).toBe(true)
+    expect(isRateLimited('k', config)).toBe(false)
+    expect(checkRateLimit('k', config)).toBe(true)
+    expect(isRateLimited('k', config)).toBe(true)
+    expect(checkRateLimit('k', config)).toBe(false)
+    expect(isRateLimited('other', config)).toBe(false)
+
+    const now = jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 61_000)
+    try {
+      expect(isRateLimited('k', config)).toBe(false) // the window is over
+    } finally {
+      now.mockRestore()
+    }
   })
 })

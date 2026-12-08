@@ -3,17 +3,23 @@ import { normalizePhone } from '@/lib/formatters'
 import type { TrackingEventName } from '@/lib/tracking/types'
 import type { LeadContext } from '@/types/lead-chat'
 
+// These strings are stored in the session's JSONB: Postgres refuses \u0000 and an unpaired surrogate, and a
+// session that cannot be written cannot count anything. A chat message may have line breaks and tabs; nothing else may.
+const NO_CONTROL = /[\u0000-\u001F]|\p{Cs}/u
+const NO_CONTROL_BUT_BREAKS = /[\u0000-\u0008\u000B\u000C\u000E-\u001F]|\p{Cs}/u
+const plain = (max: number) => z.string().max(max).refine(v => !NO_CONTROL.test(v))
+
 export const BrowserContextSchema = z.object({
-    fbc: z.string().max(500).optional(),
-    fbp: z.string().max(500).optional(),
-    userAgent: z.string().max(1000).optional(),
-    eventSourceUrl: z.string().max(2000).optional(),
-    referrer: z.string().max(2000).optional(),
+    fbc: plain(500).optional(),
+    fbp: plain(500).optional(),
+    userAgent: plain(1000).optional(),
+    eventSourceUrl: plain(2000).optional(),
+    referrer: plain(2000).optional(),
 }).optional()
 
 export const ChatRequestSchema = z.object({
-    message: z.string().min(1).max(2000),
-    sessionId: z.string().min(1).max(100).optional(),
+    message: z.string().min(1).max(2000).refine(v => !NO_CONTROL_BUT_BREAKS.test(v)),
+    sessionId: z.string().min(1).max(100).refine(v => !NO_CONTROL.test(v)).optional(),
     browserContext: BrowserContextSchema,
 })
 

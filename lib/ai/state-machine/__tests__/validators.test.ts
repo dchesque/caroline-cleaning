@@ -5,6 +5,7 @@ import {
   normalizePhone,
   formatPhone,
   extractZipFromAddress,
+  extractPhoneFromText,
   isFutureDate,
   isSunday,
   getDurationForService,
@@ -88,6 +89,24 @@ describe('formatPhone', () => {
   })
 })
 
+describe('extractPhoneFromText', () => {
+  it.each([
+    ['(704) 555-1234', '(704) 555-1234'],
+    ['704-555-1234', '704-555-1234'],
+    ['+1 704 555 1234', '+1 704 555 1234'],
+    ['17045551234', '17045551234'],
+    ['call me at 704-555-1234 please', '704-555-1234'],
+  ])('accepts %s', (text, expected) => {
+    expect(extractPhoneFromText(text)).toBe(expected)
+  })
+
+  it('finds a phone in text but not inside a longer digit run', () => {
+    expect(extractPhoneFromText('call 704-555-1234 please')).toBe('704-555-1234')
+    expect(extractPhoneFromText('order 12345678901234567')).toBeNull()
+    expect(extractPhoneFromText('card 4111111111111111')).toBeNull()
+  })
+})
+
 // ─────────────────────────────────────────────────────────────
 // extractZipFromAddress
 // ─────────────────────────────────────────────────────────────
@@ -101,8 +120,15 @@ describe('extractZipFromAddress', () => {
     expect(extractZipFromAddress('123 Main St, Charlotte, NC 28202-1234')).toBe('28202')
   })
 
-  it('returns the first 5-digit sequence found', () => {
+  it('returns the LAST 5-digit group, not the house number', () => {
     expect(extractZipFromAddress('PO Box 12345')).toBe('12345')
+    expect(extractZipFromAddress('12345 Main St, Charlotte NC 28277')).toBe('28277')
+    expect(extractZipFromAddress('12345 Main St, Charlotte NC 28277-1234')).toBe('28277')
+  })
+
+  it('a lone leading 5-digit number is a house number, not a ZIP', () => {
+    expect(extractZipFromAddress('12345 Main St, Charlotte NC')).toBeNull()
+    expect(extractZipFromAddress('  12345 Main St')).toBeNull()
   })
 
   it('returns null when no ZIP is present', () => {

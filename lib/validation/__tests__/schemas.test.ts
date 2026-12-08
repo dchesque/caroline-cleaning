@@ -1,4 +1,4 @@
-import { TrackingEventSchema, LeadContextSchema, ContactRequestSchema, parseJson } from '../schemas'
+import { TrackingEventSchema, LeadContextSchema, ContactRequestSchema, ChatRequestSchema, parseJson } from '../schemas'
 import { defaultLeadContext, type LeadContext } from '@/types/lead-chat'
 
 describe('TrackingEventSchema', () => {
@@ -83,5 +83,40 @@ describe('ContactRequestSchema', () => {
     it('rejeita telefone vazio e acima do tamanho máximo', () => {
         expect(ContactRequestSchema.safeParse({ nome: 'Ana', telefone: '' }).success).toBe(false)
         expect(ContactRequestSchema.safeParse({ nome: 'Ana', telefone: '8'.repeat(31) }).success).toBe(false)
+    })
+})
+
+describe('ChatRequestSchema: nothing Postgres JSONB refuses gets as far as the session', () => {
+    const ok = (body: unknown) => ChatRequestSchema.safeParse(body).success
+
+    it('a NUL in the message is refused', () => {
+        expect(ok({ message: 'my code is 123456\u0000' })).toBe(false)
+    })
+
+    it.each(['\u0001', '\u0008', '\u000B', '\u000C', '\u001B', '\u001F', '\uD800', 'x\uDC00'])(
+        'control character or unpaired surrogate %j in the message is refused', ch => {
+            expect(ok({ message: `hello${ch}` })).toBe(false)
+        })
+
+    it('line breaks, tabs, accents and emoji in the message are fine', () => {
+        expect(ok({ message: 'Hi!\nMy address:\r\n\t123 Main St — São Paulo 😀' })).toBe(true)
+    })
+
+    it.each(['fbc', 'fbp', 'userAgent', 'eventSourceUrl', 'referrer'])('a NUL or a line break in browserContext.%s is refused', field => {
+        expect(ok({ message: 'hi', browserContext: { [field]: 'Mozilla\u0000' } })).toBe(false)
+        expect(ok({ message: 'hi', browserContext: { [field]: 'Mozilla\n5.0' } })).toBe(false)
+        expect(ok({ message: 'hi', browserContext: { [field]: 'Mozilla/5.0 (Windows NT 10.0)' } })).toBe(true)
+    })
+
+    it('a NUL in the session id is refused', () => {
+        expect(ok({ message: 'hi', sessionId: 'abc\u0000' })).toBe(false)
+        expect(ok({ message: 'hi', sessionId: 'abc_DEF-123' })).toBe(true)
+    })
+
+    it('the route answers it as any other bad shape: 400', async () => {
+        const req = new Request('http://localhost/api/chat', {
+            method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ message: 'hi\u0000' }),
+        })
+        expect(await parseJson(req, ChatRequestSchema)).toEqual({ ok: false, status: 400, error: 'Invalid request shape' })
     })
 })
