@@ -3,6 +3,8 @@
 import type { StateHandler } from '../types'
 import type { CarolServices } from '@/lib/services/carol-services'
 import { logger } from '@/lib/logger'
+import { FAQ_FALLBACK } from '@/lib/ai/replies'
+import { guardFaqAnswer } from '@/lib/ai/llm'
 
 /** True only when there is a client and `updateLead` reports 'updated' with at least one field written. */
 async function saveLeadFields(
@@ -22,21 +24,25 @@ async function saveLeadFields(
 }
 
 /**
- * FAQ_RESPONSE: Answer a FAQ using llm.generateFaq() with business info.
+ * FAQ_RESPONSE: answer a general question only from what the admin stored, checked by guardFaqAnswer.
+ * Any failure (read, model, empty or guarded answer) ends in the fixed FAQ_FALLBACK.
  * After answering, return to DETECT_INTENT for the next user request.
  */
-export const handleFaqResponse: StateHandler = async (_message, context, services, llm) => {
-  const question = context.faq_question ?? _message ?? ''
-  const businessInfo = await services.getBusinessInfo()
-
-  const response = await llm.generateFaq(question, {
-    businessInfo,
-    sessionContext: context,
-  })
+export const handleFaqResponse: StateHandler = async (message, context, services, llm) => {
+  const question = context.faq_question ?? message ?? ''
+  let answer = FAQ_FALLBACK
+  try {
+    const facts = await services.getBusinessInfo()
+    const stored = facts.name || facts.phone || facts.email || facts.hours || facts.cities.length || facts.faq.length
+    if (question.trim() && stored) answer = guardFaqAnswer(await llm.generateFaq(question, facts), facts)
+  } catch (err) {
+    logger.error('[faq] Could not answer from stored data', { error: err instanceof Error ? err.message : String(err) })
+  }
 
   return {
     nextState: 'DETECT_INTENT',
-    response: `${response}\n\n${await llm.generate('anything_else', {})}`,
+    // The fallback already ends with a question: a second one would confuse the customer
+    response: answer === FAQ_FALLBACK ? answer : `${answer}\n\n${await llm.generate('anything_else', {})}`,
     contextUpdates: {
       faq_question: null,
     },

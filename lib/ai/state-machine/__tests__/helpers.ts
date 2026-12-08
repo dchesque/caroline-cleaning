@@ -61,7 +61,6 @@ export function buildMockServices(initial: SessionContext = makeContext()): jest
     checkZipCoverage: jest.fn(),
     getServicePricing: jest.fn(),
     getBusinessInfo: jest.fn(),
-    getSystemConfig: jest.fn(),
     createLead: jest.fn(),
     updateLead: jest.fn(),
     createAppointment: jest.fn(),

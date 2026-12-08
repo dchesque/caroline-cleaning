@@ -88,7 +88,6 @@ function buildMockServices(initialContext: SessionContext): jest.Mocked<CarolSer
     checkZipCoverage: jest.fn(),
     getServicePricing: jest.fn(),
     getBusinessInfo: jest.fn(),
-    getSystemConfig: jest.fn(),
     createLead: jest.fn(),
     updateLead: jest.fn(),
     createAppointment: jest.fn(),

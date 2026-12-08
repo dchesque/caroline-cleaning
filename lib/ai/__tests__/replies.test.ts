@@ -124,7 +124,7 @@ const SAMPLE: { [K in ReplyKey]: Parameters<(typeof REPLIES)[K]>[0] } = {
   ask_zip: { address: '123 Main St' },
   ask_phone_lookup: {}, ask_correct_phone: {}, callback_offer: {}, callback_offer_for: { item: 'ZIP code' },
   ask_callback_time_again: {}, availability_error: {}, need_zip: {}, need_zip_update: {}, zip_check_error: {},
-  reschedule_cancel_failed: {}, anything_else: {}, update_failed: {},
+  reschedule_cancel_failed: {}, anything_else: {}, faq_fallback: {}, update_failed: {},
   zip_not_covered: { name: 'John Smith', cities: ['Charlotte NC', 'Fort Mill SC'] },
   confirm_address: { address: '123 Main St, Fort Mill, SC 29708' },
   ask_service_type: {},

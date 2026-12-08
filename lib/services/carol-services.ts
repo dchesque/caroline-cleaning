@@ -7,6 +7,9 @@ import { logger } from '@/lib/logger'
 import { env } from '@/lib/env'
 import { checkRateLimit, RATE_LIMITS } from '@/lib/rate-limit'
 import { normalizeClock } from '@/lib/ai/state-machine/parsers'
+import { getServiceAreaCities } from '@/lib/ai/coverage'
+import { formatTime12 } from '@/lib/ai/replies'
+import { formatPhoneUS } from '@/lib/formatters'
 import type { CarolState } from '@/lib/ai/state-machine/types'
 
 /** A customer with this many visits ahead (not cancelled) books the next one with a person, not in chat. */
@@ -95,22 +98,14 @@ export interface ServiceInfo {
     price_multiplier: number
 }
 
-export interface SystemConfig {
-    services: ServiceInfo[]
-    operating_start: string
-    operating_end: string
-    default_duration: number
-}
-
-export interface BusinessInfo {
+/** What the admin stored about the business. A value that is not stored is '' or [] — never a made-up default. */
+export interface BusinessFacts {
     name: string
     phone: string
     email: string
-    hours: {
-        start: string
-        end: string
-        days: string[]
-    }
+    hours: string
+    cities: string[]
+    faq: { question: string; answer: string }[]
 }
 
 export interface CreateLeadParams {
@@ -563,55 +558,42 @@ export class CarolServices {
         }
     }
 
-    async getBusinessInfo(): Promise<BusinessInfo> {
-        const keys = ['business_name', 'business_phone', 'business_email', 'horario_inicio', 'horario_fim']
-        const { data } = await this.supabase
+    /** Throws when the read fails: the FAQ handler then shows the fixed fallback instead of guessing. */
+    async getBusinessInfo(): Promise<BusinessFacts> {
+        const { data, error } = await this.supabase
             .from('configuracoes')
             .select('chave, valor')
-            .in('chave', keys)
+            .in('chave', ['empresa_nome', 'empresa_telefone', 'empresa_email', 'horario_inicio', 'horario_fim', 'faq_items'])
+        if (error) throw new Error(`getBusinessInfo: ${error.message}`)
 
-        const settings: Record<string, any> = {}
-        data?.forEach((item: any) => {
-            settings[item.chave] = item.valor
-        })
-
-        return {
-            name: settings.business_name || 'Chesque Premium Cleaning',
-            phone: settings.business_phone || '(551) 389-7394',
-            email: settings.business_email || 'hello@chesquecleaning.com',
-            hours: {
-                start: settings.horario_inicio || '08:00',
-                end: settings.horario_fim || '18:00',
-                days: ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday']
-            }
+        const raw: Record<string, unknown> = {}
+        for (const row of (data ?? []) as { chave: string; valor: unknown }[]) raw[row.chave] = row.valor
+        // valor is JSONB: plain text may arrive as '"text"' (same unwrapping as business-config's parseValue)
+        const text = (v: unknown): string => {
+            const t = typeof v === 'string' || typeof v === 'number' ? String(v).trim() : ''
+            return t.length > 1 && t.startsWith('"') && t.endsWith('"') ? t.slice(1, -1).trim() : t
         }
-    }
 
-    async getSystemConfig(): Promise<SystemConfig> {
-        const { data: settings } = await this.supabase
-            .from('business_settings')
-            .select('chave, valor')
-            .in('chave', ['operating_start', 'operating_end', 'booking_default_duration'])
+        let items: unknown = raw.faq_items
+        if (typeof items === 'string') {
+            try { items = JSON.parse(items) } catch { items = [] }
+        }
+        const faq = (Array.isArray(items) ? items : [])
+            .map((i: any) => ({ question: text(i?.question), answer: text(i?.answer) }))
+            .filter(i => i.question && i.answer)
 
-        const { data: services } = await this.supabase
-            .from('servicos_tipos')
-            .select('codigo, nome, duracao_base_minutos, multiplicador_preco')
-            .eq('ativo', true)
-            .eq('disponivel_agendamento_online', true)
-            .order('ordem', { ascending: true })
-
-        const settingsMap = new Map(settings?.map((s: any) => [s.chave, s.valor]) || [])
+        const start = formatTime12(text(raw.horario_inicio))
+        const end = formatTime12(text(raw.horario_fim))
+        const cities = await getServiceAreaCities()
+        const phone = text(raw.empresa_telefone)
 
         return {
-            services: (services || []).map((s: any) => ({
-                code: s.codigo,
-                name: s.nome,
-                duration_minutes: s.duracao_base_minutos,
-                price_multiplier: parseFloat(s.multiplicador_preco || '1')
-            })),
-            operating_start: (settingsMap.get('operating_start') as string) || '08:00',
-            operating_end: (settingsMap.get('operating_end') as string) || '17:00',
-            default_duration: parseInt((settingsMap.get('booking_default_duration') as string) || '60', 10)
+            name: text(raw.empresa_nome),
+            phone: formatPhoneUS(phone).length === 14 ? formatPhoneUS(phone) : phone,
+            email: text(raw.empresa_email),
+            hours: start && end ? `${start} to ${end}` : '',
+            cities: [...cities.nc.map(c => `${c} NC`), ...cities.sc.map(c => `${c} SC`)],
+            faq,
         }
     }
 
