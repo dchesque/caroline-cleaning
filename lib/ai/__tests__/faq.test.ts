@@ -63,6 +63,17 @@ describe('guardFaqAnswer', () => {
     for (const text of ['Yes, we serve 28277.', 'You can book at www.chesque.example/book.', 'We send 2 cleaners.'])
       expect(guardFaqAnswer(text, stored)).toBe(text)
   })
+  // Same rule for a name: "Yes, we serve Rock Hill" has no number and no link, and the ZIP step would refuse that address later
+  it.each([
+    'Yes, we serve Rock Hill.', 'We serve Charlotte, Fort Mill and Rock Hill!', 'Yes, Matthews is in our area.', 'Rock Hill is in our service area.',
+    'We are open Monday to Friday, 8:00 AM to 6:00 PM.', 'You can pay with Venmo.',
+  ])('a name that is not in the facts: %s', text => expect(guardFaqAnswer(text, F)).toBe(FAQ_FALLBACK))
+  it('a name the admin stored is let through, in any city of the list, and so is the name Carol goes by', () => {
+    const many = { ...F, cities: [...F.cities, ...Array.from({ length: 44 }, (_, i) => `Town${i} NC`), 'Tega Cay SC'] }
+    for (const text of ['Yes, we serve Charlotte and Fort Mill.', 'Yes! We bring all equipment. Our team can help.', 'Yes, Tega Cay is in our area.',
+      "I'm Carol from Chesque Premium Cleaning, and I don't have that information."])
+      expect(guardFaqAnswer(text, many)).toBe(text)
+  })
 })
 
 describe('generateFaq', () => {
@@ -89,6 +100,15 @@ describe('generateFaq', () => {
   it('falls back when the model call fails', async () => {
     create.mockRejectedValueOnce(new Error('network'))
     expect(await new CarolLLM().generateFaq('Hi?', F)).toBe(FAQ_FALLBACK)
+  })
+  it('shows the model the city the customer names, even when it is past the cap of the list', async () => {
+    reply('ok')
+    const cities = [...Array.from({ length: 44 }, (_, i) => `Town${i} NC`), 'Tega Cay SC']
+    await new CarolLLM().generateFaq('do you serve tega cay?', { ...F, cities })
+    const sys = create.mock.calls[0][0].messages[0].content
+    expect(sys).toContain('Tega Cay SC')
+    expect(sys).toContain('Town38 NC')
+    expect(sys).not.toContain('Town39 NC')
   })
 })
 
@@ -208,6 +228,11 @@ describe('handleFaqResponse', () => {
     expect(await run({ getBusinessInfo: async () => F })).toEqual(FALLBACK_RESULT)
     reply('   ')
     expect(await run({ getBusinessInfo: async () => F })).toEqual(FALLBACK_RESULT)
+  })
+  it('a "yes" to a city that is not stored never reaches the customer', async () => {
+    reply('Yes, we serve Rock Hill!')
+    expect(await handleFaqResponse('Do you serve Rock Hill?', makeContext({ faq_question: 'Do you serve Rock Hill?' }),
+      { getBusinessInfo: async () => F } as unknown as CarolServices, new CarolLLM())).toEqual(FALLBACK_RESULT)
   })
 })
 

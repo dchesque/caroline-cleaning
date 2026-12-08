@@ -336,9 +336,12 @@ export class CarolLLM {
 
   /** Answers only from `facts` (what the admin stored). Never throws: a failed call reads FAQ_FALLBACK. */
   async generateFaq(question: string, facts: BusinessFacts): Promise<string> {
+    // A city the customer names goes first: the cap must not hide it from the model ("Fort Mill SC" is named by "fort mill")
+    const asked = question.toLowerCase()
+    const named = (city: string) => Number(asked.includes(city.replace(/ [A-Z]{2}$/, '').toLowerCase()))
     const shown = {
       name: facts.name, phone: facts.phone, email: facts.email, hours: facts.hours,
-      cities: facts.cities.slice(0, FAQ_MAX_CITIES),
+      cities: [...facts.cities].sort((a, b) => named(b) - named(a)).slice(0, FAQ_MAX_CITIES),
       faq: facts.faq.slice(0, FAQ_MAX_ITEMS).map(i => ({ question: i.question.slice(0, 300), answer: i.answer.slice(0, 600) })),
     }
     // Facts are data written by the admin; the question comes from an anonymous visitor and stays in the user message
@@ -385,10 +388,12 @@ const EMAIL = /[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/gi
 const LINK = /(?:https?:\/\/|www\.)\S+|\b[a-z0-9-]+\.(?:com|net|org|co|us|io|biz|info)\b\S*/gi
 
 const phoneKey = (p: string) => { const d = p.replace(/\D/g, ''); return d.length === 11 && d.startsWith('1') ? d.slice(1) : d }
+// The names the persona gives the model, on top of the ones in the facts
+const PERSONA_NAMES = ['carol', 'chesque', 'premium', 'cleaning']
 
 /**
  * The model's answer, or FAQ_FALLBACK if it is empty, states money, or holds a phone number, e-mail,
- * any other number or a link that is not in `facts` (phone compared by digits, the rest ignoring case).
+ * any other number, a link or a name that is not in `facts` (phone compared by digits, the rest ignoring case).
  * shortcut: a price the admin wrote in an FAQ answer is blocked too ("never a price"), loosen only on purpose.
  */
 export function guardFaqAnswer(answer: string, facts: BusinessFacts): string {
@@ -407,5 +412,16 @@ export function guardFaqAnswer(answer: string, facts: BusinessFacts): string {
   const numbers = new Set(stored.match(/\d+/g) ?? [])
   if ((rest.match(/\d+/g) ?? []).some(n => !numbers.has(n))) return FAQ_FALLBACK
   if ((rest.match(LINK) ?? []).some(link => !stored.includes(link.replace(/[.,;:!?)]+$/, '')))) return FAQ_FALLBACK
-  return text
+
+  // Nor a name: a capitalized word in the middle of a sentence ("we serve Rock Hill") is a city, a weekday, a brand.
+  // The city list here is the whole stored one, not the capped one the model saw.
+  // shortcut: the first word of a sentence is not looked at, and a "yes" that names no place still passes;
+  // closing that means reading the customer's question by code.
+  const names = new Set([...(stored.match(/[a-z]+/g) ?? []), ...PERSONA_NAMES])
+  const words = text.split(/\s+/)
+  const madeUp = words.some((word, i) => {
+    const name = i > 0 && /[\w,;]$/.test(words[i - 1]) && word.match(/^\W*([A-Z][a-z]+)/)?.[1]
+    return name && !names.has(name.toLowerCase())
+  })
+  return madeUp ? FAQ_FALLBACK : text
 }
