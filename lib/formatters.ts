@@ -35,6 +35,12 @@ export function contactHref(scheme: 'tel' | 'sms', phone: string | null | undefi
     return digits ? `${scheme}:+1${digits}` : null
 }
 
+/** Distinct cities of the service areas as one phrase: "A, SC, B, NC & C, NC" ('' when there is none). */
+export function serviceAreaText(areas: { cidade: string | null; estado?: string | null }[], withState = true): string {
+    const names = [...new Set(areas.filter((a) => a.cidade).map((a) => (withState && a.estado ? `${a.cidade}, ${a.estado}` : a.cidade as string)))]
+    return names.length > 1 ? `${names.slice(0, -1).join(', ')} & ${names[names.length - 1]}` : names[0] ?? ''
+}
+
 /**
  * Termo de busca: se parece telefone (>= 3 dígitos, só caracteres de telefone),
  * vira só dígitos (sem o 1 de +1); senão volta igual.

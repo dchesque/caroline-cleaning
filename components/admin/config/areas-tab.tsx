@@ -133,8 +133,8 @@ export function AreasTab() {
         setEditingItem({
             id: '',
             nome: '',
-            cidade: 'Miami',
-            estado: 'FL',
+            cidade: '',
+            estado: '',
             zip_codes: [],
             taxa_deslocamento: 0,
             tempo_deslocamento_minutos: 0,
@@ -351,7 +351,7 @@ export function AreasTab() {
                                         <Input
                                             value={editingItem.nome}
                                             onChange={e => setEditingItem({ ...editingItem, nome: e.target.value })}
-                                            placeholder="Ex: Miami Beach"
+                                            placeholder="Ex: Fort Mill"
                                         />
                                     </div>
                                     <div className="grid grid-cols-2 gap-4">

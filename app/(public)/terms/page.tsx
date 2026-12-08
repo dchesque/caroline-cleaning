@@ -1,11 +1,16 @@
 import { Metadata } from 'next'
+import { cancellationPolicy } from '@/lib/business-config'
+import { getBusinessSettingsServer } from '@/lib/business-config-server'
 
 export const metadata: Metadata = {
     title: 'Terms of Service | Chesque Premium Cleaning',
     description: 'Terms of Service for Chesque Premium Cleaning. Understanding our cleaning service agreements, policies, and conditions.',
 }
 
-export default function TermsOfServicePage() {
+export default async function TermsOfServicePage() {
+    // Same text as the FAQ answer, so the two can never disagree.
+    const cancellation = cancellationPolicy((await getBusinessSettingsServer()).faq_items)
+
     return (
         <main className="py-20 md:py-32">
             <div className="container max-w-4xl">
@@ -31,7 +36,7 @@ export default function TermsOfServicePage() {
                         <h2 className="text-2xl font-heading text-foreground mb-4">3. Payments and Cancellation</h2>
                         <ul className="list-disc pl-6 space-y-2 text-brandy-rose-900/80">
                             <li><strong>Payments:</strong> Payment is due upon completion of services unless otherwise agreed. We accept major credit cards and electronic payments.</li>
-                            <li><strong>Cancellation Policy:</strong> Please provide at least 24 hours' notice for cancellations or rescheduling. Cancellations made with less than 24 hours' notice may be subject to a cancellation fee.</li>
+                            <li><strong>Cancellation Policy:</strong> {cancellation || 'Please provide notice for cancellations or rescheduling.'}</li>
                             <li><strong>Lock-out Fee:</strong> If our team is unable to access the property at the scheduled time, a lock-out fee may apply.</li>
                         </ul>
                     </section>

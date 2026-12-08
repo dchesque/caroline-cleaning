@@ -9,6 +9,7 @@ import { defaultLeadContext } from '@/types/lead-chat'
 import { useTracking } from '@/components/tracking/tracking-provider'
 import type { TrackingEventName, CustomData, UserData } from '@/lib/tracking/types'
 import { getClientBrowserContext } from '@/lib/tracking/browser-context'
+import { useBusinessSettings } from '@/lib/context/business-settings-context'
 
 // Marker used to exclude synthetic (client-generated) messages from
 // the history we send to the LLM — they were never part of a real LLM exchange.
@@ -69,6 +70,7 @@ export function useLeadChat() {
   const [context, setContext] = useState<LeadContext>(defaultLeadContext())
   const [error, setError] = useState<string | null>(null)
   const { trackEvent } = useTracking()
+  const { ai_greeting } = useBusinessSettings()
   const mountedRef = useRef(false)
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
 
@@ -110,8 +112,7 @@ export function useLeadChat() {
     const greeting: ChatMessage = {
       id: `${SYNTHETIC_ID_PREFIX}${nanoid()}`,
       role: 'assistant',
-      content:
-        "Hi there! I'm Carol from Chesque Premium Cleaning 😊 Our service is fully personalized — a team member will reach out to schedule a free evaluation visit with a no-commitment quote. To get started, what's your name?",
+      content: [ai_greeting, "Our service is fully personalized — a team member will reach out to schedule a free evaluation visit with a no-commitment quote. To get started, what's your name?"].filter(Boolean).join(' '),
       timestamp: new Date().toISOString(),
       status: 'sent',
     }

@@ -63,7 +63,7 @@ export function HowItWorks() {
 
                             {/* Content */}
                             <h3 className="text-xl font-semibold text-foreground mb-2">
-                                {step.title}
+                                {index === 0 ? `Talk to ${settings.ai_name || 'us'}` : step.title}
                             </h3>
                             <p className="text-base text-muted-foreground max-w-xs mx-auto">
                                 {step.description}

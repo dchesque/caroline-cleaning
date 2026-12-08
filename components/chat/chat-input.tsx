@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect } from 'react'
 import { Button } from '@/components/ui/button'
 import { SendHorizontal } from 'lucide-react'
-import { Textarea } from '@/components/ui/textarea' // Assuming you have a Textarea component or use Input
+import { useBusinessSettings } from '@/lib/context/business-settings-context'
 
 interface ChatInputProps {
     onSend: (message: string) => void
@@ -9,6 +9,7 @@ interface ChatInputProps {
 }
 
 export function ChatInput({ onSend, isLoading }: ChatInputProps) {
+    const { ai_name: assistantName } = useBusinessSettings()
     const [input, setInput] = useState('')
     const textareaRef = useRef<HTMLTextAreaElement>(null)
 
@@ -52,7 +53,7 @@ export function ChatInput({ onSend, isLoading }: ChatInputProps) {
             </form>
             <div className="text-center mt-2">
                 <p className="text-[10px] text-muted-foreground">
-                    Powered by AI · Carol can make mistakes.
+                    Powered by AI{assistantName && ` · ${assistantName} can make mistakes.`}
                 </p>
             </div>
         </div>

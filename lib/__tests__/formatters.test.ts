@@ -1,4 +1,22 @@
-import { normalizePhone, contactHref, formatPhoneUS, phoneSearchTerm, isValidPhoneUS } from '../formatters'
+import { normalizePhone, contactHref, formatPhoneUS, phoneSearchTerm, isValidPhoneUS, serviceAreaText } from '../formatters'
+
+describe('serviceAreaText', () => {
+  const areas = [
+    { cidade: 'Fort Mill', estado: 'SC' },
+    { cidade: 'Fort Mill', estado: 'SC' },
+    { cidade: 'Charlotte', estado: 'NC' },
+    { cidade: 'Pineville', estado: null },
+    { cidade: null, estado: 'NC' },
+  ]
+  it('joins distinct cities, with or without the state', () => {
+    expect(serviceAreaText(areas)).toBe('Fort Mill, SC, Charlotte, NC & Pineville')
+    expect(serviceAreaText(areas, false)).toBe('Fort Mill, Charlotte & Pineville')
+    expect(serviceAreaText(areas.slice(0, 2))).toBe('Fort Mill, SC')
+  })
+  it('is empty when there is no area', () => {
+    expect(serviceAreaText([])).toBe('')
+  })
+})
 
 describe('isValidPhoneUS', () => {
   it('agrees with normalizePhone', () => {

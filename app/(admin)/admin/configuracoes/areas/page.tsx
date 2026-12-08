@@ -369,7 +369,7 @@ export default function AreasPage() {
                                         <Input
                                             value={editingItem.nome}
                                             onChange={e => setEditingItem({ ...editingItem, nome: e.target.value })}
-                                            placeholder="Ex: Miami Beach"
+                                            placeholder="Ex: Fort Mill"
                                         />
                                     </div>
                                     <div className="grid grid-cols-2 gap-4">

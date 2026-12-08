@@ -286,7 +286,7 @@ export function BeforeAfterModal({
                                 value={cidade}
                                 onChange={(e) => setCidade(e.target.value)}
                                 maxLength={80}
-                                placeholder="Tampa, FL"
+                                placeholder="Fort Mill, SC"
                                 className={inputClasses}
                             />
                         </div>

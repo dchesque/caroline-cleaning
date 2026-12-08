@@ -3,11 +3,13 @@
 import { Button } from '@/components/ui/button'
 import { MessageCircle, Star, Shield, ExternalLink } from 'lucide-react'
 import { useBusinessSettings } from '@/lib/context/business-settings-context'
-import { contactHref } from '@/lib/formatters'
+import { contactHref, serviceAreaText } from '@/lib/formatters'
 import { useTracking } from '@/components/tracking/tracking-provider'
 
-export function Hero() {
+export function Hero({ areas }: { areas: { cidade: string; estado: string | null }[] }) {
     const settings = useBusinessSettings()
+    const cities = serviceAreaText(areas)
+    const citiesShort = serviceAreaText(areas, false)
     const smsHref = contactHref('sms', settings.business_phone)
     const { trackEvent } = useTracking()
 
@@ -29,7 +31,7 @@ export function Hero() {
                     {/* Badge */}
                     <div className="inline-flex items-center gap-2 px-3 sm:px-4 py-2 rounded-full bg-white shadow-sm mb-8 animate-in fade-in slide-in-from-bottom-4 duration-500 max-w-full">
                         <span className="flex items-center gap-1.5 text-xs sm:text-sm font-medium text-brandy-rose-600 text-center">
-                            Premium cleaning services in Fort Mill, SC & Charlotte, NC
+                            Premium cleaning services{cities && ` in ${cities}`}
                         </span>
                     </div>
 
@@ -101,7 +103,7 @@ export function Hero() {
                         <div className="p-1 rounded-full bg-success/10 text-success">
                             <Shield className="w-4 h-4" />
                         </div>
-                        <span>Local service in Fort Mill & Charlotte</span>
+                        <span>Local service{citiesShort && ` in ${citiesShort}`}</span>
                     </div>
                     <div className="flex items-center gap-2 justify-center xs:justify-start">
                         <div className="p-1 rounded-full bg-success/10 text-success">

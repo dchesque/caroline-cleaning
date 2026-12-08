@@ -1,11 +1,15 @@
 import { Metadata } from 'next'
+import { getBusinessSettingsServer } from '@/lib/business-config-server'
 
 export const metadata: Metadata = {
     title: 'Privacy Policy | Chesque Premium Cleaning',
     description: 'Privacy Policy for Chesque Premium Cleaning. Learn how we collect, use, and protect your personal information.',
 }
 
-export default function PrivacyPolicyPage() {
+export default async function PrivacyPolicyPage() {
+    const settings = await getBusinessSettingsServer()
+    const phone = settings.business_phone_display || settings.business_phone
+
     return (
         <main className="py-20 md:py-32">
             <div className="container max-w-4xl">
@@ -69,8 +73,8 @@ export default function PrivacyPolicyPage() {
                         <p className="text-brandy-rose-900/80 leading-relaxed">
                             If you have any questions about this Privacy Policy, please contact us at:
                             <br /><br />
-                            <strong>Email:</strong> contact@chesquecleaning.com<br />
-                            <strong>Phone:</strong> (551) 389-7394
+                            {settings.business_email && <><strong>Email:</strong> {settings.business_email}<br /></>}
+                            {phone && <><strong>Phone:</strong> {phone}</>}
                         </p>
                     </section>
                 </div>

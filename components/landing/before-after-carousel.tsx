@@ -159,7 +159,7 @@ export function BeforeAfterCarousel({ items, displayMode, statCount, statRegion 
 
       <div className="mt-12 text-center">
         <p className="text-2xl md:text-3xl font-heading text-foreground">
-          {statCount}+ homes transformed in {statRegion}
+          {statCount}+ homes transformed{statRegion && ` in ${statRegion}`}
         </p>
         <button
           type="button"
