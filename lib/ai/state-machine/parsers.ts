@@ -224,7 +224,7 @@ function realDate(y: number, m: number, d: number): boolean {
   const dt = new Date(Date.UTC(y, m - 1, d))
   return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d
 }
-const weekdayOf = (s: string): number => {
+export const weekdayOf = (s: string): number => {
   const [y, m, d] = s.split('-').map(Number)
   return new Date(Date.UTC(y, m - 1, d)).getUTCDay()
 }
@@ -271,6 +271,8 @@ function monthDay(m: number, d: number, today: string): string | null {
   if (here >= today) return here
   return realDate(year + 1, m, d) ? iso(year + 1, m, d) : null
 }
+
+const WEEKDAY_QUALIFIER = new RegExp(String.raw`\b(?:${MONTH_RE}|months?|years?|first|second|third|fourth|fifth|last)\b`)
 
 /**
  * A date only when the WHOLE message supports it: one cue (a date, a relative day, or a weekday,
@@ -327,6 +329,8 @@ export function parseDate(text: string, today: string): string | null {
   }
   if (days.length > 1) return null
   if (days.length === 1) {
+    // "the first monday of january", "monday next month", "last friday": more than a weekday, so not next week's
+    if (WEEKDAY_QUALIFIER.test(rest)) return null
     if (!ord) {
       // Always after today: "monday" said on a Monday is next week's Monday
       return addDays(today, (days[0] - weekdayOf(today) + 7) % 7 || 7)

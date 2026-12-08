@@ -162,6 +162,15 @@ describe('parseDate: one cue, the whole message', () => {
     ['monday at 2pm', '2026-12-14'], ['tomorrow at 3', '2026-12-08'], ['sat', '2026-12-12'], ['sun', '2026-12-13'],
     ['dec 14 or 15', null], ['friday dec 18', '2026-12-18'], ['friday dec 19', null], ['next week', null],
   ])('%s -> %s', (text, want) => expect(parseDate(text as string, T)).toBe(want))
+  // A weekday next to a month, "month", "year" or a position word is not next week's weekday: the model reads it
+  it.each([
+    'the first monday of january', 'monday next month', 'a monday in january', 'last monday of the month',
+    'the second friday', 'friday next year', 'last friday',
+  ])('%s -> null', text => expect(parseDate(text, T)).toBeNull())
+  it.each([
+    ['next monday', '2026-12-14'], ['this friday', '2026-12-11'], ['on monday', '2026-12-14'], ['monday the 14th', '2026-12-14'],
+    ['monday please', '2026-12-14'], ['how about friday', '2026-12-11'],
+  ])('%s is still %s', (text, want) => expect(parseDate(text, T)).toBe(want))
   it('weekday abbreviations', () => {
     for (const [s, d] of [['mon', 1], ['tue', 2], ['tues', 2], ['wed', 3], ['thu', 4], ['thur', 4], ['thurs', 4], ['fri', 5], ['sat', 6], ['sun', 0]] as const) {
       expect(mentionedWeekday(s)).toBe(d)
