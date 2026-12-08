@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createAdminClient } from '@/lib/supabase/server'
 import { timingSafeEqual } from 'crypto'
 import { logger } from '@/lib/logger'
+import { normalizePhone } from '@/lib/formatters'
 
 // ============================================
 // TIPOS DE EVENTOS RECEBIDOS DO N8N
@@ -177,6 +178,13 @@ async function handleClientUpdate(supabase: AdminClient, data: Record<string, un
             { error: 'No valid fields to update' },
             { status: 400 }
         )
+    }
+
+    // The app stores and looks up 10 digits: any other format would never match this person again.
+    if ('telefone' in sanitizedUpdates) {
+        const phone = normalizePhone(String(sanitizedUpdates.telefone ?? ''))
+        if (!phone) return NextResponse.json({ error: 'Invalid phone' }, { status: 400 })
+        sanitizedUpdates.telefone = phone
     }
 
     const { data: updated, error } = await supabase
