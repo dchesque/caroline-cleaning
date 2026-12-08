@@ -1,12 +1,12 @@
 // lib/ai/__tests__/carol-live.eval.test.ts
-// Evaluation of the REAL model on what the parsers leave to it: twenty customer phrases, each with ONE expected result.
+// Evaluation of the REAL model on what the parsers leave to it: twenty-one customer phrases, each with ONE expected result.
 // Real engine and handlers, services in memory (helpers.ts); the model is the real CarolLLM through OpenRouter.
 //
 //   Default run (CI):   the `live` block is skipped; only "the parsers leave this to the model" runs (pure code, no model).
 //   Live run:           OPENROUTER_API_KEY (and optionally CAROL_DEFAULT_MODEL) in the shell, then
 //                         bash:        CAROL_LIVE_EVAL=1 npm test -- lib/ai/__tests__/carol-live.eval
 //                         PowerShell:  $env:CAROL_LIVE_EVAL='1'; npm test -- lib/ai/__tests__/carol-live.eval
-//   Target: 20 of 20, three runs in a row. It spends real tokens: never part of the normal run.
+//   Target: 21 of 21, three runs in a row. It spends real tokens: never part of the normal run.
 //
 // "Today" is 2026-12-07 (a Monday, New York) for the whole file: handlers read todayNY() (mocked), and the model's
 // date prompt reads `new Date()` (faked; timers stay real, the HTTP client needs them).
@@ -182,6 +182,16 @@ const ROWS: Row[] = [
       expect(t.ctx).toMatchObject({ state: 'CONFIRM_SUMMARY', selected_date: '2026-12-14', selected_time: '14:00' })
     },
   },
+  {
+    state: 'CONFIRM_SUMMARY', phrase: 'can we do wednesday instead', parser: 'confirmation', model: null,
+    expected: 'a correction: ASK_DATE, nothing created, no model call',
+    context: atSummary,
+    check: t => {
+      bookedNothing(t)
+      expect(t.reply).toBe(REPLIES.booking_correction({}))
+      expect(t.ctx).toMatchObject({ state: 'ASK_DATE', selected_date: null, selected_time: null })
+    },
+  },
 
   // ── ASK_SERVICE_TYPE ──
   {
@@ -299,13 +309,9 @@ function leavesToModel(row: Row): boolean {
 }
 
 describe('carol live eval: the parsers leave these phrases to the model', () => {
-  // Brief row left out: at this commit parseConfirmation reads a message starting with "can" as a question (null),
-  // so the summary is shown again instead of going to ASK_DATE. Production fix: plan 03 final fix wave.
-  it.todo('CONFIRM_SUMMARY: "can we do wednesday instead" -> ASK_DATE, nothing created')
-
-  it('has twenty rows, each phrase once', () => {
-    expect(ROWS).toHaveLength(20)
-    expect(new Set(ROWS.map(r => r.phrase)).size).toBe(20)
+  it('has twenty-one rows, each phrase once', () => {
+    expect(ROWS).toHaveLength(21)
+    expect(new Set(ROWS.map(r => r.phrase)).size).toBe(21)
   })
 
   it.each(ROWS.map(r => [`${r.state}: ${r.phrase.slice(0, 60)}`, r] as const))('%s', (_name, row) => {

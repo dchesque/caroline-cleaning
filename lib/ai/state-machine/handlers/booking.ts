@@ -5,7 +5,8 @@ import { MAX_COLLECTION_RETRIES } from '../types'
 import type { CarolLLM } from '../../llm'
 import { getDurationForService } from '../validators'
 import {
-  MAX_DAYS_AHEAD, dateProblem, normalizeClock, parseChannel, parseClockTime, parseConfirmation, parseDecline, parseServiceType, parseTime, timeIsUnclear, validDate,
+  MAX_DAYS_AHEAD, dateProblem, mentionedWeekday, normalizeClock, parseChannel, parseClockTime, parseConfirmation, parseDate, parseDecline,
+  parseServiceType, parseTime, timeIsUnclear, validDate, weekdayOf,
 } from '../parsers'
 import { askAgain, readDate, readYesNo } from './ask-again'
 import { handleNewCustomerAddress } from './customer'
@@ -456,6 +457,17 @@ function clockPlus(hhmm: string, minutes: number): string {
   return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`
 }
 
+/** The message asks for a change, or names a day, date or time that is not the summary's. */
+function asksForChange(message: string, visit: PendingVisit): boolean {
+  if (/\b(?:instead|change|different|another|earlier|later)\b/i.test(message)) return true
+  const day = mentionedWeekday(message)
+  if (day !== null && day !== weekdayOf(visit.date)) return true
+  const date = parseDate(message, todayNY())
+  if (date && date !== visit.date) return true
+  const time = parseClockTime(message)
+  return time !== null && time !== visit.time
+}
+
 /**
  * CONFIRM_SUMMARY: Show what Carol is about to book and ask. NOTHING is written here.
  * yes -> CREATE_BOOKING; correction -> a new date; no -> nothing is booked; not understood -> the summary again.
@@ -479,7 +491,9 @@ export const handleConfirmSummary: StateHandler = async (message, context, servi
     return { nextState: 'CONFIRM_SUMMARY', response: summary }
   }
 
-  const intent = parseConfirmation(message, 'book') // writes: a sentence of the closed list, or ask again
+  let intent = parseConfirmation(message, 'book') // writes: a sentence of the closed list, or ask again
+  // "can we do wednesday instead", "3pm please": a correction phrased as a request. A correction writes nothing.
+  if (intent === null && asksForChange(message, visit)) intent = 'correction'
 
   // Not understood: ask again. Nothing is booked on a guess.
   if (intent === null) {

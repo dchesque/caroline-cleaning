@@ -235,6 +235,27 @@ describe('writing confirmations: only a sentence of the closed list acts', () =>
       expect(s.cancelAppointment).not.toHaveBeenCalled()
       expect(l.classifyIntent).not.toHaveBeenCalled()
     })
+  // The summary is Monday, December 14 at 2:00 PM. Another day or time, or a word that asks for a change, is a
+  // correction even when it is phrased as a request: nothing is written, the date is asked again.
+  it.each([
+    'can we do wednesday instead', 'could you make it 3pm', 'wednesday would be better', '3pm please', 'the 16th would be better',
+    'can I change it', 'is there anything earlier?', 'a different day please',
+  ])('CONFIRM_SUMMARY: "%s" is a correction: back to the date, nothing written', async m => {
+    const s = services()
+    const l = llm()
+    const r = await handleConfirmSummary(m, ctx({ booking_id: null }), s as any, l as any)
+    expect(r).toMatchObject({
+      nextState: 'ASK_DATE', response: REPLIES.booking_correction({}),
+      contextUpdates: { selected_date: null, selected_time: null, available_slots: null },
+    })
+    expect(s.cancelAppointment).not.toHaveBeenCalled()
+    expect(l.classifyIntent).not.toHaveBeenCalled()
+  })
+  it.each(['so monday at 2pm', 'monday the 14th then', '2pm it is'])(
+    'CONFIRM_SUMMARY: "%s" repeats the summary\'s own day and time: not a correction, and not a yes', async m => {
+      const r = await handleConfirmSummary(m, ctx({ booking_id: null }), services() as any, llm() as any)
+      expect(r.nextState).toBe('CONFIRM_SUMMARY')
+    })
   it.each(['yes', 'Yes please!', 'go ahead and book it', "yes I'm sure", '👍'])('CONFIRM_SUMMARY: "%s" books', async m => {
     const r = await handleConfirmSummary(m, ctx({ booking_id: null }), services() as any, llm() as any)
     expect(r.nextState).toBe('CREATE_BOOKING')
