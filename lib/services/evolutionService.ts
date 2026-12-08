@@ -4,6 +4,7 @@
 
 import { createAdminClient } from '@/lib/supabase/server'
 import { logger } from '@/lib/logger'
+import { normalizePhone } from '@/lib/formatters'
 
 export type EvolutionEventType =
     | 'newLead'
@@ -136,6 +137,12 @@ async function sendText(to: string, text: string): Promise<void> {
     }
 }
 
+/** WhatsApp needs digits with the country code: '(704) 555-1234' -> '17045551234'. Null when it is not a US number. */
+function whatsappNumber(phone: string): string | null {
+    const us = normalizePhone(phone)
+    return us ? `1${us}` : null
+}
+
 type ProfileRow = {
     phone: string | null
     notification_types: Record<string, boolean> | null
@@ -150,9 +157,11 @@ async function getEligiblePhones(eventType: EvolutionEventType): Promise<string[
             .select('phone, notification_types, sms_notifications')
             .in('role', ['admin', 'manager'])
 
+        // A profile phone that is not a full US number is dropped: the Conta screen only takes US numbers
         return (data ?? [])
             .filter((p: ProfileRow) => p.phone && p.sms_notifications && p.notification_types?.[prefKey])
-            .map((p: ProfileRow) => p.phone as string)
+            .map((p: ProfileRow) => whatsappNumber(p.phone as string))
+            .filter((n: string | null): n is string => n !== null)
     } catch (err) {
         logger.warn('[Evolution] getEligiblePhones error (swallowed)', { err: String(err) })
         return []
@@ -162,7 +171,8 @@ async function getEligiblePhones(eventType: EvolutionEventType): Promise<string[
 /**
  * Format a message for the given event type and send it to all eligible admins.
  *
- * Eligible = role is admin/manager + sms_notifications = true + notification_types[key] = true.
+ * Eligible = role is admin/manager + sms_notifications = true (the "WhatsApp alerts" switch of the Conta screen)
+ * + notification_types[key] = true + a US phone on the profile.
  * EVOLUTION_ADMIN_PHONE (if set) is always included as a catch-all regardless of profile prefs.
  *
  * Fire-and-forget safe: call without await or with await — never throws, never blocks callers.
@@ -177,10 +187,10 @@ export async function notifyAdmins(
         if (!text) return
 
         const profilePhones = await getEligiblePhones(eventType)
+        // The main number: a US number gets the same format (so the same person is not sent to twice);
+        // anything else (another country, a group id) goes out exactly as the owner set it
         const catchAll = process.env.EVOLUTION_ADMIN_PHONE
-        const phones = catchAll
-            ? Array.from(new Set([...profilePhones, catchAll]))
-            : profilePhones
+        const phones = Array.from(new Set(catchAll ? [...profilePhones, whatsappNumber(catchAll) ?? catchAll] : profilePhones))
 
         if (phones.length === 0) {
             logger.info('[Evolution] no eligible recipients', { eventType })

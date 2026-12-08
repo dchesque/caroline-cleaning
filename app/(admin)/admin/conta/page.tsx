@@ -51,6 +51,18 @@ export default function ContaPage() {
     const accountT = t('account')
     const commonT = t('common')
     const dateLocale = locale === 'pt-BR' ? ptBR : enUS
+    // What the sender of the alerts really does (lib/services/evolutionService.ts): WhatsApp, never SMS.
+    // shortcut: written here because lib/admin-i18n/translations.ts was not this fix's to edit; move both texts
+    // there (in place of `smsNotifications`) when it is free.
+    const alertsT = locale === 'pt-BR'
+        ? {
+            whatsapp: 'Alertas por WhatsApp',
+            note: 'Os alertas chegam por WhatsApp no telefone do seu perfil (número dos EUA). "Novo Agendamento" também avisa de cancelamentos e remarcações feitos pelo chat. "Novo Lead" também avisa de pedidos de ligação. O número principal de alertas, definido no servidor, recebe sempre todos os alertas, mesmo com estas opções desligadas.',
+        }
+        : {
+            whatsapp: 'WhatsApp alerts',
+            note: 'Alerts are sent by WhatsApp to the phone on your profile (US number). "New Appointment" also covers cancellations and reschedules made in the chat. "New Lead" also covers call-back requests. The main alert number, set on the server, always gets every alert, even with these options off.',
+        }
 
     const [profile, setProfile] = useState<UserProfile | null>(null)
     const [loading, setLoading] = useState(true)
@@ -469,12 +481,13 @@ export default function ContaPage() {
                                     <Label className="text-base font-semibold">{accountT.preferences.notifications}</Label>
                                 </div>
                                 <p className="text-sm text-muted-foreground">{accountT.preferences.notificationsDescription}</p>
+                                <p className="text-sm text-muted-foreground">{alertsT.note}</p>
 
                                 <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
                                     <div className="flex items-center justify-between p-4 rounded-lg border border-[#F7F2ED] bg-[#FDF8F6]/10">
                                         <div className="flex items-center gap-3">
                                             <MessageSquare className="h-5 w-5 text-gray-400" />
-                                            <span className="text-sm font-medium">{accountT.preferences.smsNotifications}</span>
+                                            <span className="text-sm font-medium">{alertsT.whatsapp}</span>
                                         </div>
                                         <Switch
                                             checked={profile.sms_notifications}
@@ -489,7 +502,8 @@ export default function ContaPage() {
                                     {accountT.preferences.notificationTypes.title}
                                 </Label>
                                 <div className="grid grid-cols-1 md:grid-cols-2 gap-x-12 gap-y-4">
-                                    {Object.entries(profile.notification_types).map(([key, value]) => (
+                                    {/* appointmentReminder is stored on old profiles and read by no code: a switch that does nothing is not shown */}
+                                    {Object.entries(profile.notification_types).filter(([key]) => key !== 'appointmentReminder').map(([key, value]) => (
                                         <div key={key} className="flex items-center justify-between">
                                             <span className="text-sm text-gray-700">
                                                 {(accountT.preferences.notificationTypes as Record<string, string>)[key]}
