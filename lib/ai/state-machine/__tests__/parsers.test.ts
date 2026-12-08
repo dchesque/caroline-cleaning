@@ -296,10 +296,26 @@ const CANCEL_YES = [
   'please cancel my appointment', 'go ahead', 'ok',
 ]
 const RESCHEDULE_YES = ['yes', 'yes move it', 'ok', 'reschedule it please', 'go ahead', 'reschedule', 'move it', 'change it']
+// Natural sentences added as whole entries: "I am sure" on all three, "please go ahead and <verb> it" on its own kind only
+const SURE = ['i am sure', 'I am sure', 'yes i am sure', 'Yes, I am sure.', 'I am sure, thanks']
+const GO_AHEAD_BOOK = ['please go ahead and book it', 'yes please go ahead and book it', 'Please go ahead and book it, thanks!']
+const GO_AHEAD_CANCEL = ['please go ahead and cancel it', 'Please go ahead and cancel it.']
+// What stands next to them is still not a yes, on any of the three
+const NOT_SURE = [
+  'i am', 'i am not sure', 'i am sure?', 'am i sure', 'are you sure', 'i am sure it is wrong', 'i am sure but change the time',
+  'i am ok', 'i am fine', 'i am good', 'yes i am', 'i am sure not', 'not sure', 'i am pretty sure', 'sure i am',
+]
+const NOT_GO_AHEAD = [
+  'please go ahead and', 'go ahead and', 'please go ahead and book', 'please go ahead and book it for tuesday',
+  'please go ahead and book it?', 'please do not go ahead and book it', 'please go ahead and book the other one',
+  'please go ahead and cancel', 'please go ahead and cancel the other one', 'please go ahead and cancel it?',
+  'please go ahead and move it', 'please go ahead and reschedule it', 'please go ahead and change it',
+]
 
 describe('table: CONFIRM_SUMMARY (book)', () => {
   it.each([
-    ...rows('yes', BOOK_YES),
+    ...rows('yes', [...BOOK_YES, ...SURE, ...GO_AHEAD_BOOK]),
+    ...rows('not yes', [...NOT_SURE, ...NOT_GO_AHEAD, ...GO_AHEAD_CANCEL]),
     ...rows('not yes', [
       "I'm fine", 'im fine thanks', 'I am ok', 'i’m alright', "I'm good", 'fine by me', 'is that ok', 'so is it confirmed',
       'so is my appointment confirmed', 'and is that ok', 'ok is that ok', 'do i confirm', 'do you confirm', 'so do i go ahead',
@@ -312,7 +328,8 @@ describe('table: CONFIRM_SUMMARY (book)', () => {
 
 describe('table: CONFIRM_CANCEL (cancel)', () => {
   it.each([
-    ...rows('yes', CANCEL_YES),
+    ...rows('yes', [...CANCEL_YES, ...SURE, ...GO_AHEAD_CANCEL]),
+    ...rows('not yes', [...NOT_SURE, ...NOT_GO_AHEAD, ...GO_AHEAD_BOOK]),
     ...rows('not yes', [
       'ok i would like to book my cleaning', 'ok would you book my appointment', 'yes book', 'ok book', 'book it', "it's ok",
       "that's ok", 'thats okay', "that's alright", 'all good', "it's all good", 'no worries', "it's fine", "I'm fine",
@@ -324,7 +341,8 @@ describe('table: CONFIRM_CANCEL (cancel)', () => {
 
 describe('table: CONFIRM_RESCHEDULE (reschedule)', () => {
   it.each([
-    ...rows('yes', RESCHEDULE_YES),
+    ...rows('yes', [...RESCHEDULE_YES, ...SURE]),
+    ...rows('not yes', [...NOT_SURE, ...NOT_GO_AHEAD, ...GO_AHEAD_BOOK, ...GO_AHEAD_CANCEL]),
     ...rows('not yes', ["that's fine", "it's ok", 'book it', 'ok i would like to book my cleaning', 'cancel it', 'yes cancel it']),
     ...rows('no', ['no keep the old one', 'no']),
   ] as [string, Want][])('%s -> %s', check('reschedule'))
@@ -345,15 +363,16 @@ const INTERJ = [
   'yes', 'yeah', 'yep', 'yup', 'ya', 'y', 'ok', 'okay', 'k', 'sure', 'alright', 'all right', 'absolutely', 'definitely', 'of course',
   'correct', 'right', 'exactly', 'perfect', 'great', 'sounds good', 'looks good', 'that works', 'works for me', "that's right",
   "that's correct", 'yea', 'sounds great', 'looks great', 'that is correct', 'thats correct', 'that works for me', 'please go ahead', 'confirmed', 'confirm', 'i confirm', 'go ahead', 'go for it', 'do it', 'please do',
-  "let's do it", "i'm sure", "yes i'm sure",
+  "let's do it", "i'm sure", "yes i'm sure", 'i am sure', 'yes i am sure',
 ]
 const PHRASE: Record<ConfirmationKind, string[]> = {
   book: ['book it', 'book that', 'book me', 'book me in', 'book my appointment', 'book the appointment', 'book my cleaning',
-    'book the cleaning', 'go ahead and book it', 'go ahead and book', 'please book it', 'lock it in', 'schedule it', 'set it up', "let's book it"],
+    'book the cleaning', 'go ahead and book it', 'go ahead and book', 'please book it', 'lock it in', 'schedule it', 'set it up', "let's book it",
+    'please go ahead and book it', 'yes please go ahead and book it'],
   cancel: ['cancel', 'cancel it', 'cancel that', 'cancel my appointment', 'cancel the appointment', 'cancel my visit', 'cancel my cleaning',
     'i want to cancel', 'i want to cancel it', 'i would like to cancel', 'i would like to cancel it', "i'd like to cancel",
     "i'd like to cancel it", 'i need to cancel', 'i need to cancel it', 'please cancel', 'please cancel it', 'go ahead and cancel',
-    'go ahead and cancel it'],
+    'go ahead and cancel it', 'please go ahead and cancel it'],
   reschedule: ['move it', 'change it', 'reschedule', 'reschedule it', 'i want to reschedule', 'i would like to reschedule',
     "i'd like to reschedule", "let's reschedule", "let's move it", 'go ahead and move it', 'go ahead and reschedule'],
 }
@@ -447,7 +466,7 @@ describe('round 4: negation with any apostrophe, more negators', () => {
 describe('round 5: a reassurance frame in front of an interjection is never a yes', () => {
   const FRAMES = ['it is', 'its', "it's", 'that is', 'thats', "that's", 'im', "i'm", 'i am', 'all', 'yes it is', 'yes its', "yes it's", 'is it', 'is that']
   // The only frame + interjection pairs that are entries of the list themselves
-  const SAFE = ["that's right", 'thats right', "that's correct", 'thats correct', 'that is correct', 'im sure', "i'm sure", 'all right']
+  const SAFE = ["that's right", 'thats right', "that's correct", 'thats correct', 'that is correct', 'im sure', "i'm sure", 'i am sure', 'all right']
   it.each(KINDS)('%s', kind => {
     const falseYes: string[] = []
     const missing = new Set(SAFE)

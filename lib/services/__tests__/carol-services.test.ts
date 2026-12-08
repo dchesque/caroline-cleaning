@@ -20,7 +20,7 @@ type Query = {
 type Kind = 'count' | 'own' | 'recheck'
 type Options = {
   client?: unknown; rows?: Row[]; slots?: string[]
-  insertError?: unknown; undoError?: unknown; updateError?: unknown; readError?: unknown; errors?: Partial<Record<Kind, unknown>>
+  insertError?: unknown; undoError?: unknown; updateError?: unknown; readError?: unknown; tableErrors?: Record<string, unknown>; errors?: Partial<Record<Kind, unknown>>
 }
 
 // A TIME column: '14:00' and '14:00:00' are the same value
@@ -36,6 +36,12 @@ function db(o: Options = {}) {
   const queries: Query[] = []
   const answer = (q: Query) => {
     const client = (o.client === undefined ? CLIENT : o.client) as Row | null
+    // any query on that table fails
+    if (o.tableErrors?.[q.table]) return { data: null, error: o.tableErrors[q.table] }
+    // a new client row
+    if (q.table === 'clientes' && q.op === 'insert') {
+      return o.insertError ? { data: null, error: o.insertError } : { data: { id: 'lead-1', nome: q.payload.nome }, error: null }
+    }
     // an update answers with the rows it changed: none when no client has that id
     if (q.table === 'clientes' && q.op === 'update') {
       return o.updateError ? { data: null, error: o.updateError } : { data: client && client.id === q.eq.id ? [{ id: client.id }] : [], error: null }
@@ -74,7 +80,7 @@ function db(o: Options = {}) {
           else if (prop === 'not' && a[1] === 'in') {
             const list: string[] = String(a[2]).match(/[\w-]+/g) ?? []
             where(a[0], v => !list.includes(String(v)))
-          } else if (prop !== 'single' && prop !== 'maybeSingle' && prop !== 'limit') throw new Error(`fake db: filter not supported: ${prop}`)
+          } else if (!['single', 'maybeSingle', 'limit', 'order', 'contains', 'upsert'].includes(prop)) throw new Error(`fake db: filter not supported: ${prop}`)
           return builder
         }
       },
@@ -394,6 +400,17 @@ describe('updateLead', () => {
     expect(await new CarolServices().updateLead('ghost', ADDRESS)).toMatchObject({ status: 'not_found', updated_fields: [] })
   })
 
+  it.each([{ zip_code: ' ' }, { nome: '', email: null }, { not_a_column: 'x' }, {}])('nothing to write (%j): no_changes, never updated, and no write', async empty => {
+    const { updates } = db()
+    expect(await new CarolServices().updateLead('c1', empty)).toMatchObject({ status: 'no_changes', client_id: 'c1', updated_fields: [] })
+    expect(updates()).toHaveLength(0)
+  })
+
+  it('nothing to write and no client has that id: not_found', async () => {
+    db()
+    expect(await new CarolServices().updateLead('ghost', { zip_code: ' ' })).toMatchObject({ status: 'not_found', updated_fields: [] })
+  })
+
   it('an empty value is not written and not reported as written', async () => {
     db()
     expect((await new CarolServices().updateLead('c1', { ...ADDRESS, zip_code: ' ' })).updated_fields).toEqual(['endereco_completo'])
@@ -403,6 +420,75 @@ describe('updateLead', () => {
     db({ updateError: { code: '23514', message: 'violates check', details: 'Failing row contains (John Smith, 9 Oak Ave)' } })
     expect((await new CarolServices().updateLead('c1', ADDRESS)).status).toBe('error')
     expect(JSON.stringify((logger.error as jest.Mock).mock.calls)).not.toMatch(/John|Oak Ave/)
+  })
+})
+
+describe('createLead', () => {
+  const LEAD = { name: 'John Smith', phone: '7045551234', address: '9 Oak Ave, Charlotte, NC 28202', zip_code: '28202' }
+  const logged = () => JSON.stringify((['debug', 'info', 'warn', 'error'] as const).flatMap(m => (logger[m] as jest.Mock).mock.calls))
+
+  it('creates the row and fires no tracking event of its own: the one Lead conversion is the caller\'s', async () => {
+    const { queries } = db({ client: null })
+    expect(await new CarolServices().createLead(LEAD)).toMatchObject({ status: 'created', client_id: 'lead-1', client_name: 'John Smith' })
+    expect(queries.filter(q => q.table === 'clientes' && q.op === 'insert')).toHaveLength(1)
+    expect(fetchSpy).not.toHaveBeenCalled()
+    expect(logged()).not.toMatch(/John|Smith|7045551234|Oak Ave/)
+  })
+
+  it('a phone that already has a client: existing, nothing written, no event', async () => {
+    const { queries } = db()
+    expect(await new CarolServices().createLead(LEAD)).toMatchObject({ status: 'existing', client_id: 'c1' })
+    expect(queries.some(q => q.op === 'insert')).toBe(false)
+    expect(fetchSpy).not.toHaveBeenCalled()
+  })
+
+  it('the insert fails: error, and the log carries the code only', async () => {
+    db({ client: null, insertError: { code: '23505', message: 'duplicate key value', details: 'Key (telefone)=(7045551234) already exists. John Smith' } })
+    expect((await new CarolServices().createLead(LEAD)).status).toBe('error')
+    expect(logged()).toContain('23505')
+    expect(logged()).not.toMatch(/John|Smith|7045551234|Oak Ave|duplicate/)
+  })
+})
+
+describe('logs carry ids and error codes only', () => {
+  const PG = { code: '57014', message: 'canceling statement: John Smith', details: 'Failing row contains (John Smith, 7045551234, 9 Oak Ave, 28202)' }
+  const logged = () => JSON.stringify((['debug', 'info', 'warn', 'error'] as const).flatMap(m => (logger[m] as jest.Mock).mock.calls))
+  const clean = () => {
+    expect(logged()).not.toMatch(/John|Smith|7045551234|\(704\)|Oak Ave|28202|canceling|Failing row/)
+  }
+
+  it('findCustomerByPhone does not log the phone', async () => {
+    db()
+    expect((await new CarolServices().findCustomerByPhone('(704) 555-1234')).found).toBe(true)
+    clean()
+  })
+
+  it('scheduleCallback: no phone on the way in, the code only when the insert fails', async () => {
+    db({ tableErrors: { callbacks: PG } })
+    expect((await new CarolServices().scheduleCallback({ client_id: 'c1', phone: '7045551234', preferred_time: '15:00' })).status).toBe('error')
+    expect(logged()).toContain('57014')
+    clean()
+  })
+
+  it('checkZipCoverage: the code only when the read fails, and not the ZIP', async () => {
+    db({ tableErrors: { areas_atendidas: PG } })
+    expect((await new CarolServices().checkZipCoverage('28202')).covered).toBe(false)
+    expect(logged()).toContain('57014')
+    clean()
+  })
+
+  it('getAvailableSlots: the code only when the RPC fails, in the log and in what it throws', async () => {
+    db().rpc.mockResolvedValueOnce({ data: null, error: PG })
+    await expect(new CarolServices().getAvailableSlots('2099-06-15', 120)).rejects.toThrow(/^getAvailableSlots failed$/)
+    expect(logged()).toContain('57014')
+    clean()
+  })
+
+  it('updateSession: the code only when the write fails', async () => {
+    db({ tableErrors: { chat_sessions: PG } })
+    await new CarolServices().updateSession('s1', { ...new CarolServices().getDefaultContext(), cliente_nome: 'John Smith', cliente_telefone: '7045551234' })
+    expect(logged()).toContain('57014')
+    clean()
   })
 })
 

@@ -5,6 +5,7 @@ import { timingSafeEqual } from 'crypto'
 import { logger } from '@/lib/logger'
 import { CarolActionsSchema, parseJson } from '@/lib/validation/schemas'
 import { notifyAdmins } from '@/lib/services/evolutionService'
+import { fireServerConversion } from '@/lib/tracking/server'
 
 type ActionType =
     | 'create_lead'
@@ -127,6 +128,22 @@ async function actionCreateLead(services: CarolServices, sessionId: string, para
         )
         if (result.status === 'created') {
             notifyAdmins('newLead', { name: result.client_name ?? name, phone, service: service_interest, source: 'carol_chat' }).catch(() => {})
+            // The one Lead conversion of this lead: createLead fires none itself. Tracking never fails the action.
+            try {
+                fireServerConversion({
+                    eventName: 'Lead',
+                    userData: {
+                        phone: phone || undefined,
+                        email: email || undefined,
+                        first_name: typeof name === 'string' ? name.split(' ')[0] : undefined,
+                        zip_code: zip_code || undefined,
+                        country: 'us',
+                    },
+                    customData: { content_name: 'Chat Carol', content_category: 'Lead' },
+                })
+            } catch {
+                // the lead is created either way
+            }
         }
         return result
     } catch (e) {

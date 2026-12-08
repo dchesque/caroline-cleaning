@@ -3,12 +3,18 @@ import { NextRequest } from 'next/server'
 process.env.CRON_SECRET = 'test-secret'
 
 const cancelAppointment = jest.fn()
+const createLead = jest.fn()
+const fireServerConversion = jest.fn()
 const insert = jest.fn(async () => ({ error: null }))
 
 jest.mock('@/lib/supabase/server', () => ({ createAdminClient: () => ({ from: () => ({ insert }) }) }))
 jest.mock('@/lib/services/carol-services', () => ({
-  CarolServices: jest.fn(() => ({ cancelAppointment: (...a: unknown[]) => cancelAppointment(...a) })),
+  CarolServices: jest.fn(() => ({
+    cancelAppointment: (...a: unknown[]) => cancelAppointment(...a),
+    createLead: (...a: unknown[]) => createLead(...a),
+  })),
 }))
+jest.mock('@/lib/tracking/server', () => ({ fireServerConversion: (...a: unknown[]) => fireServerConversion(...a) }))
 jest.mock('@/lib/services/evolutionService', () => ({ notifyAdmins: jest.fn(async () => undefined) }))
 jest.mock('@/lib/logger', () => ({ logger: { error: jest.fn(), warn: jest.fn(), info: jest.fn(), debug: jest.fn() } }))
 
@@ -55,5 +61,37 @@ describe('POST /api/carol/actions: cancel_appointment', () => {
     const res = await cancel({ appointment_id: 'a1', client_id: 'c1' })
     expect(res.status).toBe(500)
     expect(await res.json()).toMatchObject({ success: false, result: { status: 'error' } })
+  })
+})
+
+describe('POST /api/carol/actions: create_lead', () => {
+  const create = () =>
+    POST(new NextRequest('http://localhost/api/carol/actions', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: 'Bearer test-secret' },
+      body: JSON.stringify({ action: 'create_lead', session_id: 's1', params: { name: 'John Smith', phone: '7045551234', zip_code: '29708' } }),
+    }))
+  beforeEach(() => jest.clearAllMocks())
+
+  // createLead fires no event of its own: each caller fires the one Lead conversion of a lead it created
+  it('a lead that was created: one Lead conversion', async () => {
+    createLead.mockResolvedValue({ status: 'created', client_id: 'lead-1', client_name: 'John Smith', message: '' })
+    expect((await create()).status).toBe(200)
+    expect(fireServerConversion).toHaveBeenCalledTimes(1)
+    expect(fireServerConversion).toHaveBeenCalledWith(expect.objectContaining({
+      eventName: 'Lead', userData: expect.objectContaining({ phone: '7045551234', first_name: 'John', zip_code: '29708' }),
+    }))
+  })
+
+  it.each(['existing', 'error'])('status %s: no conversion', async status => {
+    createLead.mockResolvedValue({ status, client_id: null, client_name: null, message: '' })
+    await create()
+    expect(fireServerConversion).not.toHaveBeenCalled()
+  })
+
+  it('a tracking failure does not turn a created lead into an error', async () => {
+    createLead.mockResolvedValue({ status: 'created', client_id: 'lead-1', client_name: 'John Smith', message: '' })
+    fireServerConversion.mockImplementationOnce(() => { throw new Error('tracking down') })
+    expect(await (await create()).json()).toMatchObject({ success: true, result: { status: 'created', client_id: 'lead-1' } })
   })
 })

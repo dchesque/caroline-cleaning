@@ -1,7 +1,7 @@
 // lib/ai/state-machine/handlers/faq.ts
 
-import type { StateHandler } from '../types'
-import type { UpdateResult } from '@/lib/services/carol-services'
+import type { CarolState, SessionContext, StateHandler } from '../types'
+import type { CarolServices, UpdateResult } from '@/lib/services/carol-services'
 import { logger } from '@/lib/logger'
 import { FAQ_FALLBACK } from '@/lib/ai/replies'
 import { guardFaqAnswer } from '@/lib/ai/llm'
@@ -12,10 +12,45 @@ async function saved(write: () => Promise<UpdateResult>, what: string): Promise<
     const result = await write()
     return result.status === 'updated' && result.updated_fields.length > 0
   } catch (err) {
-    logger.error(`[faq] Failed to save ${what}`, { error: err instanceof Error ? err.message : String(err) })
+    // The error's name only: its message can quote the row
+    logger.error(`[faq] Failed to save ${what}`, { error: err instanceof Error ? err.name : 'unknown' })
     return false
   }
 }
+
+const savePets = (services: CarolServices, clientId: string, pets: string) =>
+  saved(() => services.updateLead(clientId, { tem_pets: 'true', pets_detalhes: pets }), 'pet info')
+
+// Added to the notes on file, never in their place: the service reads them in the call that writes
+const saveAllergy = (services: CarolServices, clientId: string, allergy: string) =>
+  saved(() => services.appendLeadNote(clientId, `Allergy: ${allergy}`), 'allergy info')
+
+/**
+ * Pet / allergy info given before the session had a client row: written now that there is one.
+ * What could not be written stays pending.
+ */
+export async function savePendingLeadInfo(
+  clientId: string,
+  pending: NonNullable<SessionContext['pending_lead_info']>,
+  services: CarolServices,
+): Promise<Partial<SessionContext>> {
+  const { pets, allergy } = pending
+  const left: typeof pending = {}
+  const updates: Partial<SessionContext> = {}
+  if (pets) {
+    if (await savePets(services, clientId, pets)) updates.pets_info = pets
+    else left.pets = pets
+  }
+  if (allergy) {
+    if (await saveAllergy(services, clientId, allergy)) updates.allergy_info = allergy
+    else left.allergy = allergy
+  }
+  return { ...updates, pending_lead_info: left.pets || left.allergy ? left : null }
+}
+
+/** Back to where the customer was, never to the info step itself. */
+const backFrom = (context: SessionContext, step: CarolState): CarolState =>
+  !context.previousState || context.previousState === step ? 'DETECT_INTENT' : context.previousState
 
 /**
  * FAQ_RESPONSE: answer a general question only from what the admin stored, checked by guardFaqAnswer.
@@ -30,7 +65,7 @@ export const handleFaqResponse: StateHandler = async (message, context, services
     const stored = facts.name || facts.phone || facts.email || facts.hours || facts.cities.length || facts.faq.length
     if (question.trim() && stored) answer = guardFaqAnswer(await llm.generateFaq(question, facts), facts)
   } catch (err) {
-    logger.error('[faq] Could not answer from stored data', { error: err instanceof Error ? err.message : String(err) })
+    logger.error('[faq] Could not answer from stored data', { error: err instanceof Error ? err.name : 'unknown' })
   }
 
   return {
@@ -53,6 +88,8 @@ export const handleDeflectPrice: StateHandler = async (_message, _context, _serv
   return {
     nextState: 'DETECT_INTENT',
     response,
+    // The reply ends with "Want me to schedule it?": the next message answers it
+    contextUpdates: { schedule_offered: true },
   }
 }
 
@@ -72,22 +109,25 @@ export const handleSavePetInfo: StateHandler = async (message, context, services
   const extracted = await llm.extract('pet_info', message)
   const petDetails = extracted?.pets ?? extracted?.details ?? message.trim()
 
-  // "Saved" is only said when the record was really updated
+  // No client row yet: kept in the session and written when the lead is created. Not called "saved".
   const clientId = context.cliente_id
-  if (!clientId || !(await saved(() => services.updateLead(clientId, { tem_pets: 'true', pets_detalhes: petDetails }), 'pet info'))) {
+  if (!clientId) {
+    return {
+      nextState: backFrom(context, 'SAVE_PET_INFO'),
+      response: await llm.generate('info_noted', {}),
+      contextUpdates: { pending_lead_info: { ...context.pending_lead_info, pets: petDetails } },
+    }
+  }
+
+  // "Saved" is only said when the record was really updated
+  if (!(await savePets(services, clientId, petDetails))) {
     return { nextState: 'DETECT_INTENT', response: await llm.generate('update_failed', {}) }
   }
 
   const response = await llm.generate('pet_info_saved', {})
 
-  // Return to the previous state, with fallback and self-loop prevention
-  let returnState = context.previousState ?? 'DETECT_INTENT'
-  if (returnState === 'SAVE_PET_INFO') {
-    returnState = 'DETECT_INTENT'
-  }
-
   return {
-    nextState: returnState,
+    nextState: backFrom(context, 'SAVE_PET_INFO'),
     response,
     contextUpdates: {
       pets_info: petDetails,
@@ -111,22 +151,24 @@ export const handleSaveAllergyInfo: StateHandler = async (message, context, serv
   const extracted = await llm.extract('allergy_info', message)
   const allergyDetails = extracted?.allergies ?? extracted?.details ?? message.trim()
 
-  // Added to the notes on file, never in their place: the service reads them in the call that writes
+  // No client row yet: kept in the session and written when the lead is created. Not called "saved".
   const clientId = context.cliente_id
-  if (!clientId || !(await saved(() => services.appendLeadNote(clientId, `Allergy: ${allergyDetails}`), 'allergy info'))) {
+  if (!clientId) {
+    return {
+      nextState: backFrom(context, 'SAVE_ALLERGY_INFO'),
+      response: await llm.generate('info_noted', {}),
+      contextUpdates: { pending_lead_info: { ...context.pending_lead_info, allergy: allergyDetails } },
+    }
+  }
+
+  if (!(await saveAllergy(services, clientId, allergyDetails))) {
     return { nextState: 'DETECT_INTENT', response: await llm.generate('update_failed', {}) }
   }
 
   const response = await llm.generate('allergy_info_saved', {})
 
-  // Return to the previous state, with fallback and self-loop prevention
-  let returnState = context.previousState ?? 'DETECT_INTENT'
-  if (returnState === 'SAVE_ALLERGY_INFO') {
-    returnState = 'DETECT_INTENT'
-  }
-
   return {
-    nextState: returnState,
+    nextState: backFrom(context, 'SAVE_ALLERGY_INFO'),
     response,
     contextUpdates: {
       allergy_info: allergyDetails,

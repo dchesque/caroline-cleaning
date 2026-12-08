@@ -8,6 +8,7 @@ import {
   MAX_DAYS_AHEAD, dateProblem, normalizeClock, parseChannel, parseClockTime, parseConfirmation, parseDecline, parseServiceType, parseTime, timeIsUnclear, validDate,
 } from '../parsers'
 import { askAgain, readDate, readYesNo } from './ask-again'
+import { handleNewCustomerAddress } from './customer'
 import { fireServerConversion } from '@/lib/tracking/server'
 import { todayNY } from '@/lib/utils'
 import { logger } from '@/lib/logger'
@@ -25,7 +26,7 @@ const NEW_BOOKING = { selected_date: null, selected_time: null }
 /**
  * CONFIRM_ADDRESS: Show the customer's current address and ask if it's still correct.
  */
-export const handleConfirmAddress: StateHandler = async (message, context, _services, llm) => {
+export const handleConfirmAddress: StateHandler = async (message, context, services, llm) => {
   const address = context.cliente_endereco
   // No address on file: collect one instead of asking to confirm nothing
   if (!address) {
@@ -60,6 +61,14 @@ export const handleConfirmAddress: StateHandler = async (message, context, _serv
       silent: true,
       contextUpdates: { retry_count: 0 },
     }
+  }
+
+  // "no, it's 55 Oak St, Fort Mill SC 29708": the new address is in the answer. It is read as the address step reads
+  // one: with no ZIP the ZIP is asked, with one it goes through the area check before it is saved.
+  // An address has a number in it; a plain "no" is not sent to the model.
+  if (/\d/.test(message)) {
+    const given = await handleNewCustomerAddress(message, { ...context, retry_count: 0, address_awaiting_zip: null }, services, llm)
+    return { ...given, contextUpdates: { ...NEW_BOOKING, cliente_endereco: null, ...given.contextUpdates } }
   }
 
   // User said no (or that the address is wrong) — go back to collect a new address
@@ -429,7 +438,14 @@ function pendingVisit(context: SessionContext): PendingVisit | Missing {
 /** Back to the step that collects the missing piece, with that step's own question. */
 async function collectMissing(missing: Missing, llm: CarolLLM): Promise<HandlerResult> {
   if (missing === 'client') return { nextState: 'COLLECT_PHONE', response: await llm.generate('no_client_id', {}) }
-  if (missing === 'address') return { nextState: 'NEW_CUSTOMER_ADDRESS', response: await llm.generate('need_address', {}) }
+  // The client row has no address (the service said so, or the session has none): whatever the session holds goes
+  if (missing === 'address') {
+    return {
+      nextState: 'NEW_CUSTOMER_ADDRESS',
+      response: await llm.generate('need_address', {}),
+      contextUpdates: { cliente_endereco: null, cliente_zip: null },
+    }
+  }
   return { nextState: missing === 'date' ? 'ASK_DATE' : 'COLLECT_TIME', response: '', silent: true }
 }
 

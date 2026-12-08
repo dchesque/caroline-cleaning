@@ -129,18 +129,19 @@ const CONFIRM_INTERJ = [
   'of course', 'correct', 'right', 'exactly', 'perfect', 'great', 'sounds good', 'sounds great', 'looks good', 'looks great',
   'that works', 'that works for me', 'works for me', 'thats right', 'thats correct', 'that is correct', 'confirmed', 'confirm',
   'i confirm', 'go ahead', 'please go ahead', 'go for it', 'do it', 'please do', 'lets do it', 'im sure', 'yes im sure',
+  'i am sure', 'yes i am sure',
 ]
 const CONFIRM_PHRASE: Record<ConfirmationKind, string[]> = {
   book: [
     'book it', 'book that', 'book me', 'book me in', 'book my appointment', 'book the appointment', 'book my cleaning',
     'book the cleaning', 'go ahead and book it', 'go ahead and book', 'please book it', 'lock it in', 'schedule it', 'set it up',
-    'lets book it',
+    'lets book it', 'please go ahead and book it', 'yes please go ahead and book it',
   ],
   cancel: [
     'cancel', 'cancel it', 'cancel that', 'cancel my appointment', 'cancel the appointment', 'cancel my visit', 'cancel my cleaning',
     'i want to cancel', 'i want to cancel it', 'i would like to cancel', 'i would like to cancel it', 'id like to cancel',
     'id like to cancel it', 'i need to cancel', 'i need to cancel it', 'please cancel', 'please cancel it',
-    'please cancel my appointment', 'go ahead and cancel', 'go ahead and cancel it',
+    'please cancel my appointment', 'go ahead and cancel', 'go ahead and cancel it', 'please go ahead and cancel it',
   ],
   reschedule: [
     'move it', 'change it', 'reschedule', 'reschedule it', 'i want to reschedule', 'i would like to reschedule',

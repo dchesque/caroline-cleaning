@@ -15,10 +15,12 @@ const VISITS = [
   { id: 'appt-1', service_type: 'regular', date: '2026-12-14', time: '14:00', status: 'agendado', value: 150 },
   { id: 'appt-2', service_type: 'deep', date: '2026-12-21', time: '09:00', status: 'confirmado', value: 250 },
 ]
-// Never listed: already happened, or already cancelled
+// Never listed: already happened, already cancelled, or in a status the service does not cancel
 const NOT_LISTED = [
   { id: 'appt-old', service_type: 'regular', date: '2026-11-30', time: '14:00', status: 'concluido', value: 150 },
   { id: 'appt-gone', service_type: 'regular', date: '2026-12-15', time: '10:00', status: 'cancelado', value: 150 },
+  { id: 'appt-running', service_type: 'regular', date: '2026-12-07', time: '09:00', status: 'em_andamento', value: 150 },
+  { id: 'appt-odd', service_type: 'deep', date: '2026-12-16', time: '09:00', status: 'nao_compareceu', value: 150 },
 ]
 const LIST =
 `Here are your upcoming visits:
@@ -35,7 +37,7 @@ const customer = (o: Partial<SessionContext> = {}) => makeContext({
 function setup(o: Partial<SessionContext> = {}) {
   const services = buildMockServices(customer(o))
   services.getClientHistory.mockResolvedValue({
-    client_id: 'client-001', appointments: [...VISITS, ...NOT_LISTED], total_appointments: 4, total_spent: 0, is_returning: true,
+    client_id: 'client-001', appointments: [...VISITS, ...NOT_LISTED], total_appointments: 6, total_spent: 0, is_returning: true,
   })
   services.cancelAppointment.mockResolvedValue({ status: 'cancelled' })
   const llm = buildMockLlm()
@@ -87,12 +89,33 @@ describe('returning customer cancels a visit', () => {
     services.cancelAppointment.mockResolvedValue({ status: 'not_found' })
     await toQuestion(say)
 
+    // What the schedule holds now: that visit is gone from it
+    services.getClientHistory.mockResolvedValue({
+      client_id: 'client-001', appointments: [VISITS[1]], total_appointments: 1, total_spent: 0, is_returning: true,
+    })
+
     const reply = await say('yes')
     expect(services.cancelAppointment).toHaveBeenCalledTimes(1)
     expect(services.cancelAppointment).toHaveBeenCalledWith('appt-1', 'client-001', expect.any(String))
-    expect(reply).toBe(REPLIES.cancel_error({}))
-    expect(reply).not.toMatch(/is cancelled/)
-    expect(context()).toMatchObject({ state: 'DETECT_INTENT', target_appointment_id: null })
+    // Trying again would never work: say it is not on the schedule and show what is
+    expect(reply).toBe(
+`That visit is no longer on the schedule, so there is nothing to cancel.
+
+Here are your upcoming visits:
+1. Monday, December 21 at 9:00 AM — Deep cleaning
+Which one? (reply with the number)`)
+    expect(reply).not.toMatch(/is cancelled|try again/)
+    expect(context()).toMatchObject({ state: 'SELECT_APPOINTMENT', target_appointment_id: null, appointments: [VISITS[1]] })
+  })
+
+  it('the visit is gone and it was the last one: says so, with no empty list', async () => {
+    const { services, say, context } = setup()
+    services.cancelAppointment.mockResolvedValue({ status: 'not_found' })
+    await toQuestion(say)
+    services.getClientHistory.mockResolvedValue({ client_id: 'client-001', appointments: [], total_appointments: 0, total_spent: 0, is_returning: true })
+
+    expect(await say('yes')).toBe(`${REPLIES.cancel_not_found({})}\n\n${REPLIES.no_upcoming_appointments({ name: 'Jane Doe' })}`)
+    expect(context().state).toBe('DETECT_INTENT')
   })
 
   it('ignores an appointment id that is not in the session list', async () => {

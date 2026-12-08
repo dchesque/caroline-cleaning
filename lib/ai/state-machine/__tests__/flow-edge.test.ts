@@ -2,6 +2,8 @@
 // The loose ends of the flow, through the real engine and handlers. Services are mocked at the boundary.
 
 import { REPLIES } from '@/lib/ai/replies'
+import { logger } from '@/lib/logger'
+import { fireServerConversion } from '@/lib/tracking/server'
 import { buildMockLlm, buildMockServices, confirmPhoneWithCode, makeContext, startConversation } from './helpers'
 import type { CarolState, SessionContext } from '../types'
 
@@ -13,6 +15,7 @@ jest.mock('@/lib/tracking/server', () => ({
   })),
 }))
 
+const conversion = fireServerConversion as jest.Mock
 const OLD_ADDRESS = '1 Old Rd, Fort Mill, SC 29708'
 const NEW_ADDRESS = '55 Oak St, Fort Mill, SC 29708'
 const VISIT = { id: 'appt-1', date: '2026-12-14', time: '14:00', end_time: '16:00', status: 'agendado', service_type: 'visit' }
@@ -181,5 +184,365 @@ describe('allergy info', () => {
     llm.classifyIntent.mockResolvedValue('unknown')
 
     expect(await say('bleach')).toBe(REPLIES.update_failed({}))
+  })
+})
+
+// ── Items routed here by earlier reviews ──
+
+/** A new customer who has given phone and name and is asked for the address. */
+const newLead = (o: Partial<SessionContext> = {}) => makeContext({
+  state: 'NEW_CUSTOMER_ADDRESS', cliente_nome: 'John Smith', cliente_telefone: '7045551234', ...o,
+})
+const UNCOVERED = '9 Far Away Rd, Asheville, NC 28801'
+/** The "model": reads an address only from the messages listed, as { address, zip_code }. */
+const addresses = (llm: ReturnType<typeof buildMockLlm>, known: Record<string, [string, string | null]>) =>
+  (llm.extract as jest.Mock).mockImplementation(async (kind: string, message: string) =>
+    kind === 'address' && known[message] ? { address: known[message][0], zip_code: known[message][1] } : null)
+const leadEvents = () => conversion.mock.calls.filter(([c]) => c.eventName === 'Lead')
+
+beforeEach(() => conversion.mockClear())
+
+describe('an address that was never saved does not stay in the session', () => {
+  it('no ZIP after three tries: the call-back offer leaves no address behind, and a later booking does not show it', async () => {
+    const { services, llm, say, context } = chat(customer({ state: 'CONFIRM_ADDRESS' }))
+    addresses(llm, { '55 Oak St, Fort Mill': ['55 Oak St, Fort Mill', null] })
+
+    await say('no')
+    expect(await say('55 Oak St, Fort Mill')).toBe(REPLIES.ask_zip({ address: '55 Oak St, Fort Mill' }))
+    expect(context().cliente_endereco).toBeNull() // not an address of the client until it is checked and saved
+    await say('55 Oak St, Fort Mill')
+    expect(await say('55 Oak St, Fort Mill')).toBe(REPLIES.callback_offer_for({ item: 'ZIP code' }))
+    expect(context()).toMatchObject({ state: 'ASK_CALLBACK_TIME', cliente_endereco: null, cliente_zip: null })
+    expect(JSON.stringify(context())).not.toContain('55 Oak')
+    expect(services.updateLead).not.toHaveBeenCalled()
+
+    await say('yes')
+    await say('3pm')
+    llm.classifyIntent.mockResolvedValue('schedule')
+    const reply = await say('I want to book a cleaning')
+    expect(reply).not.toContain('55 Oak')
+    expect(context().state).not.toBe('CONFIRM_ADDRESS')
+  })
+
+  it('a ZIP we do not cover, from a returning customer: nothing saved, nothing kept, and a later booking does not show it', async () => {
+    const { services, llm, say, context } = chat(customer({ state: 'CONFIRM_ADDRESS' }))
+    addresses(llm, { [UNCOVERED]: [UNCOVERED, '28801'] })
+    services.checkZipCoverage.mockResolvedValue({ covered: false, area_name: null, additional_fee: 0 })
+
+    await say('no')
+    expect(await say(UNCOVERED)).toBe(REPLIES.zip_not_covered({ name: 'Jane Doe', cities: ['Charlotte NC', 'Fort Mill SC'] }))
+    expect(context()).toMatchObject({ state: 'DONE', cliente_endereco: null, cliente_zip: null })
+    expect(services.updateLead).not.toHaveBeenCalled()
+
+    llm.classifyIntent.mockResolvedValue('schedule')
+    expect(await say('book a cleaning anyway')).not.toContain('Far Away')
+    expect(context().state).not.toBe('CONFIRM_ADDRESS')
+  })
+
+  it('a ZIP we do not cover, from a new customer: the waitlist lead holds no address a visit could be booked on', async () => {
+    const { services, llm, say, context } = chat(newLead())
+    addresses(llm, { [UNCOVERED]: [UNCOVERED, '28801'] })
+    services.checkZipCoverage.mockResolvedValue({ covered: false, area_name: null, additional_fee: 0 })
+    services.createLead.mockResolvedValue({ status: 'created', client_id: 'lead-9', client_name: 'John Smith', message: '' })
+
+    await say(UNCOVERED)
+    expect(services.createLead).toHaveBeenCalledTimes(1)
+    const lead = services.createLead.mock.calls[0][0]
+    expect(lead).toMatchObject({ name: 'John Smith', phone: '7045551234', zip_code: '28801' })
+    expect(lead.address ?? null).toBeNull() // createAppointment refuses a client with no address on file
+    expect(lead.notes).toContain(UNCOVERED) // the team still sees where the request came from
+    expect(context()).toMatchObject({ state: 'DONE', cliente_endereco: null, cliente_zip: null })
+  })
+
+  it('the area check fails: the address is asked again and not kept', async () => {
+    const { services, llm, say, context } = chat(newLead())
+    addresses(llm, { [NEW_ADDRESS]: [NEW_ADDRESS, '29708'] })
+    services.checkZipCoverage.mockRejectedValue(new Error('network'))
+
+    expect(await say(NEW_ADDRESS)).toBe(REPLIES.zip_check_error({}))
+    expect(context()).toMatchObject({ state: 'NEW_CUSTOMER_ADDRESS', cliente_endereco: null, cliente_zip: null })
+  })
+
+  it.each([
+    ['answers error', () => Promise.resolve({ status: 'error', client_id: null, client_name: null, message: 'db' })],
+    ['throws', () => Promise.reject(new Error('network'))],
+  ])('the lead cannot be created (the service %s): the address is not kept', async (_how, outcome) => {
+    const { services, llm, say, context } = chat(customer({ state: 'CONFIRM_ADDRESS' }))
+    addresses(llm, { [NEW_ADDRESS]: [NEW_ADDRESS, '29708'] })
+    ;(services.createLead as jest.Mock).mockImplementation(outcome)
+
+    await say('no')
+    expect(await say(NEW_ADDRESS)).toBe(REPLIES.booking_error({}))
+    expect(context()).toMatchObject({ state: 'DETECT_INTENT', cliente_endereco: null, cliente_zip: null })
+  })
+
+  it('the service says the client has no address on file: the one in the session is dropped before asking again', async () => {
+    const { services, say, context } = chat(customer({
+      state: 'CONFIRM_SUMMARY', service_type: 'regular', duration_minutes: 120, selected_date: '2026-12-14', selected_time: '14:00',
+    }))
+    services.createAppointment.mockResolvedValue({ status: 'missing_address' })
+
+    expect(await say('yes')).toBe(REPLIES.need_address({}))
+    expect(context()).toMatchObject({ state: 'NEW_CUSTOMER_ADDRESS', cliente_endereco: null, cliente_zip: null })
+  })
+})
+
+describe('"no, it is <new address>" at the address question', () => {
+  const CORRECTION = "no, it's 55 Oak St, Fort Mill SC 29708"
+
+  it('the address in the correction is used: checked, saved, and the ZIP follows it', async () => {
+    const { services, llm, say, context } = chat(customer({ state: 'CONFIRM_ADDRESS', cliente_zip: '28202' }))
+    addresses(llm, { [CORRECTION]: [NEW_ADDRESS, '29708'] })
+
+    expect(await say(CORRECTION)).toBe(REPLIES.ask_date({})) // not "could you send the address"
+    expect(services.checkZipCoverage).toHaveBeenCalledWith('29708')
+    expect(services.updateLead).toHaveBeenCalledWith('client-001', { endereco_completo: NEW_ADDRESS, zip_code: '29708' })
+    expect(context()).toMatchObject({ cliente_endereco: NEW_ADDRESS, cliente_zip: '29708' })
+    expect(leadEvents()).toHaveLength(0) // an address update is not a new lead
+  })
+
+  it('a new address with no ZIP: the ZIP is asked, nothing is saved, and the old ZIP is not put on the new address', async () => {
+    const { services, llm, say, context } = chat(customer({ state: 'CONFIRM_ADDRESS' }))
+    addresses(llm, { 'no, it is 55 Oak St in Fort Mill': ['55 Oak St, Fort Mill', null] })
+
+    expect(await say('no, it is 55 Oak St in Fort Mill')).toBe(REPLIES.ask_zip({ address: '55 Oak St, Fort Mill' }))
+    expect(services.updateLead).not.toHaveBeenCalled()
+    expect(services.checkZipCoverage).not.toHaveBeenCalled()
+    expect(context()).toMatchObject({ state: 'NEW_CUSTOMER_ADDRESS', cliente_endereco: null })
+  })
+
+  it('a new address in an area we do not cover is refused like a first address, and not saved', async () => {
+    const { services, llm, say, context } = chat(customer({ state: 'CONFIRM_ADDRESS' }))
+    addresses(llm, { 'no, 9 Far Away Rd, Asheville NC 28801': [UNCOVERED, '28801'] })
+    services.checkZipCoverage.mockResolvedValue({ covered: false, area_name: null, additional_fee: 0 })
+
+    expect(await say('no, 9 Far Away Rd, Asheville NC 28801')).toBe(REPLIES.zip_not_covered({ name: 'Jane Doe', cities: ['Charlotte NC', 'Fort Mill SC'] }))
+    expect(services.updateLead).not.toHaveBeenCalled()
+    expect(context()).toMatchObject({ state: 'DONE', cliente_endereco: null, cliente_zip: null })
+  })
+
+  it('a plain "no" is not sent to the model as an address', async () => {
+    const { llm, say } = chat(customer({ state: 'CONFIRM_ADDRESS' }))
+    expect(await say('no')).toBe(REPLIES.ask_address_again({}))
+    expect(llm.extract).not.toHaveBeenCalled()
+  })
+})
+
+describe('the ZIP alone, in reply to "I still need the ZIP code"', () => {
+  it.each(['29708', "it's 29708", 'ZIP is 29708.', '29708-1234'])('"%s" completes the address already given', async zip => {
+    const { services, llm, say, context } = chat(newLead())
+    addresses(llm, { '123 Main St, Fort Mill': ['123 Main St, Fort Mill', null] })
+    services.createLead.mockResolvedValue({ status: 'created', client_id: 'lead-1', client_name: 'John Smith', message: '' })
+
+    expect(await say('123 Main St, Fort Mill')).toBe(REPLIES.ask_zip({ address: '123 Main St, Fort Mill' }))
+    ;(llm.extract as jest.Mock).mockClear()
+    expect(await say(zip)).toBe(REPLIES.ask_date({}))
+    expect(llm.extract).not.toHaveBeenCalled() // read by code
+    expect(services.checkZipCoverage).toHaveBeenCalledWith('29708')
+    expect(services.createLead).toHaveBeenCalledWith(expect.objectContaining({ address: '123 Main St, Fort Mill 29708', zip_code: '29708' }))
+    expect(context()).toMatchObject({ cliente_endereco: '123 Main St, Fort Mill 29708', cliente_zip: '29708', address_awaiting_zip: null })
+  })
+
+  it('a ZIP with no address waiting for one is not an address', async () => {
+    const { services, say } = chat(newLead())
+    expect(await say('29708')).toBe(REPLIES.ask_address_again({}))
+    expect(services.createLead).not.toHaveBeenCalled()
+  })
+
+  it('a full address in reply replaces the one that was waiting', async () => {
+    const { services, llm, say } = chat(newLead())
+    addresses(llm, { '123 Main St, Fort Mill': ['123 Main St, Fort Mill', null], [NEW_ADDRESS]: [NEW_ADDRESS, '29708'] })
+    services.createLead.mockResolvedValue({ status: 'created', client_id: 'lead-1', client_name: 'John Smith', message: '' })
+
+    await say('123 Main St, Fort Mill')
+    await say(NEW_ADDRESS)
+    expect(services.createLead).toHaveBeenCalledWith(expect.objectContaining({ address: NEW_ADDRESS, zip_code: '29708' }))
+  })
+})
+
+describe('pet and allergy info before there is a client row', () => {
+  /** Identified by phone only: the lead could not be created (or the chat ended before it was). */
+  const noRow = (o: Partial<SessionContext> = {}) => makeContext({ state: 'DETECT_INTENT', cliente_nome: 'John Smith', cliente_telefone: '7045551234', ...o })
+
+  it('is kept in the session, and Carol does not say it failed nor that it was saved', async () => {
+    const { services, llm, say, context } = chat(noRow())
+    llm.classifyIntent.mockResolvedValue('pet_info')
+    await say('I have pets')
+    expect(await say('two dogs, friendly')).toBe(REPLIES.info_noted({}))
+    llm.classifyIntent.mockResolvedValue('allergy_info')
+    await say('and an allergy')
+    expect(await say('bleach')).toBe(REPLIES.info_noted({}))
+
+    expect(context().pending_lead_info).toEqual({ pets: 'two dogs, friendly', allergy: 'bleach' })
+    expect(services.updateLead).not.toHaveBeenCalled()
+    expect(services.appendLeadNote).not.toHaveBeenCalled()
+  })
+
+  it('is written when the lead row is created: pets to the pet fields, the allergy added to the notes', async () => {
+    const { services, llm, say, context } = chat(newLead({ pending_lead_info: { pets: 'two dogs, friendly', allergy: 'bleach' } }))
+    addresses(llm, { [NEW_ADDRESS]: [NEW_ADDRESS, '29708'] })
+    services.createLead.mockResolvedValue({ status: 'created', client_id: 'lead-1', client_name: 'John Smith', message: '' })
+    services.updateLead.mockResolvedValue({ status: 'updated', client_id: 'lead-1', updated_fields: ['tem_pets', 'pets_detalhes'] })
+    services.appendLeadNote.mockResolvedValue({ status: 'updated', client_id: 'lead-1', updated_fields: ['notas'] })
+
+    expect(await say(NEW_ADDRESS)).toBe(REPLIES.ask_date({}))
+    expect(services.updateLead).toHaveBeenCalledWith('lead-1', { tem_pets: 'true', pets_detalhes: 'two dogs, friendly' })
+    expect(services.appendLeadNote).toHaveBeenCalledWith('lead-1', 'Allergy: bleach')
+    expect(context()).toMatchObject({ cliente_id: 'lead-1', pending_lead_info: null, pets_info: 'two dogs, friendly', allergy_info: 'bleach' })
+  })
+
+  it('what could not be written stays pending, and the lead is created all the same', async () => {
+    const { services, llm, say, context } = chat(newLead({ pending_lead_info: { pets: 'a cat', allergy: 'bleach' } }))
+    addresses(llm, { [NEW_ADDRESS]: [NEW_ADDRESS, '29708'] })
+    services.createLead.mockResolvedValue({ status: 'created', client_id: 'lead-1', client_name: 'John Smith', message: '' })
+    services.updateLead.mockRejectedValue(new Error('network'))
+    services.appendLeadNote.mockResolvedValue({ status: 'updated', client_id: 'lead-1', updated_fields: ['notas'] })
+
+    expect(await say(NEW_ADDRESS)).toBe(REPLIES.ask_date({}))
+    expect(context()).toMatchObject({ cliente_id: 'lead-1', pending_lead_info: { pets: 'a cat' }, allergy_info: 'bleach' })
+  })
+
+  it('the waitlist lead of an uncovered ZIP is this session\'s own client: pet info given next is saved to it', async () => {
+    const { services, llm, say, context } = chat(newLead())
+    addresses(llm, { [UNCOVERED]: [UNCOVERED, '28801'] })
+    services.checkZipCoverage.mockResolvedValue({ covered: false, area_name: null, additional_fee: 0 })
+    services.createLead.mockResolvedValue({ status: 'created', client_id: 'lead-9', client_name: 'John Smith', message: '' })
+    services.updateLead.mockResolvedValue({ status: 'updated', client_id: 'lead-9', updated_fields: ['tem_pets', 'pets_detalhes'] })
+
+    await say(UNCOVERED)
+    expect(context().cliente_id).toBe('lead-9')
+    llm.classifyIntent.mockResolvedValue('pet_info')
+    await say('by the way I have pets')
+    expect(await say('one cat')).toBe(REPLIES.pet_info_saved({}))
+    expect(services.updateLead).toHaveBeenCalledWith('lead-9', { tem_pets: 'true', pets_detalhes: 'one cat' })
+  })
+
+  it('a waitlist request for a number that already has an account does not open that account', async () => {
+    const { services, llm, say, context } = chat(newLead())
+    addresses(llm, { [UNCOVERED]: [UNCOVERED, '28801'] })
+    services.checkZipCoverage.mockResolvedValue({ covered: false, area_name: null, additional_fee: 0 })
+    services.createLead.mockResolvedValue({ status: 'existing', client_id: 'someone-else', client_name: 'Ann Lee', message: '' })
+
+    await say(UNCOVERED)
+    expect(context().cliente_id).toBeNull()
+    expect(leadEvents()).toHaveLength(0)
+  })
+})
+
+describe('the Lead conversion', () => {
+  it('fires once when the lead is created, and travels to the browser once', async () => {
+    const { services, llm, say, context } = chat(newLead())
+    addresses(llm, { [NEW_ADDRESS]: [NEW_ADDRESS, '29708'] })
+    services.createLead.mockResolvedValue({ status: 'created', client_id: 'lead-1', client_name: 'John Smith', message: '' })
+
+    await say(NEW_ADDRESS)
+    expect(leadEvents()).toHaveLength(1)
+    expect(context().cliente_id).toBe('lead-1')
+  })
+
+  it('does not fire when a returning customer saves a new address', async () => {
+    const { services, llm, say } = chat(customer({ state: 'CONFIRM_ADDRESS' }))
+    addresses(llm, { [NEW_ADDRESS]: [NEW_ADDRESS, '29708'] })
+
+    await say('no')
+    await say(NEW_ADDRESS)
+    expect(services.updateLead).toHaveBeenCalledTimes(1) // the address was saved
+    expect(leadEvents()).toHaveLength(0)
+  })
+
+  it('fires once for a waitlist lead too', async () => {
+    const { services, llm, say } = chat(newLead())
+    addresses(llm, { [UNCOVERED]: [UNCOVERED, '28801'] })
+    services.checkZipCoverage.mockResolvedValue({ covered: false, area_name: null, additional_fee: 0 })
+    services.createLead.mockResolvedValue({ status: 'created', client_id: 'lead-9', client_name: 'John Smith', message: '' })
+
+    await say(UNCOVERED)
+    expect(leadEvents()).toHaveLength(1)
+  })
+})
+
+describe('logs carry ids and error codes only', () => {
+  const logged = (spies: jest.SpyInstance[]) => JSON.stringify(spies.flatMap(s => s.mock.calls))
+  const spyOnLogger = () => (['debug', 'info', 'warn', 'error'] as const).map(m => jest.spyOn(logger, m).mockImplementation(() => undefined))
+  afterEach(() => jest.restoreAllMocks())
+
+  it('the engine does not log what the customer typed', async () => {
+    const spies = spyOnLogger()
+    const { say } = chat(customer())
+    await say('my neighbour Purple Elephant said you are good')
+    expect(spies[1]).toHaveBeenCalled()
+    expect(logged(spies)).not.toMatch(/Purple|Elephant|neighbour/)
+  })
+
+  it('a handler that throws is logged by its error name, not by a message that may quote a row', async () => {
+    const spies = spyOnLogger()
+    const { services, say } = chat(makeContext({ state: 'CONFIRM_PHONE', cliente_telefone: '7045551234' }))
+    services.findCustomerByPhone.mockRejectedValue(new Error('Failing row contains (John Smith, 7045551234, 9 Oak Ave)'))
+
+    await say('yes')
+    expect(spies[3]).toHaveBeenCalledWith('Silent handler threw an error', expect.objectContaining({ state: 'LOOKUP_CUSTOMER', error: 'Error' }))
+    expect(logged(spies)).not.toMatch(/John|7045551234|Oak Ave/)
+  })
+
+  it('a note that cannot be saved is logged without the note or the error text', async () => {
+    const spies = spyOnLogger()
+    const { services, say } = chat(customer({ state: 'SAVE_ALLERGY_INFO' }))
+    services.appendLeadNote.mockRejectedValue(new Error('Failing row contains (Jane Doe, bleach)'))
+
+    await say('bleach')
+    expect(spies[3]).toHaveBeenCalled()
+    expect(logged(spies)).not.toMatch(/Jane|bleach/)
+  })
+})
+
+describe('updateLead that writes nothing', () => {
+  it.each(['no_changes', 'not_found'] as const)('%s on an info update: Carol says it was not saved', async status => {
+    const { services, llm, say } = chat(customer({ state: 'UPDATE_CLIENT_INFO', update_request: 'my email is jane@example.com' }), {
+      client_update: { updates: { email: 'jane@example.com' } },
+    })
+    services.updateLead.mockResolvedValue({ status, client_id: 'client-001', updated_fields: [] })
+    llm.classifyIntent.mockResolvedValue('unknown')
+
+    expect(await say('my email is jane@example.com')).toBe(REPLIES.update_failed({}))
+  })
+})
+
+describe('"Want me to schedule it?" after a price question', () => {
+  async function asked(initial: SessionContext) {
+    const c = chat(initial)
+    c.llm.classifyIntent.mockResolvedValue('price_inquiry')
+    expect(await c.say('how much is a deep cleaning?')).toBe(REPLIES.deflect_price({}))
+    expect(c.context()).toMatchObject({ state: 'DETECT_INTENT', schedule_offered: true })
+    c.llm.classifyIntent.mockClear()
+    c.llm.classifyIntent.mockResolvedValue('unknown')
+    return c
+  }
+
+  it.each(['yes', 'yes please', 'sure', 'ok'])('"%s" starts the booking, read by code', async yes => {
+    const { llm, say, context } = await asked(customer())
+    expect(await say(yes)).toBe(REPLIES.confirm_address({ address: OLD_ADDRESS }))
+    expect(context()).toMatchObject({ state: 'CONFIRM_ADDRESS', schedule_offered: false })
+    expect(llm.classifyIntent).not.toHaveBeenCalled()
+  })
+
+  it('a yes from a customer with no address on file starts the booking at the service question', async () => {
+    const { say, context } = await asked(customer({ cliente_endereco: null, cliente_zip: null }))
+    expect(await say('yes')).toBe(REPLIES.ask_service_type({}))
+    expect(context().schedule_offered).toBe(false)
+  })
+
+  it('"no" gets "anything else?", and nothing is started', async () => {
+    const { llm, say, context } = await asked(customer())
+    expect(await say('no thanks')).toBe(REPLIES.anything_else({}))
+    expect(context()).toMatchObject({ state: 'DETECT_INTENT', schedule_offered: false })
+    expect(llm.classifyIntent).not.toHaveBeenCalled()
+  })
+
+  it('anything else is classified as usual, and a later "yes" is no longer an answer to the offer', async () => {
+    const { llm, say, context } = await asked(customer())
+    llm.classifyIntent.mockResolvedValue('cancel')
+    await say('actually I want to cancel my visit')
+    expect(llm.classifyIntent).toHaveBeenCalledTimes(1)
+    expect(context().schedule_offered).toBe(false)
   })
 })

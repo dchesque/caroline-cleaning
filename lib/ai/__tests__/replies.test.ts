@@ -165,13 +165,13 @@ const SAMPLE: { [K in ReplyKey]: Parameters<(typeof REPLIES)[K]>[0] } = {
   show_appointments: { appointments: [{ ...VISIT, service: 'regular' }] },
   invalid_selection: {},
   confirm_cancel: VISIT, confirm_reschedule: VISIT, cancel_success: VISIT,
-  cancel_error: {}, cancel_aborted: {}, reschedule_aborted: {}, reschedule_pick_date: {},
+  cancel_error: {}, cancel_not_found: {}, cancel_aborted: {}, reschedule_aborted: {}, reschedule_pick_date: {},
   reschedule_done: { old_date: '2026-12-14', old_time: '14:00', date: '2026-12-16', time: '10:00' },
   reschedule_old_kept: { date: '2026-12-16', time: '10:00' },
   ask_callback_time: {}, callback_need_phone: {}, callback_error: {},
   callback_scheduled: { name: 'John Smith', time: '14:00' },
   ask_pet_info: {}, pet_info_saved: {}, ask_allergy_info: {}, allergy_info_saved: {},
-  ask_update_details: {}, info_updated: { fields: ['name', 'address'] },
+  info_noted: {}, ask_update_details: {}, info_updated: { fields: ['name', 'address'] },
   deflect_price: {}, guardrail: {}, goodbye: { name: 'John Smith' },
 }
 

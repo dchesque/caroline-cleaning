@@ -198,6 +198,8 @@ export const REPLIES = {
     `Done — your visit on ${formatDateLong(d.date)} at ${formatTime12(d.time)} is cancelled. Anything else I can help with?`,
   cancel_error: (_: NoData) =>
     'Sorry, I could not cancel that visit. Could you try again?',
+  // The service found no such upcoming visit of this client: trying again would not help. The fresh list follows.
+  cancel_not_found: (_: NoData) => 'That visit is no longer on the schedule, so there is nothing to cancel.',
   cancel_aborted: (_: NoData) =>
     "Okay, I've kept your visit as it is. Is there anything else I can help with?",
   // The visit is named when it is at hand (a "no" to the new time, several turns after the visit was chosen)
@@ -231,6 +233,8 @@ export const REPLIES = {
     'What are you allergic or sensitive to? That way we know which products to avoid.',
   allergy_info_saved: (_: NoData) =>
     "Got it, I saved that. We'll be careful with the cleaning products.",
+  // Pet or allergy info kept in the chat until there is a client record to write it to: not "saved" yet
+  info_noted: (_: NoData) => "Got it, I've made a note of that.",
   ask_update_details: (_: NoData) =>
     'What would you like to update: your name, address or email?',
   info_updated: (d: { fields: string[] }) => `Done, I updated your ${joinAnd(d.fields)}.`,

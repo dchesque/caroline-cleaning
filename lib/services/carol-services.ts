@@ -5,7 +5,6 @@
 import { randomInt } from 'crypto'
 import { createAdminClient } from '@/lib/supabase/server'
 import { logger } from '@/lib/logger'
-import { env } from '@/lib/env'
 import { checkRateLimit, RATE_LIMITS } from '@/lib/rate-limit'
 import { normalizeClock } from '@/lib/ai/state-machine/parsers'
 import { hashVerificationCode } from '@/lib/ai/state-machine/validators'
@@ -129,7 +128,8 @@ export interface UpdateLeadParams {
 }
 
 export interface UpdateResult {
-    status: 'updated' | 'not_found' | 'error'
+    /** `no_changes`: the client exists and no value given could be written. Only `updated` wrote something. */
+    status: 'updated' | 'no_changes' | 'not_found' | 'error'
     client_id: string | null
     updated_fields: string[]
     message?: string
@@ -210,8 +210,11 @@ export interface SessionContext {
     cliente_id: string | null
     cliente_nome: string | null
     cliente_telefone: string | null
+    /** An address is here only when it is saved on the client row or, before the lead exists, passed the area check. */
     cliente_endereco: string | null
     cliente_zip: string | null
+    /** An address given without its ZIP, kept only while Carol asks for the ZIP. */
+    address_awaiting_zip?: string | null
     cliente_email: string | null
     is_returning: boolean
     /**
@@ -244,12 +247,16 @@ export interface SessionContext {
     last_error: string | null
     pets_info: string | null
     allergy_info: string | null
+    /** Pet / allergy info given when the session had no client row to write it to: written when the lead is created. */
+    pending_lead_info?: { pets?: string; allergy?: string } | null
     // Intent routing
     intent_flow: 'cancel' | 'reschedule' | null
     intent_retry_count: number
     faq_question: string | null
     /** The last reply asked "Would you like a call back?"; the next message answers it */
     callback_offered?: boolean
+    /** The last reply asked "Want me to schedule it?"; the next message answers it */
+    schedule_offered?: boolean
     update_request: string | null
     // Internal counters (prefixed _ to distinguish from user-facing fields)
     _callback_retries: number
@@ -316,7 +323,7 @@ export class CarolServices {
     async findCustomerByPhone(phone: string): Promise<CustomerResult> {
         // Normalize to digits-only for consistent matching
         const normalizedPhone = phone.replace(/\D/g, '')
-        logger.debug('findCustomerByPhone', { phone, normalizedPhone })
+        logger.debug('findCustomerByPhone')
 
         // Try exact match first, then fallback to digits-only match
         let data: any = null
@@ -460,8 +467,8 @@ export class CarolServices {
         })
 
         if (error) {
-            logger.error('getAvailableSlots RPC error', { error, date, durationMinutes, equipeId })
-            throw new Error(`getAvailableSlots failed: ${error.message}`)
+            logger.error('getAvailableSlots RPC error', { code: error.code, date, durationMinutes, equipeId })
+            throw new Error('getAvailableSlots failed')
         }
 
         let availableSlots = (data || []).filter((s: any) => s.disponivel)
@@ -540,7 +547,7 @@ export class CarolServices {
     }
 
     async checkZipCoverage(zipCode: string): Promise<ZipCoverageResult> {
-        logger.debug('checkZipCoverage', { zipCode })
+        logger.debug('checkZipCoverage')
 
         const { data, error } = await this.supabase
             .from('areas_atendidas')
@@ -550,7 +557,7 @@ export class CarolServices {
             .limit(1)
 
         if (error) {
-            logger.error('checkZipCoverage error', { error })
+            logger.error('checkZipCoverage error', { code: error.code })
             return { covered: false, area_name: null, additional_fee: 0 }
         }
 
@@ -644,7 +651,7 @@ export class CarolServices {
     // ═══════════════════════════════════════
 
     async createLead(params: CreateLeadParams, sessionId?: string): Promise<LeadResult> {
-        logger.info('createLead', { name: params.name, phone: params.phone })
+        logger.info('createLead', { sessionId: sessionId ?? null })
 
         // Verificar se já existe
         if (params.phone) {
@@ -685,24 +692,11 @@ export class CarolServices {
             .single()
 
         if (error) {
-            logger.error('createLead error', { error })
+            logger.error('createLead error', { code: error.code })
             return { status: 'error', client_id: null, client_name: null, message: error.message }
         }
 
-        // Tracking event (Lead)
-        this.fireTrackingEvent('Lead', {
-            event_id: `lead_chat_${data.id}`,
-            user_data: {
-                phone: params.phone,
-                email: params.email || undefined,
-                first_name: params.name?.split(' ')[0],
-                zip_code: params.zip_code || undefined
-            },
-            custom_data: {
-                content_name: 'Chat Carol',
-                content_category: 'Lead'
-            }
-        })
+        // No tracking event here: the one Lead conversion is fired by the caller that knows the browser (as for Schedule)
 
         return {
             status: 'created',
@@ -740,8 +734,12 @@ export class CarolServices {
             }
         }
 
+        // Nothing to write is not 'updated', and a client that does not exist is still 'not_found'
         if (Object.keys(filtered).length === 0) {
-            return { status: 'updated', client_id: clientId, updated_fields: [], message: 'No fields to update' }
+            const { data: row } = await this.supabase.from('clientes').select('id').eq('id', clientId).maybeSingle()
+            return row
+                ? { status: 'no_changes', client_id: clientId, updated_fields: [], message: 'No fields to update' }
+                : { status: 'not_found', client_id: clientId, updated_fields: [], message: 'Client not found' }
         }
 
         const { data: written, error } = await this.supabase
@@ -1041,7 +1039,7 @@ export class CarolServices {
     }
 
     async scheduleCallback(params: CallbackParams, sessionId?: string): Promise<CallbackResult> {
-        logger.info('scheduleCallback', { phone: params.phone })
+        logger.info('scheduleCallback', { clientId: params.client_id ?? null, sessionId: sessionId ?? null })
 
         const { data, error } = await this.supabase
             .from('callbacks')
@@ -1057,7 +1055,7 @@ export class CarolServices {
             .single()
 
         if (error) {
-            logger.error('scheduleCallback error', { error })
+            logger.error('scheduleCallback error', { code: error.code })
             return { status: 'error', message: error.message }
         }
 
@@ -1176,7 +1174,7 @@ export class CarolServices {
             })
 
         if (error) {
-            logger.error('updateSession error', { sessionId, error: error.message })
+            logger.error('updateSession error', { sessionId, code: error.code })
         }
     }
 
@@ -1207,25 +1205,5 @@ export class CarolServices {
             .limit(limit)
 
         return data || []
-    }
-
-    // ═══════════════════════════════════════
-    // INTERNAL HELPERS
-    // ═══════════════════════════════════════
-
-    private fireTrackingEvent(eventName: string, payload: any): void {
-        // Fire-and-forget, não bloqueia o fluxo
-        const siteUrl = env.appUrl
-        fetch(`${siteUrl}/api/tracking/event`, {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'Authorization': `Bearer ${process.env.CRON_SECRET}`,
-            },
-            body: JSON.stringify({
-                event_name: eventName,
-                ...payload
-            })
-        }).catch(e => logger.error('Tracking event error', { error: e }))
     }
 }

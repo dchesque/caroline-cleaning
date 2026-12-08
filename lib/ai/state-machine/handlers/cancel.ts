@@ -36,10 +36,10 @@ export const handleShowAppointments: StateHandler = async (_message, context, se
     }
   }
 
-  // Filter to future appointments that are not cancelled/completed
+  // Only what can be acted on: the service cancels (and so moves) a visit that is agendado or confirmado, today or later
   const now = todayNY()
   const futureAppointments = history.appointments.filter(
-    a => a.date >= now && !['cancelado', 'concluido', 'reagendado'].includes(a.status)
+    a => a.date >= now && (a.status === 'agendado' || a.status === 'confirmado')
   )
 
   if (futureAppointments.length === 0) {
@@ -223,13 +223,7 @@ export const handleCancelAppointment: StateHandler = async (message, context, se
     }
   }
 
-  // not_found: no such upcoming visit of this client. Never reported as cancelled.
-  const response = await llm.generate('cancel_error', {})
-  return {
-    nextState: 'DETECT_INTENT',
-    response,
-    contextUpdates: {
-      target_appointment_id: null,
-    },
-  }
+  // not_found: no such upcoming visit of this client (cancelled or changed elsewhere since the list was shown).
+  // Never reported as cancelled, and not "try again": say so, and the list as it is now follows in the same reply.
+  return { ...backToList, response: await llm.generate('cancel_not_found', {}) }
 }

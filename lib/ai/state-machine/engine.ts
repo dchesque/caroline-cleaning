@@ -37,6 +37,10 @@ function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise
   ]).finally(() => clearTimeout(timer))
 }
 
+/** What a log line may say about a thrown error: its code or name. The message can quote a row or what the customer typed. */
+const errorCode = (err: unknown): string =>
+  String((err as { code?: unknown } | null)?.code ?? (err instanceof Error ? err.name : 'unknown'))
+
 /** All valid CarolState values for runtime validation. */
 const VALID_STATES: ReadonlySet<string> = new Set<CarolState>([
   'GREETING', 'COLLECT_PHONE', 'CONFIRM_PHONE', 'LOOKUP_CUSTOMER', 'VERIFY_PHONE',
@@ -241,11 +245,7 @@ export class CarolStateMachine {
       }
     }
 
-    logger.info('State machine processing', {
-      sessionId,
-      state: currentState,
-      messagePreview: message.substring(0, 80),
-    })
+    logger.info('State machine processing', { sessionId, state: currentState })
 
     let result: HandlerResult | null = null
     const responses: string[] = []
@@ -266,7 +266,7 @@ export class CarolStateMachine {
         duration_ms: Date.now() - handlerStartTime,
       })
       const errorMessage = err instanceof Error ? err.message : String(err)
-      logger.error('Handler threw an error', { state: currentState, sessionId, error: errorMessage })
+      logger.error('Handler threw an error', { state: currentState, sessionId, error: errorCode(err) })
       metrics.errors.push({ type: 'error', message: errorMessage, state: currentState })
       responses.push(TECHNICAL_ISSUE)
     }
@@ -332,11 +332,7 @@ export class CarolStateMachine {
           duration_ms: durationMs,
         })
         const errorMessage = err instanceof Error ? err.message : String(err)
-        logger.error('Silent handler threw an error', {
-          state: nextState,
-          sessionId,
-          error: errorMessage,
-        })
+        logger.error('Silent handler threw an error', { state: nextState, sessionId, error: errorCode(err) })
         metrics.errors.push({
           type: 'error',
           message: errorMessage,
@@ -399,10 +395,7 @@ export class CarolStateMachine {
       await this.services.updateSession(sessionId, context)
     } catch (err) {
       const errorMessage = err instanceof Error ? err.message : String(err)
-      logger.error('Failed to persist session context', {
-        sessionId,
-        error: errorMessage,
-      })
+      logger.error('Failed to persist session context', { sessionId, error: errorCode(err) })
       metrics.errors.push({
         type: 'warning',
         message: `Failed to persist session context: ${errorMessage}`,
@@ -423,10 +416,7 @@ export class CarolStateMachine {
       ])
     } catch (err) {
       const errorMessage = err instanceof Error ? err.message : String(err)
-      logger.error('Failed to persist messages', {
-        sessionId,
-        error: errorMessage,
-      })
+      logger.error('Failed to persist messages', { sessionId, error: errorCode(err) })
       metrics.errors.push({
         type: 'warning',
         message: `Failed to persist messages: ${errorMessage}`,

@@ -1,11 +1,12 @@
 // lib/ai/state-machine/handlers/customer.ts
 
-import type { StateHandler } from '../types'
+import type { SessionContext, StateHandler } from '../types'
 import { MAX_COLLECTION_RETRIES } from '../types'
-import { extractZipFromAddress, getDurationForService } from '../validators'
+import { extractZipFromAddress } from '../validators'
 import { parseServiceType, parseYesNo } from '../parsers'
 import { askAgain } from './ask-again'
 import { routeByIntent } from './guardrail'
+import { savePendingLeadInfo } from './faq'
 import { fireServerConversion } from '@/lib/tracking/server'
 import { getServiceAreaCities } from '../../coverage'
 
@@ -102,10 +103,55 @@ export const handleCollectVisitPreferences: StateHandler = async (message, conte
 }
 
 /**
+ * An address that was neither saved nor checked does not stay in the session: a later booking would show it
+ * while the visit is booked for what is on the client row.
+ */
+const NO_ADDRESS = { cliente_endereco: null, cliente_zip: null, address_awaiting_zip: null }
+
+/** "29708", "it's 29708", "ZIP is 29708.": a ZIP and nothing else. */
+const ZIP_ONLY = /^\s*(?:(?:it'?s|it is|the|my|zip|code|is)\b[\s:,]*)*(\d{5})(?:-\d{4})?[\s.!]*$/i
+
+/** The one Lead conversion of a lead this chat created (Meta CAPI + the eventId for client-side dedup). */
+function leadConversion(context: SessionContext): SessionContext['pending_conversion'] {
+  const conversion = fireServerConversion({
+    eventName: 'Lead',
+    userData: {
+      phone: context.cliente_telefone ?? undefined,
+      email: context.cliente_email ?? undefined,
+      first_name: context.cliente_nome ?? undefined,
+      zip_code: context.cliente_zip ?? undefined,
+      country: 'us',
+    },
+    customData: {
+      content_category: 'lead',
+      content_name: 'Carol Chat Lead',
+    },
+    browserContext: context.browser_context,
+  })
+  return {
+    eventId: conversion.eventId,
+    eventName: conversion.eventName,
+    userData: conversion.userData as Record<string, unknown>,
+    customData: conversion.customData as Record<string, unknown>,
+  }
+}
+
+/**
  * NEW_CUSTOMER_ADDRESS: Extract address + ZIP from the user's message.
  * If ZIP is missing, try to extract it from the address text.
  */
 export const handleNewCustomerAddress: StateHandler = async (message, context, _services, llm) => {
+  // The ZIP alone, in reply to "I still need the ZIP code for <address>": it completes that address
+  const zipOnly = context.address_awaiting_zip ? ZIP_ONLY.exec(message)?.[1] : undefined
+  if (context.address_awaiting_zip && zipOnly) {
+    return {
+      nextState: 'CHECK_ZIP',
+      response: '',
+      silent: true,
+      contextUpdates: { cliente_endereco: `${context.address_awaiting_zip} ${zipOnly}`, cliente_zip: zipOnly, address_awaiting_zip: null },
+    }
+  }
+
   const extracted = await llm.extract('address', message)
   const address = extracted?.address ?? null
   const retries = (context.retry_count || 0) + 1
@@ -115,7 +161,7 @@ export const handleNewCustomerAddress: StateHandler = async (message, context, _
       return {
         nextState: 'ASK_CALLBACK_TIME',
         response: await llm.generate('callback_offer_for', { item: 'address' }),
-        contextUpdates: { retry_count: 0 },
+        contextUpdates: { ...NO_ADDRESS, retry_count: 0 },
       }
     }
     return {
@@ -136,14 +182,15 @@ export const handleNewCustomerAddress: StateHandler = async (message, context, _
       return {
         nextState: 'ASK_CALLBACK_TIME',
         response: await llm.generate('callback_offer_for', { item: 'ZIP code' }),
-        contextUpdates: { cliente_endereco: address, retry_count: 0 },
+        contextUpdates: { ...NO_ADDRESS, retry_count: 0 },
       }
     }
     const response = await llm.generate('ask_zip', { address })
     return {
       nextState: 'NEW_CUSTOMER_ADDRESS',
       response,
-      contextUpdates: { cliente_endereco: address, retry_count: retries },
+      // Not the client's address yet: it waits here for its ZIP
+      contextUpdates: { ...NO_ADDRESS, address_awaiting_zip: address, retry_count: retries },
     }
   }
 
@@ -154,6 +201,7 @@ export const handleNewCustomerAddress: StateHandler = async (message, context, _
     contextUpdates: {
       cliente_endereco: address,
       cliente_zip: zip,
+      address_awaiting_zip: null,
     },
   }
 }
@@ -167,6 +215,7 @@ export const handleCheckZip: StateHandler = async (_message, context, services, 
     return {
       nextState: 'NEW_CUSTOMER_ADDRESS',
       response: await llm.generate('need_zip', {}),
+      contextUpdates: NO_ADDRESS,
     }
   }
 
@@ -177,6 +226,7 @@ export const handleCheckZip: StateHandler = async (_message, context, services, 
     return {
       nextState: 'NEW_CUSTOMER_ADDRESS',
       response: await llm.generate('zip_check_error', {}),
+      contextUpdates: NO_ADDRESS,
     }
   }
 
@@ -200,16 +250,25 @@ export const handleCheckZip: StateHandler = async (_message, context, services, 
  * Still create a lead on the waitlist.
  */
 export const handleZipNotCovered: StateHandler = async (_message, context, services, llm) => {
+  // The address did not pass the area check: it leaves the session, whoever the customer is
+  const contextUpdates: Partial<SessionContext> = { ...NO_ADDRESS }
+
   // Create a waitlist lead even though not covered
   if (context.cliente_nome && context.cliente_telefone) {
     try {
-      await services.createLead({
+      // The address goes in the notes, not on the row: a client with no address on file cannot be booked a visit,
+      // so this lead books nothing (in this chat or after a new lookup) before an address passes the area check
+      const lead = await services.createLead({
         name: context.cliente_nome,
         phone: context.cliente_telefone,
-        address: context.cliente_endereco,
         zip_code: context.cliente_zip,
-        notes: 'Waitlist - ZIP not covered',
+        notes: `Waitlist - ZIP not covered${context.cliente_endereco ? `. Address given: ${context.cliente_endereco}` : ''}`,
       })
+      // A row this chat created is this session's own client; an account that already existed is not opened here
+      if (lead.status === 'created' && lead.client_id) {
+        contextUpdates.cliente_id = lead.client_id
+        contextUpdates.pending_conversion = leadConversion(context)
+      }
     } catch {
       // Non-critical — waitlist add failed, still inform user
     }
@@ -224,6 +283,7 @@ export const handleZipNotCovered: StateHandler = async (_message, context, servi
   return {
     nextState: 'DONE',
     response,
+    contextUpdates,
   }
 }
 
@@ -244,6 +304,7 @@ export const handleCreateLead: StateHandler = async (_message, context, services
     return {
       nextState: 'DETECT_INTENT',
       response: await llm.generate('booking_error', {}),
+      contextUpdates: NO_ADDRESS,
     }
   }
 
@@ -251,6 +312,7 @@ export const handleCreateLead: StateHandler = async (_message, context, services
     return {
       nextState: 'DETECT_INTENT',
       response: await llm.generate('booking_error', {}),
+      contextUpdates: NO_ADDRESS,
     }
   }
 
@@ -287,31 +349,13 @@ export const handleCreateLead: StateHandler = async (_message, context, services
     }
   }
 
-  // Fire Lead conversion (Meta CAPI + return eventId for client-side dedup)
-  const conversion = fireServerConversion({
-    eventName: 'Lead',
-    userData: {
-      phone: context.cliente_telefone ?? undefined,
-      email: context.cliente_email ?? undefined,
-      first_name: context.cliente_nome ?? undefined,
-      zip_code: context.cliente_zip ?? undefined,
-      country: 'us',
-    },
-    customData: {
-      content_category: 'lead',
-      content_name: 'Carol Chat Lead',
-    },
-    browserContext: context.browser_context,
-  })
+  const contextUpdates: Partial<SessionContext> = { cliente_id: clientId }
+  // One Lead conversion per lead created. A client that already existed (its address was just saved) is not a new lead.
+  if (result.status === 'created') contextUpdates.pending_conversion = leadConversion(context)
 
-  const contextUpdates = {
-    cliente_id: clientId,
-    pending_conversion: {
-      eventId: conversion.eventId,
-      eventName: conversion.eventName,
-      userData: conversion.userData as Record<string, unknown>,
-      customData: conversion.customData as Record<string, unknown>,
-    },
+  // Pet or allergy info given before there was a row to write it to
+  if (clientId && context.pending_lead_info) {
+    Object.assign(contextUpdates, await savePendingLeadInfo(clientId, context.pending_lead_info, services))
   }
 
   // The address was the only piece missing at the summary: date and time are chosen, do not ask them again.
@@ -365,9 +409,22 @@ export const handleDetectIntent: StateHandler = async (message, context, service
       }
     }
   }
+  // "Want me to schedule it?" (after a price question): the same, and a yes starts the booking
+  if (context.schedule_offered) {
+    const answer = parseYesNo(message)
+    const routed = answer === 'yes' ? routeByIntent('schedule', context, message) : null
+    if (routed) return { ...routed, contextUpdates: { ...routed.contextUpdates, schedule_offered: false } }
+    if (answer === 'no') {
+      return {
+        nextState: 'DETECT_INTENT',
+        response: await llm.generate('anything_else', {}),
+        contextUpdates: { schedule_offered: false },
+      }
+    }
+  }
   // Every other answer is classified as usual, and the offer is over
   const result = await detectIntent(message, context, services, llm)
-  return { ...result, contextUpdates: { ...result.contextUpdates, callback_offered: false } }
+  return { ...result, contextUpdates: { ...result.contextUpdates, callback_offered: false, schedule_offered: false } }
 }
 
 const detectIntent: StateHandler = async (message, context, _services, llm) => {
