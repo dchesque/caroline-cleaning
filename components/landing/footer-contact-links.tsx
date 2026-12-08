@@ -10,7 +10,8 @@ interface FooterContactLinksProps {
     phoneDisplay: string
 }
 
-function toWaNumber(phone: string | undefined | null): string {
+/** Normalize to E.164-ish digits for wa.me (US default: prepend 1). */
+export function toWaNumber(phone: string | undefined | null): string {
     const digits = String(phone ?? '').replace(/\D/g, '')
     if (!digits) return ''
     return digits.startsWith('1') ? digits : `1${digits}`

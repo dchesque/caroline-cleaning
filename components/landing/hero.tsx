@@ -4,10 +4,12 @@ import { Button } from '@/components/ui/button'
 import { MessageCircle, Star, Shield, ExternalLink } from 'lucide-react'
 import { useBusinessSettings } from '@/lib/context/business-settings-context'
 import { contactHref, serviceAreaText } from '@/lib/formatters'
+import { useChatAvailability } from '@/components/landing/chat-availability'
 import { useTracking } from '@/components/tracking/tracking-provider'
 
 export function Hero({ areas }: { areas: { cidade: string; estado: string | null }[] }) {
     const settings = useBusinessSettings()
+    const canBook = useChatAvailability() === 'full'
     const cities = serviceAreaText(areas)
     const citiesShort = serviceAreaText(areas, false)
     const smsHref = contactHref('sms', settings.business_phone)
@@ -63,7 +65,10 @@ export function Hero({ areas }: { areas: { cidade: string; estado: string | null
                     {/* Microcopy com alternativa SMS */}
                     <div className="flex flex-col items-center gap-4 mb-12 animate-in fade-in duration-1000 delay-400">
                         <p className="text-sm text-muted-foreground">
-                            Talk to {settings.ai_name} and schedule a visit, usually within 5 minutes. Or, if you prefer,{' '}
+                            {canBook
+                                ? `Talk to ${settings.ai_name} and schedule a visit, usually within 5 minutes.`
+                                : "Tell us about your home and we'll get back to you."}{' '}
+                            Or, if you prefer,{' '}
                             {smsHref ? (
                                 <a
                                     href={smsHref}

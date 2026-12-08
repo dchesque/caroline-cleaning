@@ -7,16 +7,11 @@ import { Button } from '@/components/ui/button'
 import { MessageSquare, MessageCircle, Menu, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { useBusinessSettings } from '@/lib/context/business-settings-context'
+import { useChatAvailability } from '@/components/landing/chat-availability'
 import { useTracking } from '@/components/tracking/tracking-provider'
 import { contactHref } from '@/lib/formatters'
 import { WhatsAppIcon } from '@/components/ui/whatsapp-icon'
-
-/** Normalize to E.164-ish digits for wa.me (US default: prepend 1). */
-function toWaNumber(phone: string | undefined | null): string {
-    const digits = String(phone ?? '').replace(/\D/g, '')
-    if (!digits) return ''
-    return digits.startsWith('1') ? digits : `1${digits}`
-}
+import { toWaNumber } from './footer-contact-links'
 
 // Ids exist in components/landing (services, how-it-works, about, testimonials, faq).
 const NAV_ITEMS = [
@@ -30,6 +25,7 @@ const NAV_ITEMS = [
 export function Header() {
     const isHome = usePathname() === '/'
     const settings = useBusinessSettings()
+    const canBook = useChatAvailability() === 'full'
     const { trackEvent } = useTracking()
     const [isScrolled, setIsScrolled] = useState(false)
     const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false)
@@ -187,7 +183,7 @@ export function Header() {
                                 data-fbignore="true"
                             >
                                 <MessageCircle className="w-4 h-4" />
-                                Chat with {settings.ai_name}
+                                {canBook ? `Chat with ${settings.ai_name}` : settings.hero_cta_text}
                             </Button>
                         </nav>
                     </div>

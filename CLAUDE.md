@@ -9,19 +9,19 @@ Website and admin app of a residential cleaning company (package `chesque-cleani
 - OpenRouter for the LLM (`lib/ai/openrouter.ts`, `lib/ai/llm.ts`).
 - Twilio for SMS (`lib/twilio.ts`). Evolution API for WhatsApp alerts to the owners (`lib/services/evolutionService.ts`).
 - n8n webhooks, signed with `N8N_WEBHOOK_SECRET` (checked in `app/api/webhook/n8n/route.ts`).
-- One Docker container (`Dockerfile`, Next.js standalone output) deployed on Easypanel (`easypanel.yml`).
+- One Docker container (`Dockerfile`, Next.js standalone output) deployed on Easypanel. `easypanel.yml` is a template of the settings, not the live config. `NEXT_PUBLIC_*` values are baked in at build, so `docker build` needs `--build-arg` for the Supabase URL and anon key (the Dockerfile stops without them).
 
 ## Commands
 
 - `npm run dev` - dev server.
-- `npm test` - Jest (node env, files in `**/__tests__/**/*.test.ts`). Add `--testPathIgnorePatterns=node_modules --testPathIgnorePatterns=.worktrees` if a worktree is present.
+- `npm test` - Jest (node env, files in `**/__tests__/**/*.test.ts`). The config ignores `.worktrees`, so from inside a worktree add `--testPathIgnorePatterns=node_modules`.
 - `npm run type-check` - `tsc --noEmit`.
 - `npm run build` - production build. `npm run lint` - ESLint (errors fail the build).
 - `npm run db:generate` - regenerate `types/supabase.ts` (needs the Supabase CLI).
 
 ## Chat mode
 
-`CHAT_MODE` (`lead` | `full`, default `full`) is read at request time in `app/(public)/layout.tsx` (legacy fallback `NEXT_PUBLIC_CHAT_MODE`). Changing it needs a restart, not a rebuild.
+`CHAT_MODE` (`lead` | `full`, default `full`) is read at request time by `resolveChatMode` in `lib/env.ts`, called from `app/(public)/layout.tsx` (legacy fallback `NEXT_PUBLIC_CHAT_MODE`); the public layout is `force-dynamic` for that reason. Case and spaces are ignored; any other value logs a warning and means `full`. Changing it needs a restart, not a rebuild.
 - `lead`: short lead-capture chat. `/api/lead-chat`, `lib/ai/lead-chat-agent.ts`.
 - `full`: Carol, the full assistant with booking. `/api/chat`, `/api/carol/*`, `lib/ai/carol-agent.ts` and `lib/ai/state-machine/`.
 
@@ -29,13 +29,13 @@ Website and admin app of a residential cleaning company (package `chesque-cleani
 
 - `app/(public)` site and chat; `app/(auth)` login; `app/(admin)/admin` admin; `app/api` route handlers.
 - `components/` UI by area; `hooks/`; `types/`.
-- `lib/` helpers: `ai/`, `services/`, `supabase/`, `tracking/`, `security/`, `auth/`, `actions/` (server actions), `config/`.
+- `lib/` helpers: `ai/`, `services/`, `supabase/`, `tracking/`, `security/`, `auth/`, `actions/` (server actions).
 - `middleware.ts` handles auth and rate limiting (`lib/rate-limit.ts`; `TRUST_PROXY=1` behind Easypanel).
 - `docs/` project docs, indexed in `docs/README.md`. `scripts/` holds one-off tsx/shell tools, not part of the app or the Docker image.
 
 ## Environment
 
-Variables are set in the host, never committed. Names the code reads: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `OPENROUTER_API_KEY`, `CAROL_DEFAULT_MODEL`, `CHAT_MODE`, `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_PHONE_NUMBER`, `EVOLUTION_API_URL`, `EVOLUTION_API_KEY`, `EVOLUTION_INSTANCE_NAME`, `EVOLUTION_ADMIN_PHONE`, `OWNER_PHONE_NUMBER`, `N8N_WEBHOOK_SECRET`, `NEXT_PUBLIC_N8N_WEBHOOK_URL`, `CRON_SECRET`, `NEXT_PUBLIC_APP_URL`, `NEXT_PUBLIC_GA_ID`, `SENTRY_DSN`, `TRUST_PROXY`, `TRUST_CLOUDFLARE`. Never print, log or commit values; do not open `.env*` files.
+Variables are set in the host, never committed. Names the code reads: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `OPENROUTER_API_KEY`, `CAROL_DEFAULT_MODEL`, `CHAT_MODE`, `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_PHONE_NUMBER`, `EVOLUTION_API_URL`, `EVOLUTION_API_KEY`, `EVOLUTION_INSTANCE_NAME`, `EVOLUTION_ADMIN_PHONE`, `OWNER_PHONE_NUMBER`, `N8N_WEBHOOK_SECRET`, `CRON_SECRET`, `NEXT_PUBLIC_APP_URL`, `TRUST_PROXY`, `TRUST_CLOUDFLARE`. Never print, log or commit values; do not open `.env*` files.
 
 ## Conventions
 

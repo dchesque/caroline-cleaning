@@ -46,3 +46,26 @@ services:
         secret: true
       - name: N8N_WEBHOOK_SECRET
         secret: true
+      - name: NEXT_PUBLIC_APP_URL
+        secret: true
+      - name: OPENROUTER_API_KEY
+        secret: true
+      - name: CRON_SECRET
+        secret: true
+      - name: TWILIO_ACCOUNT_SID
+        secret: true
+      - name: TWILIO_AUTH_TOKEN
+        secret: true
+      - name: TWILIO_PHONE_NUMBER
+        secret: true
+      - name: OWNER_PHONE_NUMBER
+        secret: true
+      # "lead" (lead capture only) or "full" (Carol books visits). Read at request time.
+      - name: CHAT_MODE
+        value: full
+      # Without TRUST_PROXY=1 every visitor shares one rate-limit counter.
+      - name: TRUST_PROXY
+        value: "1"
+      # Set to "1" only when Cloudflare sits in front of the app.
+      - name: TRUST_CLOUDFLARE
+        value: "0"

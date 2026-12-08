@@ -389,7 +389,7 @@ export default function ContaPage() {
                                         </button>
                                     </div>
                                     <p className="text-[10px] text-muted-foreground uppercase tracking-wider font-semibold">
-                                        Mínimo 12 caracteres · maiúscula · minúscula · número · caractere especial
+                                        Mínimo 12 caracteres · maiúscula · minúscula · número · caractere especial · sem 4 caracteres iguais seguidos
                                     </p>
                                 </div>
 

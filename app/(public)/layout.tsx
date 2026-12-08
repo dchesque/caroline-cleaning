@@ -3,16 +3,22 @@ import type { Metadata } from 'next'
 import { ChatOffFallback } from '@/components/chat/chat-off-fallback'
 import { ChatWidget } from '@/components/chat/chat-widget'
 import { AnnouncementBar } from '@/components/landing/announcement-bar'
+import { ChatAvailabilityProvider } from '@/components/landing/chat-availability'
 import { Header } from '@/components/landing/header'
 import { TrackingProvider } from '@/components/tracking/tracking-provider'
 
 import { DEFAULT_SETTINGS } from '@/lib/business-config'
+import { resolveChatMode } from '@/lib/env'
+import { formatPhoneUS } from '@/lib/formatters'
 import { getBusinessSettingsServer } from '@/lib/business-config-server'
 import { BusinessSettingsProvider } from '@/lib/context/business-settings-context'
 import { getSiteUrl } from '@/lib/site-url'
 import type { TrackingConfig } from '@/lib/tracking/types'
 
-// Cookie-less settings read only, so /privacy and /terms stay static.
+// shortcut: every public page is dynamic because CHAT_MODE is a runtime env; switch to ISR if traffic grows.
+// Without this /privacy and /terms are prerendered at build, with no CHAT_MODE, so they would open the full chat.
+export const dynamic = 'force-dynamic'
+
 export async function generateMetadata(): Promise<Metadata> {
     const s = await getBusinessSettingsServer()
     const base = getSiteUrl()
@@ -35,15 +41,19 @@ export default async function PublicLayout({
     children: React.ReactNode
 }) {
     const stored = await getBusinessSettingsServer()
-    // A blanked assistant name falls back here, once, for every "Talk to …" on the site.
-    const settings = { ...stored, ai_name: stored.ai_name || DEFAULT_SETTINGS.ai_name }
+    // Blanked fields fall back here, once, for the whole site: the assistant name, and the shown
+    // phone (derived from the one the links use, so the text and the link never disagree).
+    const settings = {
+        ...stored,
+        ai_name: stored.ai_name || DEFAULT_SETTINGS.ai_name,
+        business_phone_display: stored.business_phone_display || formatPhoneUS(stored.business_phone),
+    }
 
     // Resolve chat mode server-side from env (no NEXT_PUBLIC_ prefix so it's
     // not baked into the client bundle — changing the env var + restarting the
     // server is enough to flip between flows, no rebuild required).
     // Falls back to the legacy NEXT_PUBLIC_CHAT_MODE for backwards compatibility.
-    const rawMode = process.env.CHAT_MODE ?? process.env.NEXT_PUBLIC_CHAT_MODE ?? 'full'
-    const chatMode = rawMode === 'lead' ? 'lead' : 'full'
+    const chatMode = resolveChatMode()
 
     // Derive tracking config server-side so pixel scripts mount on first
     // render (avoids client fetch roundtrip delay for Pixel Helper detection).
@@ -74,15 +84,19 @@ export default async function PublicLayout({
         custom_body_scripts: asStr(settings.tracking_custom_body_scripts),
     }
 
+    const chatOn = settings.chat_enabled !== false
+
     return (
         <TrackingProvider initialConfig={initialTrackingConfig}>
             <BusinessSettingsProvider initialSettings={settings}>
-                <div className="min-h-screen bg-desert-storm">
-                    <AnnouncementBar />
-                    <Header />
-                    {children}
-                    {settings.chat_enabled !== false ? <ChatWidget mode={chatMode} /> : <ChatOffFallback />}
-                </div>
+                <ChatAvailabilityProvider value={chatOn ? chatMode : 'off'}>
+                    <div className="min-h-screen bg-desert-storm">
+                        <AnnouncementBar />
+                        <Header />
+                        {children}
+                        {chatOn ? <ChatWidget mode={chatMode} /> : <ChatOffFallback />}
+                    </div>
+                </ChatAvailabilityProvider>
             </BusinessSettingsProvider>
         </TrackingProvider>
     )

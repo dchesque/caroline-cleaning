@@ -15,10 +15,6 @@
 
 ### Core Features
 - **[features/CAROL_AI.md](features/CAROL_AI.md)** — Carol AI secretary implementation and behavior
-- **[features/CHAT_SYSTEM.md](features/CHAT_SYSTEM.md)** — Real-time chat, messaging, and session management
-- **[features/BOOKING.md](features/BOOKING.md)** — Appointment scheduling, availability, and recurrence
-- **[features/ADMIN_PANEL.md](features/ADMIN_PANEL.md)** — Admin dashboard and management features
-- **[features/NOTIFICATIONS.md](features/NOTIFICATIONS.md)** — SMS/WhatsApp alerts and reminders
 
 ### Development & Operations
 - **[DATABASE.md](DATABASE.md)** — Schema, migrations, and data models

@@ -13,6 +13,7 @@ jest.mock('next/cache', () => ({
 }))
 jest.mock('@/lib/supabase/static', () => ({ createStaticClient: () => ({ from: () => ({ select: mockSelect }) }) }))
 jest.mock('@/lib/supabase/client', () => ({ createClient: jest.fn() }))
+jest.mock('@/lib/supabase/server', () => ({ requireAdmin: jest.fn().mockResolvedValue({}) })) // revalidateLandingPage checks the caller
 jest.mock('@/lib/logger', () => ({ logger: { error: jest.fn() } }))
 
 import { revalidateTag } from 'next/cache'

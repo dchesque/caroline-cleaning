@@ -1,7 +1,7 @@
 // lib/auth/__tests__/validation.test.ts
 // Unit tests for password validation rules.
-// Rules mirror the Supabase email provider config:
-// min 8 chars, lowercase, uppercase, digit, symbol.
+// Rules mirror lib/security/password.ts (the one rule for every screen):
+// min 12 chars, lowercase, uppercase, digit, symbol, no 4 repeated characters in a row.
 
 import { validatePassword } from '../validation'
 
@@ -13,42 +13,50 @@ describe('validatePassword', () => {
     expect(rules.uppercase).toBe(false)
     expect(rules.digit).toBe(false)
     expect(rules.symbol).toBe(false)
+    expect(rules.noRepeats).toBe(false)
     expect(valid).toBe(false)
   })
 
-  it('flags minLength false for 7 chars and true for 8', () => {
-    expect(validatePassword('Ab1!abc').rules.minLength).toBe(false)
-    expect(validatePassword('Ab1!abcd').rules.minLength).toBe(true)
+  it('flags minLength false for 11 chars and true for 12', () => {
+    expect(validatePassword('Ab1!abcdefg').rules.minLength).toBe(false)
+    expect(validatePassword('Ab1!abcdefgh').rules.minLength).toBe(true)
   })
 
   it('detects lowercase letters', () => {
-    expect(validatePassword('ABCDEFG1!').rules.lowercase).toBe(false)
-    expect(validatePassword('ABCDEFGa1!').rules.lowercase).toBe(true)
+    expect(validatePassword('ABCDEFGHIJK1!').rules.lowercase).toBe(false)
+    expect(validatePassword('ABCDEFGHIJa1!').rules.lowercase).toBe(true)
   })
 
   it('detects uppercase letters', () => {
-    expect(validatePassword('abcdefg1!').rules.uppercase).toBe(false)
-    expect(validatePassword('abcdefgA1!').rules.uppercase).toBe(true)
+    expect(validatePassword('abcdefghijk1!').rules.uppercase).toBe(false)
+    expect(validatePassword('abcdefghijA1!').rules.uppercase).toBe(true)
   })
 
   it('detects digits', () => {
-    expect(validatePassword('abcdefgA!').rules.digit).toBe(false)
-    expect(validatePassword('abcdefgA1!').rules.digit).toBe(true)
+    expect(validatePassword('abcdefghijA!').rules.digit).toBe(false)
+    expect(validatePassword('abcdefghijA1!').rules.digit).toBe(true)
   })
 
   it('detects symbols (non-alphanumeric)', () => {
-    expect(validatePassword('abcdefgA1').rules.symbol).toBe(false)
-    expect(validatePassword('abcdefgA1!').rules.symbol).toBe(true)
-    expect(validatePassword('abcdefgA1@').rules.symbol).toBe(true)
-    expect(validatePassword('abcdefgA1 ').rules.symbol).toBe(true) // space counts
+    expect(validatePassword('abcdefghijA1').rules.symbol).toBe(false)
+    expect(validatePassword('abcdefghijA1!').rules.symbol).toBe(true)
+    expect(validatePassword('abcdefghijA1@').rules.symbol).toBe(true)
+    expect(validatePassword('abcdefghijA1 ').rules.symbol).toBe(true) // space counts
   })
 
   it('returns valid=true only when all five rules pass', () => {
-    expect(validatePassword('Abcdefg1!').valid).toBe(true)
-    expect(validatePassword('Short1!').valid).toBe(false)   // too short
-    expect(validatePassword('abcdefg1!').valid).toBe(false) // no upper
-    expect(validatePassword('ABCDEFG1!').valid).toBe(false) // no lower
-    expect(validatePassword('Abcdefgh!').valid).toBe(false) // no digit
-    expect(validatePassword('Abcdefg1').valid).toBe(false)  // no symbol
+    expect(validatePassword('Abcdefghijk1!').valid).toBe(true)
+    expect(validatePassword('Abcdefg1!').valid).toBe(false)     // 9 chars: the old 8-char rule
+    expect(validatePassword('abcdefghijk1!').valid).toBe(false) // no upper
+    expect(validatePassword('ABCDEFGHIJK1!').valid).toBe(false) // no lower
+    expect(validatePassword('Abcdefghijkl!').valid).toBe(false) // no digit
+    expect(validatePassword('Abcdefghijk12').valid).toBe(false) // no symbol
+  })
+
+  it('agrees with lib/security/password.ts on 4+ repeated characters', () => {
+    const { rules, valid } = validatePassword('Abcdefgh1!!!!')
+    expect(rules.noRepeats).toBe(false) // the checklist shows why the button stays disabled
+    expect(valid).toBe(false)
+    expect(validatePassword('Abcdefghijk1!').rules.noRepeats).toBe(true)
   })
 })
