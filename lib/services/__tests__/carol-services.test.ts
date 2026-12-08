@@ -93,6 +93,15 @@ function db(o: Options = {}) {
           else if (prop === 'neq') where(a[0], v => !same(a[0], v, a[1]))
           else if (prop === 'is') where(a[0], v => (v ?? null) === a[1])
           else if (prop === 'gte') where(a[0], v => String(v) >= String(a[1]))
+          else if (prop === 'or') {
+            // 'col.gt.value,col.gt.value': the row is kept when one of them holds
+            const tests = String(a[0]).split(',').map(part => {
+              const [col, op, ...value] = part.split('.')
+              if (op !== 'gt') throw new Error(`fake db: or-filter not supported: ${part}`)
+              return (row: Row) => String(row[col]) > value.join('.')
+            })
+            q.filters.push(row => tests.some(test => test(row)))
+          }
           else if (prop === 'not' && a[1] === 'in') {
             const list: string[] = String(a[2]).match(/[\w-]+/g) ?? []
             where(a[0], v => !list.includes(String(v)))
@@ -453,6 +462,27 @@ describe('getClientHistory: the visits a customer can still cancel or move', () 
     const { appointments } = await new CarolServices().getClientHistory('c1')
     expect(appointments[0]).toMatchObject({ id: 'deep', service_type: 'deep', duration_minutes: 300, addons })
     expect(appointments[1]).toMatchObject({ id: 'plain', duration_minutes: 120, addons: [] })
+  })
+
+  // 3 PM in New York on the day of the visits below: a visit of that morning may be done, whatever its status says
+  describe('a visit of today', () => {
+    beforeEach(() => { jest.useFakeTimers().setSystemTime(Date.parse('2099-07-01T19:00:00Z')) })
+    afterEach(() => { jest.useRealTimers() })
+
+    it('whose start time has passed is no longer on the list; one later today still is', async () => {
+      db({ rows: [
+        visit({ id: 'this-morning', horario_inicio: '08:00:00', status: 'confirmado' }), visit({ id: 'started-now', horario_inicio: '15:00:00' }),
+        visit({ id: 'later-today', horario_inicio: '16:30:00' }), visit({ id: 'tomorrow', data: '2099-07-02', horario_inicio: '08:00:00' }),
+      ] })
+      expect((await new CarolServices().getClientHistory('c1')).appointments.map(a => a.id)).toEqual(['later-today', 'tomorrow'])
+    })
+
+    it('whose start time has passed cannot be cancelled (so it cannot be moved either); one later today can', async () => {
+      const { cancels } = db({ rows: [visit({ id: 'this-morning', horario_inicio: '08:00:00', status: 'confirmado' }), visit({ id: 'later-today', horario_inicio: '16:30:00' })] })
+      expect(await new CarolServices().cancelAppointment('this-morning', 'c1', 'Cancelled via chat')).toEqual({ status: 'not_found' })
+      expect(await new CarolServices().cancelAppointment('later-today', 'c1', 'Cancelled via chat')).toEqual({ status: 'cancelled' })
+      expect(cancels()).toHaveLength(2) // both asked; the database keeps the first one out
+    })
   })
 
   it('a read that fails throws (never "no upcoming visits"), and the log carries the code only', async () => {

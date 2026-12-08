@@ -349,6 +349,14 @@ function getNowNY(): Date {
     return new Date(nowStr)
 }
 
+/**
+ * PostgREST or-filter: the visit is after this moment in New York. Used next to `data >= today`: a visit of today
+ * whose start time has passed may be under way or done, whatever its status still says, so it is not "ahead".
+ */
+function stillAhead(today: string): string {
+    return `data.gt.${today},horario_inicio.gt.${getNowNY().toTimeString().slice(0, 8)}`
+}
+
 const WEEKDAY_CODES = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday']
 
 /** The `operating_days` setting as business-config stores it: ['monday', ...], or that as JSON text. Missing or unreadable: []. */
@@ -455,12 +463,14 @@ export class CarolServices {
         logger.debug('getClientHistory', { clientId, limit })
 
         // The visits that can still be cancelled or moved, the soonest first: the limit must not cut the next one
+        const today = todayNY()
         const { data: appointments, error } = await this.supabase
             .from('agendamentos')
             .select('id, tipo, data, horario_inicio, status, valor, duracao_minutos, addons')
             .eq('cliente_id', clientId)
             .in('status', ['agendado', 'confirmado'])
-            .gte('data', todayNY())
+            .gte('data', today)
+            .or(stillAhead(today))
             .order('data', { ascending: true })
             .order('horario_inicio', { ascending: true })
             .limit(limit)
@@ -1099,11 +1109,12 @@ export class CarolServices {
 
     /**
      * Cancels a visit of THIS client: the id alone is never enough. Only a visit still ahead (agendado/confirmado,
-     * today or later) is cancelled; anything else is `not_found` and nothing changes. A database error throws.
+     * later today or after) is cancelled; anything else is `not_found` and nothing changes. A database error throws.
      */
     async cancelAppointment(appointmentId: string, clienteId: string, reason: string): Promise<CancelResult> {
         logger.info('cancelAppointment', { appointmentId, clienteId })
 
+        const today = todayNY()
         const { data, error } = await this.supabase
             .from('agendamentos')
             .update({
@@ -1113,7 +1124,8 @@ export class CarolServices {
             .eq('id', appointmentId)
             .eq('cliente_id', clienteId)
             .in('status', ['agendado', 'confirmado'])
-            .gte('data', todayNY())
+            .gte('data', today)
+            .or(stillAhead(today))
             .select('id')
 
         if (error) {
