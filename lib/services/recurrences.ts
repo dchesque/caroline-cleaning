@@ -32,6 +32,8 @@ interface RecurrenceRow extends RecurrenceRule {
   /** Add-on codes; a code listed twice is quantity 2. */
   addons_selecionados: string[] | null
   ultimo_agendamento: string | null
+  /** The joined customer: only what stops the generation. */
+  clientes?: { status: string | null } | null
 }
 
 const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday']
@@ -134,6 +136,8 @@ interface VisitRow {
  * Creates the visits that active recurrences ask for from tomorrow through today + 60 days (New York)
  * and that do not exist yet. Safe to run any number of times.
  *
+ * A customer who is archived, or whose `clientes.status` is `pausado` or `cancelado`, gets no new visit.
+ *
  * Three rules decide that a date is NOT created:
  * 1. It is on or before the recurrence's `ultimo_agendamento` (the last date ever generated for it). What
  *    was generated once is the admin's from then on: a visit deleted or moved to another day is not put
@@ -159,7 +163,7 @@ export async function generateRecurringAppointments(
   // An archived customer (clientes.deleted_at) gets no new visits, even with a recurrence left on or turned on again.
   const { data: recurrences, error: recError } = await supabase
     .from('recorrencias')
-    .select('*, clientes!inner(deleted_at)')
+    .select('*, clientes!inner(deleted_at, status)')
     .eq('ativo', true)
     .is('clientes.deleted_at', null)
   if (recError) {
@@ -167,7 +171,11 @@ export async function generateRecurringAppointments(
     return { created: 0, error: 'read_failed' }
   }
 
-  const active = (recurrences ?? []) as RecurrenceRow[]
+  // Neither does a customer the admin marked paused or cancelled: the status menu leaves recorrencias.ativo on.
+  // Filtered here and not in the query, where NOT IN would also drop a customer with no status. Visits that
+  // already exist stay; back to another status, the visits start again from the next day.
+  const active = ((recurrences ?? []) as RecurrenceRow[])
+    .filter((rec) => !['pausado', 'cancelado'].includes(rec.clientes?.status ?? ''))
 
   // Add-on names, read only when a plan has add-ons. No `ativo` filter: an add-on retired from the catalogue was
   // still sold. A failed read creates nothing: visits are never rewritten, so one created without its add-ons would stay so.

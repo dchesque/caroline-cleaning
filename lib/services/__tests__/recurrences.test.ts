@@ -407,6 +407,20 @@ describe('generateRecurringAppointments', () => {
     expect(db.calls.inserts[0].every((r) => r.recorrencia_id === 'rec-1')).toBe(true)
   })
 
+  it('creates nothing for a customer marked paused or cancelled; any other status keeps its visits', async () => {
+    const db = fakeSupabase([
+      rec({ id: 'rec-paused', cliente_id: 'cli-1', clientes: { deleted_at: null, status: 'pausado' } }),
+      rec({ id: 'rec-cancelled', cliente_id: 'cli-2', clientes: { deleted_at: null, status: 'cancelado' } }),
+      rec({ id: 'rec-active', cliente_id: 'cli-3', clientes: { deleted_at: null, status: 'ativo' } }),
+      rec({ id: 'rec-inactive', cliente_id: 'cli-4', clientes: { deleted_at: null, status: 'inativo' } }), // set by the status trigger, not by the admin
+      rec({ id: 'rec-no-status', cliente_id: 'cli-5', clientes: { deleted_at: null, status: null } }),
+    ])
+    expect(await generateRecurringAppointments(db.client, TODAY)).toEqual({ created: 24 })
+    expect([...new Set(db.calls.inserts[0].map((r) => r.recorrencia_id))]).toEqual(['rec-active', 'rec-inactive', 'rec-no-status'])
+    expect(db.calls.updates.map((u) => u.id)).toEqual(['rec-active', 'rec-inactive', 'rec-no-status']) // the paused ones are left as they are
+    expect(logger.warn).not.toHaveBeenCalled() // a paused customer is not a broken recurrence
+  })
+
   it('every visit carries the add-ons of the plan, by name and quantity, and costs the plan value', async () => {
     // recorrencias.valor is the final price of a visit (add-ons and discount inside): the add-ons are listed at 0
     // so that the total stays the plan value. A code listed twice is quantity 2.
