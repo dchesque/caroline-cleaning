@@ -38,8 +38,15 @@ export function formatPhone(phone: string): string {
  */
 export function extractZipFromAddress(address: string): string | null {
   if (!address) return null
-  const match = address.match(/\b(\d{5})(?:-\d{4})?\b/)
-  return match ? match[1] : null
+  // The LAST 5-digit group: "12345 Main St, Charlotte NC 28277" is 28277. A lone leading
+  // group is a house number, not a ZIP.
+  const re = /\b(\d{5})(?:-\d{4})?\b/g
+  const found: { zip: string; index: number }[] = []
+  for (let m = re.exec(address); m; m = re.exec(address)) found.push({ zip: m[1], index: m.index })
+  const last = found[found.length - 1]
+  if (!last) return null
+  if (found.length === 1 && last.index === address.length - address.trimStart().length) return null
+  return last.zip
 }
 
 /**

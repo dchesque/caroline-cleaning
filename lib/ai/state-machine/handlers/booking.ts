@@ -5,7 +5,7 @@ import { MAX_COLLECTION_RETRIES } from '../types'
 import type { CarolLLM } from '../../llm'
 import { getDurationForService } from '../validators'
 import {
-  MAX_DAYS_AHEAD, dateProblem, normalizeClock, parseChannel, parseClockTime, parseServiceType, parseTime, parseYesNo, validDate,
+  MAX_DAYS_AHEAD, dateProblem, normalizeClock, parseChannel, parseClockTime, parseDecline, parseServiceType, parseTime, timeIsUnclear, validDate,
 } from '../parsers'
 import { askAgain, readDate, readYesNo } from './ask-again'
 import { fireServerConversion } from '@/lib/tracking/server'
@@ -133,9 +133,9 @@ export const handleAskAddons: StateHandler = async (message, context, services, 
 
   // User responded — extract which add-ons they want
   const addonsListJson = JSON.stringify(addons.map(a => ({ codigo: a.codigo, nome: a.nome })))
-  // "skip" / "no thanks" declines; anything else is up to the model, and only codes from the list count
-  // A bare "no" declines; "no fridge, just the oven" does not (a no followed by content is an answer)
-  const declined = parseYesNo(message) === 'no' || /^\W*(skip( it)?|none|nothing|pass)\W*$/i.test(message)
+  // "no", "no extras", "none, thanks" decline; "no fridge, just the oven" does not (a no followed by content is an answer).
+  // Anything else is up to the model, and only codes from the list count
+  const declined = parseDecline(message)
   const extracted = declined ? null : await llm.extract('addons_selection', message, { addons_list: addonsListJson })
   const selectedCodigos: string[] = declined ? [] : extracted?.selected_codigos ?? []
   const picked = addons.filter(a => selectedCodigos.includes(a.codigo))
@@ -370,7 +370,8 @@ export const handleCollectTime: StateHandler = async (message, context, _service
   let time = parseTime(message, slots)
   // A time the customer asked for that is not open (so the reply can say so)
   let asked: string | null = null
-  if (!time) {
+  // "not 2pm", "2pm or 10am": no time is read from it, by code or by the model
+  if (!time && !timeIsUnclear(message)) {
     const hhmm = normalizeClock(parseClockTime(message) ?? (await llm.extract('time', message))?.time ?? null)
     // A time from the model only counts when it is one of the open slots
     if (hhmm && slots.includes(hhmm)) time = hhmm

@@ -9,6 +9,9 @@ import type { CarolLLM } from '../../llm'
 import { parseDate, parseYesNo, type Polarity } from '../parsers'
 import { todayNY } from '@/lib/utils'
 
+/** "no problem", "that's fine": on a question about cancelling or moving a visit they could mean yes or no. */
+export const UNCLEAR_REASSURANCE = /\bno (?:problem|worries)\b|\b(?:that'?s|it'?s|that is|it is) fine\b/
+
 export function askAgain(context: SessionContext, state: CarolState, question: string): HandlerResult {
   const retries = (context.retry_count || 0) + 1
   if (retries >= MAX_COLLECTION_RETRIES) {

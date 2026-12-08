@@ -30,29 +30,37 @@ const CORRECTION = [
   /\bactually\b/,
   /\b(no|yes|yeah|ok|okay),? wait\b/,
   /\bhold on\b/,
-  /\b(not|\w+n't) (the )?(right|correct)\b/,
+  /\b(?:not|\w+n't) (?:the )?(?:right|correct)\b(?! now)/,
 ]
 const YES_WORDS = new Set([
   'yes', 'y', 'yeah', 'yep', 'yup', 'yea', 'ya', 'sure', 'ok', 'okay', 'k', 'correct',
-  'absolutely', 'definitely', 'sim', 'confirm', 'confirmed', 'perfect', 'fine',
+  'absolutely', 'definitely', 'sim', 'confirm', 'confirmed', 'perfect', 'fine', 'alright',
 ])
-const YES_PHRASES = [
-  'sounds good', 'sounds great', 'that works', 'works for me', 'book it', 'go ahead', 'please do',
-  'do it', 'of course', "that's right", 'thats right', 'looks good', 'all good', "that's correct",
-  'thats correct', 'that is correct', 'no problem', 'no worries',
+// Agreements: a negator next to one of these says nothing clear ("no, that's right")
+const ASSENT_PHRASES = [
+  'sounds good', 'sounds great', 'that works', 'works for me', 'of course', "that's right", 'thats right',
+  'looks good', 'all good', "that's correct", 'thats correct', 'that is correct', 'no problem', 'no worries',
 ]
+// Actions: a negator before one of these is a clear no ("don't book it")
+const ACTION_PHRASES = ['book it', 'go ahead', 'please do', 'do it']
 const NEGATORS = new Set(['no', 'n', 'nope', 'nah', 'nao', 'not', 'never', 'cannot', 'dont', 'cancel'])
 const isNegator = (w: string): boolean => NEGATORS.has(w) || /^\w+n't$/.test(w)
 const FILLER = new Set([
   'please', 'pls', 'thanks', 'thank', 'thx', 'you', 'that', 'works', 'work', 'for', 'me', 'it', 'is', 'its',
   "it's", 'thats', "that's", 'great', 'sounds', 'good', 'i', 'am', 'the', 'a', 'so', 'much', 'mind', 'right',
-  'then', 'now', 'too', 'this',
+  'then', 'now', 'too', 'this', 'my', 'appointment', 'visit', 'cleaning', 'booking', 'want', 'to', "i'm", "i'll",
+  "i'd", 'like', 'do', 'sir', 'thing', 'everything', 'looks', 'and',
 ])
 const YES_EMOJI = ['👍', '👌', '✅']
 const NO_EMOJI = ['👎', '❌']
 
 /** What the question itself makes a yes or a no ("cancel it" answers "cancel your visit?" with yes). */
-export interface Polarity { yes?: RegExp; no?: RegExp }
+export interface Polarity {
+  yes?: RegExp
+  no?: RegExp
+  /** Phrases that could mean either here ("no problem"): the answer is null, ask again. */
+  unclear?: RegExp
+}
 
 const NEGATION = String.raw`(\b(?:don't|dont|do not|not|never|cannot|can't|won't)\s+(?:please\s+)?)?`
 
@@ -72,29 +80,46 @@ export function parseYesNo(text: string, polarity?: Polarity): 'yes' | 'no' | 'c
   if (!t || t.length > MAX_ANSWER_LENGTH) return null
   for (const e of YES_EMOJI) t = t.split(e).join(' yes ')
   for (const e of NO_EMOJI) t = t.split(e).join(' no ')
+  if (polarity?.unclear?.test(t)) return null
   if (polarity) t = applyPolarity(t, polarity)
   if (CORRECTION.some(r => r.test(t))) return 'correction'
 
   const question = t.includes('?')
   t = t.replace(/\bdo not\b/g, "don't").replace(/[^a-z0-9'\s]/g, ' ')
-  for (const p of YES_PHRASES) t = t.replace(new RegExp(String.raw`\b${p}\b`, 'g'), ' yesphrase ')
+  for (const p of ASSENT_PHRASES) t = t.replace(new RegExp(String.raw`\b${p}\b`, 'g'), ' yesphrase ')
+  for (const p of ACTION_PHRASES) t = t.replace(new RegExp(String.raw`\b${p}\b`, 'g'), ' actionphrase ')
   const w = words(t)
 
   // "no, 3pm" / "no, tuesday" / "no, it's 704-555-9999": a no that carries the right value
   if (w.some(isNegator) && (/\d/.test(t) || weekdaysIn(t).length > 0)) return 'correction'
-  // A question is an answer only when nothing but the yes/no word is in it ("sure?")
-  if (question) return w.length === 1 && YES_WORDS.has(w[0]) ? 'yes' : w.length === 1 && isNegator(w[0]) ? 'no' : null
+  // A question is not an answer ("yes?", "ok?")
+  if (question) return null
 
-  let yes = 0, phrase = 0, neg = 0
+  let yes = 0, assent = 0, action = 0, neg = 0
   for (const x of w) {
     if (isNegator(x)) neg++
     else if (YES_WORDS.has(x)) yes++
-    else if (x === 'yesphrase') phrase++
+    else if (x === 'yesphrase') assent++
+    else if (x === 'actionphrase') action++
     else if (!FILLER.has(x)) return null
   }
-  if (yes && neg) return null // "yes cancel": it contradicts itself
-  if (yes || (phrase && !neg)) return 'yes'
+  if (neg && (yes || assent)) return null // "yes cancel", "no, that's right": it contradicts itself
+  if (yes || assent || action) return neg ? 'no' : 'yes'
   return neg ? 'no' : null
+}
+
+const DECLINE_LEAD = new Set(['no', 'nope', 'nah', 'none', 'nothing', 'skip', 'pass'])
+const DECLINE_TAIL = new Set([
+  'thanks', 'thank', 'you', 'thx', 'please', 'extras', 'extra', 'add', 'ons', 'on', 'addons', 'else', 'that', 'it',
+  'for', 'now', 'needed', 'more', 'anything', 'today', "i'm", 'im', 'good', 'all', 'set', 'fine', 'thats', "that's",
+  'the', 'a', 'any', 'of', 'those', 'these', 'this',
+])
+
+/** "no", "no extras", "none, thanks", "skip that", "no I'm good": a refusal and nothing else. "no fridge, just the oven" is not. */
+export function parseDecline(text: string): boolean {
+  if (parseYesNo(text) === 'no') return true
+  const w = words(norm(text))
+  return w.length > 0 && DECLINE_LEAD.has(w[0]) && w.slice(1).every(x => DECLINE_TAIL.has(x))
 }
 
 // ═══ DATES ═══
@@ -130,12 +155,20 @@ function addDays(s: string, n: number): string {
 /** Weekdays named in the text, in order, without repeats. */
 function weekdaysIn(text: string): number[] {
   const out: number[] = []
-  for (const w of words(norm(text))) {
+  const ws = words(norm(text))
+  ws.forEach((w, i) => {
     const d = WEEKDAY_NAMES[w]
-    if (d !== undefined && !out.includes(d)) out.push(d)
-  }
+    if (d === undefined || out.includes(d)) return
+    // "sat" / "sun" are everyday words: only as the whole message or after on/this/next
+    if ((w === 'sat' || w === 'sun') && ws.length > 1 && !['on', 'this', 'next'].includes(ws[i - 1])) return
+    out.push(d)
+  })
   return out
 }
+
+/** "not friday", "can't do 2pm", "anything but 2": a cue under a negation says what the customer does NOT want. */
+const NEGATED = /\b(?:not|never|but|except|besides|rather|none)\b|\w+n't\b|\bother than\b/
+
 
 /** First weekday named in the text (0 = Sunday), or null. */
 export function mentionedWeekday(text: string): number | null {
@@ -157,7 +190,7 @@ function monthDay(m: number, d: number, today: string): string | null {
  */
 export function parseDate(text: string, today: string): string | null {
   let t = norm(text)
-  if (!t) return null
+  if (!t || NEGATED.test(t)) return null
   // The time of day is read by parseTime; it is not part of the date
   t = t
     .replace(/\b\d{1,2}(?::\d{2})?\s*[ap]\.?m\b/g, ' ')
@@ -211,7 +244,7 @@ export function parseDate(text: string, today: string): string | null {
       return addDays(today, (days[0] - weekdayOf(today) + 7) % 7 || 7)
     }
     // "friday the 18th": the first date that is both, inside the booking window
-    for (let k = 1; k <= MAX_DAYS_AHEAD; k++) {
+    for (let k = 1; k <= 31; k++) {
       const d = addDays(today, k)
       if (weekdayOf(d) === days[0] && +d.slice(8) === +ord[1]) return d
     }
@@ -269,9 +302,20 @@ function hourCandidates(h: number, min: number): string[] {
   return out.map(x => `${pad(x)}:${pad(min)}`)
 }
 
+/**
+ * A message that does not name ONE wanted time: negated ("not 2pm", "anything but 2") or with
+ * alternatives ("2pm or 10am"). Nothing may be booked from it, by code or by the model.
+ */
+export function timeIsUnclear(text: string): boolean {
+  const t = norm(text)
+  const clocks = new Set(t.match(/\b\d{1,2}(?::\d{2})?\s*[ap]\.?m\b|\b\d{1,2}:\d{2}\b/g) ?? [])
+  return NEGATED.test(t) || /\bor\b/.test(t) || clocks.size > 1
+}
+
 /** A time written with am/pm or on a 24h clock; null when it could be read two ways. */
 export function parseClockTime(text: string): string | null {
   const t = norm(text)
+  if (timeIsUnclear(t)) return null
   let m = t.match(/\b(\d{1,2})(?::(\d{2}))?\s*([ap])\.?m\b/)
   if (m) {
     const h = +m[1]
@@ -306,6 +350,7 @@ function ordinalIndex(t: string, count: number): number | null {
  */
 export function parseTime(text: string, slots: string[]): string | null {
   const t = norm(text)
+  if (timeIsUnclear(t)) return null
   const list = slots.map(s => s.slice(0, 5))
   const only = (c: string[]): string | null => {
     const hit = c.filter(x => list.includes(x))

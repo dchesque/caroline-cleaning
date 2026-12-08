@@ -1,7 +1,7 @@
 // Handlers that WRITE read their answer by code only; unclear means ask again, never act.
 import { handleConfirmCancelResponse } from '../handlers/cancel'
 import { handleConfirmReschedule } from '../handlers/reschedule'
-import { handleConfirmSummary, handleCollectDate, handleAskAddons } from '../handlers/booking'
+import { handleConfirmSummary, handleCollectDate, handleAskAddons, handleCollectTime } from '../handlers/booking'
 import { handleConfirmPhone } from '../handlers/phone'
 import { handleUpdateClientInfo } from '../handlers/guardrail'
 import { REPLIES } from '@/lib/ai/replies'
@@ -103,6 +103,34 @@ describe('COLLECT_DATE says why', () => {
   it('Sunday', async () => expect((await run('sunday')).response).toBe(REPLIES.date_is_sunday({})))
 })
 
+describe('CONFIRM_CANCEL / CONFIRM_RESCHEDULE: reassurance is unclear', () => {
+  it.each(['no worries', 'no problem', "that's fine", "it's fine"])('%s asks again', async m => {
+    const s = services()
+    const c = await handleConfirmCancelResponse(m, ctx(), s as any, llm() as any)
+    const r = await handleConfirmReschedule(m, ctx(), s as any, llm() as any)
+    expect(c.nextState).toBe('CONFIRM_CANCEL')
+    expect(r.nextState).toBe('CONFIRM_RESCHEDULE')
+    expect(s.cancelAppointment).not.toHaveBeenCalled()
+  })
+  it.each(['I want to cancel', 'cancel my appointment'])('%s cancels', async m => {
+    expect((await handleConfirmCancelResponse(m, ctx(), services() as any, llm() as any)).nextState).toBe('CANCEL_APPOINTMENT')
+  })
+  it.each(["I'll keep it", 'I want to keep it'])('%s keeps', async m => {
+    expect((await handleConfirmCancelResponse(m, ctx(), services() as any, llm() as any)).nextState).toBe('DETECT_INTENT')
+  })
+})
+
+describe('COLLECT_TIME: a negated or double answer never books', () => {
+  it.each(['not 2pm', 'anything but 2', '2pm or 10am'])('%s asks again and the model is not consulted', async m => {
+    const l = llm()
+    l.extract.mockResolvedValue({ time: '14:00' }) // a model that would happily pick 2pm
+    const r = await handleCollectTime(m, ctx({ available_slots: [{ time: '10:00' }, { time: '14:00' }] }), services() as any, l as any)
+    expect(r.nextState).toBe('COLLECT_TIME')
+    expect(r.contextUpdates?.selected_time).toBeUndefined()
+    expect(l.extract).not.toHaveBeenCalled()
+  })
+})
+
 describe('ASK_ADDONS', () => {
   const addons = [
     { codigo: 'oven', nome: 'Oven', descricao: null, minutos_adicionais: 30 },
@@ -115,8 +143,8 @@ describe('ASK_ADDONS', () => {
     const r = await handleAskAddons('no fridge, just the oven', ctx(), svc() as any, l as any)
     expect(r.contextUpdates?.selected_addons).toEqual([addons[0]])
   })
-  it('a bare "no" declines', async () => {
-    const r = await handleAskAddons('no', ctx(), svc() as any, llm() as any)
+  it.each(['no', 'no extras', 'no add-ons', 'none, thanks', 'nothing else', 'skip that', "no I'm good"])('"%s" declines', async m => {
+    const r = await handleAskAddons(m, ctx(), svc() as any, llm() as any)
     expect(r.nextState).toBe('ASK_DATE')
     expect(r.contextUpdates?.selected_addons).toEqual([])
   })
@@ -137,13 +165,34 @@ describe('UPDATE_CLIENT_INFO address', () => {
     expect(s.updateLead).toHaveBeenCalledWith('c1', { endereco_completo: '9 Oak Ave, Charlotte, NC 28202', zip_code: '28202' })
     expect(r.contextUpdates).toMatchObject({ cliente_endereco: '9 Oak Ave, Charlotte, NC 28202', cliente_zip: '28202' })
   })
+  it('the re-ask clears update_request so the NEXT message is read fresh', async () => {
+    const s = services()
+    const l = llm()
+    l.extract.mockResolvedValueOnce({ updates: { address: '9 Oak Ave' } })
+    const first = await handleUpdateClientInfo('9 Oak Ave', ctx({ update_request: 'change my address to 9 Oak Ave' }), s as any, l as any)
+    expect(first.contextUpdates?.update_request).toBeNull()
+    expect(first.response).toBe(REPLIES.need_zip_update({}))
+    // next turn: context has no update_request, the new message goes to the model
+    l.extract.mockResolvedValueOnce({ updates: { address: '9 Oak Ave, Charlotte, NC 28202' } })
+    const second = await handleUpdateClientInfo('9 Oak Ave, Charlotte, NC 28202', ctx({ ...first.contextUpdates }), s as any, l as any)
+    expect(l.extract).toHaveBeenLastCalledWith('client_update', '9 Oak Ave, Charlotte, NC 28202')
+    expect(s.updateLead).toHaveBeenCalledWith('c1', { endereco_completo: '9 Oak Ave, Charlotte, NC 28202', zip_code: '28202' })
+    expect(second.contextUpdates?.cliente_zip).toBe('28202')
+  })
+  it('a house number is not the ZIP', async () => {
+    const s = services()
+    const l = llm()
+    l.extract.mockResolvedValue({ updates: { address: '12345 Main St, Charlotte NC 28277' } })
+    await handleUpdateClientInfo('x', ctx(), s as any, l as any)
+    expect(s.updateLead).toHaveBeenCalledWith('c1', { endereco_completo: '12345 Main St, Charlotte NC 28277', zip_code: '28277' })
+  })
   it('without a ZIP: nothing is saved, Carol asks for it', async () => {
     const s = services()
     const l = llm()
     l.extract.mockResolvedValue({ updates: { address: '9 Oak Ave', name: 'Bea' } })
     const r = await handleUpdateClientInfo('9 Oak Ave', ctx(), s as any, l as any)
     expect(s.updateLead).not.toHaveBeenCalled()
-    expect(r.response).toBe(REPLIES.need_zip({}))
+    expect(r.response).toBe(REPLIES.need_zip_update({}))
     expect(r.nextState).toBe('UPDATE_CLIENT_INFO')
   })
 })

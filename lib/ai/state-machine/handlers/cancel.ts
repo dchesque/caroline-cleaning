@@ -2,7 +2,7 @@
 
 import type { StateHandler } from '../types'
 import { parseIndex } from '../parsers'
-import { askAgain, readYesNo } from './ask-again'
+import { askAgain, readYesNo, UNCLEAR_REASSURANCE } from './ask-again'
 import { todayNY } from '@/lib/utils'
 
 /**
@@ -155,7 +155,7 @@ export const handleConfirmCancelResponse: StateHandler = async (message, context
   // "cancel it" answers "cancel this visit?" with yes; "keep it" with no. A writing step: no model.
   const answer = await readYesNo(message, llm, {
     model: false,
-    polarity: { yes: /\bcancel\b/, no: /\b(?:keep|leave)\b|\bnever ?mind\b/ },
+    polarity: { yes: /\bcancel\b/, no: /\b(?:keep|leave)\b|\bnever ?mind\b/, unclear: UNCLEAR_REASSURANCE },
   })
 
   // Only a clear yes cancels. Not understood (or "actually, ..."): ask again, nothing changes.

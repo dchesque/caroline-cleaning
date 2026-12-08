@@ -1,7 +1,7 @@
 // lib/ai/state-machine/handlers/callback.ts
 
 import type { StateHandler } from '../types'
-import { parseClockTime } from '../parsers'
+import { parseClockTime, timeIsUnclear } from '../parsers'
 import { fireServerConversion } from '@/lib/tracking/server'
 
 /**
@@ -21,7 +21,8 @@ export const handleAskCallbackTime: StateHandler = async (_message, _context, _s
  */
 export const handleScheduleCallback: StateHandler = async (message, context, services, llm) => {
   // "3pm" / "15:00" by code; the model only for what code cannot read, and its HH:MM is schema-checked
-  const preferredTime = parseClockTime(message) ?? (await llm.extract('callback_time', message))?.time ?? null
+  // "not 3pm" / "3pm or 4pm" name no single time: ask again
+  const preferredTime = timeIsUnclear(message) ? null : parseClockTime(message) ?? (await llm.extract('callback_time', message))?.time ?? null
 
   if (!preferredTime) {
     // Stay in SCHEDULE_CALLBACK so the user's next reply (the actual time) is processed here,

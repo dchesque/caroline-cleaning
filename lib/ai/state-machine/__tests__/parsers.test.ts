@@ -1,6 +1,6 @@
 import {
   parseYesNo, parseDate, mentionedWeekday, validDate, parseTime, parseIndex,
-  parseServiceType, parseChannel, parseClockTime, normalizeClock, dateProblem,
+  parseServiceType, parseChannel, parseClockTime, normalizeClock, dateProblem, parseDecline, timeIsUnclear,
 } from '../parsers'
 
 const T = '2026-12-07' // Monday
@@ -179,4 +179,52 @@ describe('parseDate: one cue, the whole message', () => {
 describe('parseIndex: a date or a clock is not a position', () => {
   it.each([['december 3rd', null], ['the one at 2pm', null], ['3rd of december', null], ['the 3rd one', 2], ['may I take the first', 0]])(
     '%s -> %s', (text, want) => expect(parseIndex(text as string, 3)).toBe(want))
+})
+
+// ── Fix round 2 ──
+
+describe('round 2: parseYesNo filler, assent phrases, polarity', () => {
+  it.each([
+    ['go ahead and book it', 'yes'], ['alright', 'yes'], ['yes, my appointment is fine', 'yes'], ["I'm sure, do it", 'yes'],
+    ['no, that\'s right', null], ['no, sounds good', null], ['not right now', 'no'], ['yes?', null], ['ok?', null],
+    ['sure?', null], ["don't book it", 'no'], ['yes, everything looks good', 'yes'],
+  ])('%s -> %s', (text, want) => expect(parseYesNo(text as string)).toBe(want))
+
+  it('polarity with filler, and the controller decision on reassurance', () => {
+    const cancel = { yes: /\bcancel\b/, no: /\b(?:keep|leave)\b|\bnever ?mind\b/, unclear: /\bno (?:problem|worries)\b|\b(?:that'?s|it'?s|that is|it is) fine\b/ }
+    for (const s of ['I want to cancel', 'cancel my appointment']) expect(parseYesNo(s, cancel)).toBe('yes')
+    for (const s of ["I'll keep it", 'I want to keep it']) expect(parseYesNo(s, cancel)).toBe('no')
+    for (const s of ['no worries', 'no problem', "that's fine", "it's fine"]) expect(parseYesNo(s, cancel)).toBeNull()
+    // the same words on the booking summary stay a yes
+    expect(parseYesNo('no problem')).toBe('yes')
+  })
+})
+
+describe('round 2: add-on declines', () => {
+  it.each(['no', 'no extras', 'no add-ons', 'none, thanks', 'nothing else', 'skip that', "no I'm good", 'skip', 'no thanks'])(
+    '%s declines', s => expect(parseDecline(s)).toBe(true))
+  it.each(['no fridge, just the oven', 'the oven', 'yes', 'nothing but the oven'])('%s does not', s => expect(parseDecline(s)).toBe(false))
+})
+
+describe('round 2: negated or multiple times never select a slot', () => {
+  const slots = ['10:00', '14:00']
+  it.each(['not 2pm', 'anything but 2', '2pm or 10am', "can't do 2pm", 'first or last', '10 or 2'])('%s -> null', s => {
+    expect(parseTime(s, slots)).toBeNull()
+    expect(parseClockTime(s)).toBeNull()
+    expect(timeIsUnclear(s)).toBe(true)
+  })
+  it('a plain time is not unclear', () => expect(timeIsUnclear('2pm please')).toBe(false))
+})
+
+describe('round 2: dates', () => {
+  it.each([['not friday', null], ["can't do friday", null], ['anything but monday', null], ['next sat', '2026-12-12'], ['sat', '2026-12-12'],
+    ['on sun', '2026-12-13'], ['I sat there', null], ['friday the 18th', '2026-12-18']])(
+    '%s -> %s', (text, want) => expect(parseDate(text as string, T)).toBe(want))
+  it('sat/sun inside a sentence are not weekdays', () => {
+    expect(mentionedWeekday('we sat down and the sun was out')).toBeNull()
+    expect(mentionedWeekday('this sun')).toBe(0)
+  })
+  it('weekday + day of month looks only ~31 days ahead', () => {
+    expect(parseDate('friday the 19th', T)).toBeNull() // next such date is 2027-02-19, 74 days away
+  })
 })

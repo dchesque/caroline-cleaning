@@ -120,8 +120,15 @@ describe('extractZipFromAddress', () => {
     expect(extractZipFromAddress('123 Main St, Charlotte, NC 28202-1234')).toBe('28202')
   })
 
-  it('returns the first 5-digit sequence found', () => {
+  it('returns the LAST 5-digit group, not the house number', () => {
     expect(extractZipFromAddress('PO Box 12345')).toBe('12345')
+    expect(extractZipFromAddress('12345 Main St, Charlotte NC 28277')).toBe('28277')
+    expect(extractZipFromAddress('12345 Main St, Charlotte NC 28277-1234')).toBe('28277')
+  })
+
+  it('a lone leading 5-digit number is a house number, not a ZIP', () => {
+    expect(extractZipFromAddress('12345 Main St, Charlotte NC')).toBeNull()
+    expect(extractZipFromAddress('  12345 Main St')).toBeNull()
   })
 
   it('returns null when no ZIP is present', () => {

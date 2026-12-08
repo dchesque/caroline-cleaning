@@ -169,7 +169,9 @@ export const handleUpdateClientInfo: StateHandler = async (message, context, ser
     // A new address must carry its ZIP, or the old ZIP would stay on the new address. Nothing is saved without it.
     const zip = extractZipFromAddress(found.address)
     if (!zip) {
-      return askAgain(context, 'UPDATE_CLIENT_INFO', await llm.generate('need_zip', {}))
+      // update_request is cleared so the NEXT message is read fresh, not the old request again
+      const again = askAgain(context, 'UPDATE_CLIENT_INFO', await llm.generate('need_zip_update', {}))
+      return { ...again, contextUpdates: { ...again.contextUpdates, update_request: null } }
     }
     // shortcut: no ZIP coverage re-check on an address change yet, a later task adds it
     updates.endereco_completo = found.address

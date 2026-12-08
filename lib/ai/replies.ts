@@ -221,6 +221,8 @@ export const REPLIES = {
     "I had trouble checking availability. Let's try a different date. What day works for you?",
   need_zip: (_: NoData) =>
     'I need your ZIP code to check if we serve your area. Could you share your address with ZIP?',
+  need_zip_update: (_: NoData) =>
+    'I need the ZIP code with your new address. Could you send the full address, including the ZIP code?',
   zip_check_error: (_: NoData) =>
     'I had trouble checking your area. Could you confirm your address with ZIP code?',
   reschedule_cancel_failed: (_: NoData) =>

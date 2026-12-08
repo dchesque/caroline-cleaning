@@ -72,6 +72,7 @@ Should I book it? (yes / no / change something)",
   "max_retries_phone": "Sorry, I couldn't catch your phone number. Would you like someone from our team to call you back?",
   "need_address": "I need your address before I can schedule. What is the full address, including the ZIP code?",
   "need_zip": "I need your ZIP code to check if we serve your area. Could you share your address with ZIP?",
+  "need_zip_update": "I need the ZIP code with your new address. Could you send the full address, including the ZIP code?",
   "no_client_id": "Sorry, something went wrong on my side. Could you share your phone number again so we can start over?",
   "no_slots_alternatives": "I have nothing open on Monday, December 14. The closest openings are:
 • Tuesday, December 15: 9:00 AM
