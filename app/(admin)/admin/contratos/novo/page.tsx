@@ -1,7 +1,7 @@
 // app/(admin)/admin/contratos/novo/page.tsx
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { createClient } from '@/lib/supabase/client'
@@ -74,6 +74,18 @@ export default function NovoContratoPage() {
     // State do texto do contrato editável
     const [contractBody, setContractBody] = useState('')
     const [isCustomText, setIsCustomText] = useState(false)
+    // The form as it was at the last manual edit of the text: a later change is not in the text.
+    const formAtManualEdit = useRef('')
+
+    // The text carries the customer's name, address, phone and e-mail, and the customer reads it on the signing
+    // page: with another customer chosen, a hand-edited text is never kept (it would show one customer's data to another).
+    const changeCliente = (cliente: ClienteOption | null) => {
+        if (isCustomText) {
+            setIsCustomText(false)
+            toast.warning('Ao trocar de cliente, o texto do contrato é refeito com os dados do cliente escolhido. Os ajustes feitos à mão no texto foram descartados: refaça-os se precisar.')
+        }
+        setSelectedCliente(cliente)
+    }
 
     const supabase = createClient()
 
@@ -204,6 +216,13 @@ Property Address: ${selectedCliente ? (selectedCliente.endereco_completo || '___
                 toast.error('Informe o horário preferido da recorrência')
                 return
             }
+        }
+
+        // A hand-edited text is not rewritten by the form: what the customer signs could differ from what is recorded.
+        if (isCustomText && formAtManualEdit.current !== JSON.stringify(formData) && !window.confirm(
+            'O texto do contrato foi editado à mão e, depois disso, o formulário mudou (serviço, frequência, valor, desconto, datas ou horário). O texto NÃO foi atualizado: o cliente vai assinar o texto como está na tela.\n\nConfira o texto. Salvar mesmo assim?'
+        )) {
+            return
         }
 
         setIsSaving(true)
@@ -359,7 +378,7 @@ Property Address: ${selectedCliente ? (selectedCliente.endereco_completo || '___
                                             key={cliente.id}
                                             className="p-3 hover:bg-pampas cursor-pointer transition-colors"
                                             onClick={() => {
-                                                setSelectedCliente(cliente)
+                                                changeCliente(cliente)
                                                 setSearchTerm('')
                                             }}
                                         >
@@ -387,7 +406,7 @@ Property Address: ${selectedCliente ? (selectedCliente.endereco_completo || '___
                                         <Button
                                             variant="ghost"
                                             size="sm"
-                                            onClick={() => setSelectedCliente(null)}
+                                            onClick={() => changeCliente(null)}
                                         >
                                             Alterar
                                         </Button>
@@ -540,11 +559,12 @@ Property Address: ${selectedCliente ? (selectedCliente.endereco_completo || '___
                                 onChange={(e) => {
                                     setContractBody(e.target.value)
                                     setIsCustomText(true)
+                                    formAtManualEdit.current = JSON.stringify(formData)
                                 }}
                             />
                             {isCustomText && (
                                 <p className="text-xs text-muted-foreground mt-2">
-                                    O texto foi editado manualmente. Alterar o formulário não irá mais sobrescrever o texto.
+                                    O texto foi editado manualmente. Alterar o formulário não irá mais sobrescrever o texto (só trocar de cliente refaz o texto).
                                     <button 
                                         className="text-brandy-rose-600 ml-2 underline" 
                                         onClick={() => setIsCustomText(false)}
