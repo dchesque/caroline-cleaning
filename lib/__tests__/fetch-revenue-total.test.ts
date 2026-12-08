@@ -1,15 +1,15 @@
 import { fetchRevenueTotal } from '@/lib/date-range'
 
-function fakeClient(result: { data: any; error: any }) {
-  const calls: Array<[string, ...any[]]> = []
+function fakeClient(result: { data: unknown; error: unknown }) {
+  const calls: Array<[string, ...unknown[]]> = []
   let start = 0 // like the server, a range past the last row is an empty page
-  const chain: any = new Proxy({}, {
+  const chain: object = new Proxy({}, {
     get: (_t, prop: string) => {
-      if (prop === 'then') return (res: any) => res(Array.isArray(result.data) ? { ...result, data: result.data.slice(start) } : result)
-      return (...args: any[]) => { if (prop === 'range') start = args[0]; calls.push([prop, ...args]); return chain }
+      if (prop === 'then') return (res: (r: unknown) => unknown) => res(Array.isArray(result.data) ? { ...result, data: result.data.slice(start) } : result)
+      return (...args: unknown[]) => { if (prop === 'range') start = args[0] as number; calls.push([prop, ...args]); return chain }
     },
   })
-  return { client: chain, calls }
+  return { client: chain as never, calls }
 }
 
 describe('fetchRevenueTotal', () => {

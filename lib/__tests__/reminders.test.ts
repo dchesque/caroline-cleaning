@@ -5,8 +5,10 @@ const mockSendSMS = jest.fn()
 jest.mock('../twilio', () => ({ sendSMS: (...a: unknown[]) => mockSendSMS(...a) }))
 jest.mock('@/lib/logger', () => ({ logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn() } }))
 
-let visits: any[] = []
-let notificacoes: any[] = []
+type Row = Record<string, unknown>
+type Mock = Record<string, (...args: never[]) => unknown>
+let visits: Row[] = []
+let notificacoes: Row[] = []
 let filters: Record<string, unknown> = {}
 let seq = 0
 let failLookup = false
@@ -16,16 +18,16 @@ jest.mock('@/lib/supabase/server', () => ({
   createAdminClient: () => ({
     from: (table: string) => {
       if (table === 'agendamentos') {
-        const q: any = {
+        const q: Mock = {
           select: () => q,
           eq: () => q,
           gte: () => q,
           lte: () => q,
           in: (_c: string, v: string[]) => { filters.status = v; return q },
           neq: (_c: string, v: string) => { filters.notTipo = v; return q },
-          then: (res: any) =>
+          then: (res: (r: unknown) => unknown) =>
             res({
-              data: visits.filter((v) => (filters.status as string[]).includes(v.status) && v.tipo !== filters.notTipo),
+              data: visits.filter((v) => (filters.status as string[]).includes(v.status as string) && v.tipo !== filters.notTipo),
               error: null,
             }),
         }
@@ -34,7 +36,7 @@ jest.mock('@/lib/supabase/server', () => ({
       let tpl = ''
       let id = ''
       let delId: unknown
-      const q: any = {
+      const q: Mock = {
         select: () => q,
         eq: (c: string, v: string) => {
           if (c === 'id') { delId = v; return q }
@@ -44,10 +46,10 @@ jest.mock('@/lib/supabase/server', () => ({
         limit: async () =>
           failLookup
             ? { data: null, error: { message: 'boom' } }
-            : { data: notificacoes.filter((n) => n.template === tpl && String(n.dados.appointment_id) === id), error: null },
-        insert: (row: any) => {
+            : { data: notificacoes.filter((n) => n.template === tpl && String((n.dados as Row).appointment_id) === id), error: null },
+        insert: (row: Row) => {
           const r = { ...row, id: ++seq }
-          const ins: any = {
+          const ins: Mock = {
             select: () => ins,
             single: async () => {
               // destinatario is NOT NULL in the table
@@ -59,7 +61,7 @@ jest.mock('@/lib/supabase/server', () => ({
           return ins
         },
         delete: () => q,
-        then: (res: any) => {
+        then: (res: (r: unknown) => unknown) => {
           if (failDelete) return res({ error: { message: 'boom' } })
           notificacoes = notificacoes.filter((n) => n.id !== delId)
           return res({ error: null })
@@ -75,7 +77,7 @@ import { GET } from '../../app/api/cron/reminders/route'
 const call = () =>
   GET(new NextRequest('http://localhost/api/cron/reminders', { headers: { authorization: 'Bearer secret' } }))
 
-const visit = (over: any = {}) => ({
+const visit = (over: Row = {}) => ({
   id: 1, status: 'agendado', tipo: 'regular', horario_inicio: '14:00:00',
   clientes: { nome: 'John Smith', telefone: '9195550100' }, ...over,
 })

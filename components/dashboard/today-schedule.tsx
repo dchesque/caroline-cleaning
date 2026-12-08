@@ -7,13 +7,14 @@ import { todayNY } from '@/lib/utils'
 import { Badge } from '@/components/ui/badge'
 import { MapPin, Clock, Loader2, AlertCircle } from 'lucide-react'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
+import type { AgendaAppointment } from '@/components/agenda/types'
 
 export function TodaySchedule() {
     const { t } = useAdminI18n()
     const dashboardT = t('dashboard')
     const [isLoading, setIsLoading] = useState(true)
     const [error, setError] = useState<string | null>(null)
-    const [appointments, setAppointments] = useState<any[]>([])
+    const [appointments, setAppointments] = useState<AgendaAppointment[]>([])
     const supabase = createClient()
 
     useEffect(() => {
@@ -59,7 +60,7 @@ export function TodaySchedule() {
                     <p className="text-muted-foreground text-sm">{dashboardT.todaySchedule.empty}</p>
                 ) : (
                     <div className="space-y-4">
-                        {appointments.map((appointment: any) => (
+                        {appointments.map((appointment) => (
                             <div key={appointment.id} className="flex flex-col sm:flex-row sm:items-center justify-between p-4 rounded-lg border border-[#EAE0D5] hover:bg-[#FDF8F6] transition-colors gap-3 sm:gap-4">
                                 <div className="flex gap-4 items-center">
                                     <div className="flex flex-col items-center justify-center w-12 h-12 rounded-lg bg-[#EAE0D5]/50 text-[#5D5D5D] shrink-0">

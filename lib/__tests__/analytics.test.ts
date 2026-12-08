@@ -12,7 +12,7 @@ function fakeClient(tables: Record<string, Result>) {
       const log: Call[] = []
       ;(calls[table] = calls[table] ?? []).push(log)
       let start = 0 // like the server, a range past the last row is an empty page
-      const chain: any = new Proxy({}, {
+      const chain: object = new Proxy({}, {
         get: (_t, prop: string) => {
           if (prop === 'then') return (res: (r: Result) => unknown) => {
             const result = tables[table]
@@ -23,7 +23,7 @@ function fakeClient(tables: Record<string, Result>) {
       })
       return chain
     },
-  } as any
+  } as never
   return { client, calls }
 }
 

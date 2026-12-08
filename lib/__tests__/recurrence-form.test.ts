@@ -173,7 +173,7 @@ describe('readInactiveRecurrences', () => {
     const client = {
       from: (table: string) => {
         const log: unknown[][] = (calls[table] = [])
-        const chain: any = new Proxy({}, {
+        const chain: object = new Proxy({}, {
           get: (_t, prop: string) =>
             prop === 'then'
               ? (resolve: (r: Result) => unknown) => resolve(tables[table])
@@ -181,7 +181,7 @@ describe('readInactiveRecurrences', () => {
         })
         return chain
       },
-    } as any
+    } as never
     return { client, calls }
   }
   const rows = [{ id: 'rec-new', ultimo_agendamento: '2027-01-11' }, { id: 'rec-old', ultimo_agendamento: null }]

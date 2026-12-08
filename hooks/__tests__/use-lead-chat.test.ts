@@ -32,8 +32,9 @@ describe('readStoredLeadSession', () => {
 })
 
 describe('buildLeadHistory', () => {
-  const m = (id: string, role: any, content: string, status: any = 'sent') =>
-    ({ id, role, content, timestamp: '', status }) as any
+  type Msg = Parameters<typeof build>[0][number]
+  const m = (id: string, role: Msg['role'], content: string, status: Msg['status'] = 'sent') =>
+    ({ id, role, content, timestamp: '', status }) as Msg
   it('drops error, system and synthetic messages', () => {
     const out = build([m('synthetic_1', 'assistant', 'hi'), m('a', 'system', 's'), m('b', 'user', 'x', 'error'), m('c', 'user', 'ok')])
     expect(out).toEqual([{ role: 'user', content: 'ok' }])

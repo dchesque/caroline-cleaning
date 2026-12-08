@@ -2,7 +2,7 @@ import { redact, logger } from '../logger'
 
 describe('redact', () => {
   it('redacts personal keys at any depth and keeps the rest', () => {
-    const out = redact({ phone: '7045551234', nested: { nome: 'Ana' }, leadId: 'abc', zip: '29708' }) as any
+    const out = redact({ phone: '7045551234', nested: { nome: 'Ana' }, leadId: 'abc', zip: '29708' }) as Record<string, unknown>
     expect(out).toEqual({ phone: '[redacted]', nested: { nome: '[redacted]' }, leadId: 'abc', zip: '29708' })
   })
 
@@ -17,16 +17,16 @@ describe('redact', () => {
   })
 
   it('survives circular references and still redacts', () => {
-    const a: any = { id: 1, phone: '7045551234' }
+    const a: Record<string, unknown> = { id: 1, phone: '7045551234' }
     a.self = a
-    const out = redact(a) as any
+    const out = redact(a) as Record<string, unknown>
     expect(out.phone).toBe('[redacted]')
     expect(out.id).toBe(1)
     expect(out.self).toBe('[circular]')
   })
 
   it('replaces anything beyond the depth cap with a marker', () => {
-    let deep: any = { leaf: 1 }
+    let deep: unknown = { leaf: 1 }
     for (let i = 0; i < 1000; i++) deep = { child: deep }
     expect(JSON.stringify(redact(deep))).toContain('[max-depth]')
     expect(JSON.stringify(redact(deep))).not.toContain('leaf')
@@ -35,7 +35,7 @@ describe('redact', () => {
   it('keeps Error, Date, null and undefined', () => {
     const err = new Error('boom')
     const date = new Date()
-    const out = redact({ err, date, n: null, u: undefined }) as any
+    const out = redact({ err, date, n: null, u: undefined }) as Record<string, unknown>
     expect(out.err).toBe(err)
     expect(out.date).toBe(date)
     expect(out.n).toBeNull()

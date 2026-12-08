@@ -132,7 +132,7 @@ describe('occurrences', () => {
 
 // ── generateRecurringAppointments: Supabase mocked at the boundary ─────────────────────────────────────────
 
-type Row = Record<string, any>
+type Row = Record<string, unknown>
 
 // pageSize: the most rows the server gives per request (PostgREST max-rows; 1000 unless the project lowered it)
 function fakeSupabase(recs: Row[], visits: Row[] = [], pageSize = 1000) {
@@ -199,7 +199,7 @@ function fakeSupabase(recs: Row[], visits: Row[] = [], pageSize = 1000) {
     return chain
   }
 
-  return { client: { from } as any, calls, visits, insertErrors, state }
+  return { client: { from } as never, calls, visits, insertErrors, state }
 }
 
 const TODAY = '2026-12-07' // a Monday; the window is 2026-12-08 .. 2027-02-05
