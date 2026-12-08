@@ -49,7 +49,8 @@ export function StatsCards() {
                     supabase
                         .from('agendamentos')
                         .select('*', { count: 'exact', head: true })
-                        .eq('data', companyDay),
+                        .eq('data', companyDay)
+                        .not('status', 'in', '(cancelado,reagendado)'), // same rule as v_dashboard_stats
                     supabase
                         .from('agendamentos')
                         .select('*', { count: 'exact', head: true })
