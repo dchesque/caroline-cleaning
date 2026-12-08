@@ -101,7 +101,7 @@ export const handleConfirmPhone: StateHandler = async (message, context, service
     // A call back asked for before there was a number: recorded now, with no lookup and no code. It needs the
     // number only, so the session still identifies nobody; anything of an account asks for the phone again.
     if (context.pending_callback) {
-      return recordCallback(context, services, llm, context.pending_callback.preferred_time)
+      return recordCallback(context, services, llm, context.pending_callback.preferred_time, context.pending_callback.said)
     }
     // Proceed to lookup — silent transition, no user-facing message needed
     return {

@@ -139,7 +139,9 @@ describe('call back', () => {
     expect(context()).toMatchObject({ state: 'DONE', _callback_retries: 0 })
     // The owners are told who to call; "any time" is ours, so no time goes in the alert
     expect(alert).toHaveBeenCalledTimes(1)
-    expect(alert).toHaveBeenCalledWith('callbackRequested', { name: 'Jane Doe', phone: '7045559876', time: null })
+    expect(alert).toHaveBeenCalledWith('callbackRequested', {
+      name: 'Jane Doe', phone: '7045559876', time: null, said: 'whenever you can / I really do not know',
+    })
   })
 
   it('a time on the second try is the time scheduled', async () => {
@@ -148,6 +150,44 @@ describe('call back', () => {
     await say('not sure')
     expect(await say('3pm')).toBe('Done, Jane! Someone from our team will call you around 3:00 PM.')
     expect(services.scheduleCallback).toHaveBeenCalledWith(expect.objectContaining({ preferred_time: '15:00' }))
+  })
+
+  // Only one HH:MM is stored as the time: the day, and anything else written, reach the person who calls in the note
+  it('what the customer wrote goes with the call back: the day is not lost', async () => {
+    const { services, say, context } = chat(customer({ state: 'SCHEDULE_CALLBACK' }))
+    expect(await say(' Friday at 3pm ')).toBe('Done, Jane! Someone from our team will call you around 3:00 PM.')
+    expect(services.scheduleCallback).toHaveBeenCalledWith(expect.objectContaining({
+      preferred_time: '15:00', notes: 'Callback requested via chat. Customer wrote: "Friday at 3pm"',
+    }))
+    expect(alert).toHaveBeenCalledWith('callbackRequested', { name: 'Jane Doe', phone: '7045559876', time: '15:00', said: 'Friday at 3pm' })
+    expect(context().callback_said).toBeNull()
+  })
+
+  it('an answer with no number in it is not sent to the model: Carol never promises an hour the customer did not write', async () => {
+    // a model that always finds 9 AM
+    const { services, llm, say } = chat(customer({ state: 'ASK_CALLBACK_TIME' }), { callback_time: { time: '09:00' } })
+    await say('sure, call me on friday') // the offer accepted, with a day in it
+    expect(await say('tomorrow morning')).toBe(REPLIES.ask_callback_time_again({}))
+    expect(await say('in the morning is best')).toBe('Done, Jane! Someone from our team will call you back.')
+    expect(llm.extract).not.toHaveBeenCalled()
+    expect(services.scheduleCallback).toHaveBeenCalledWith(expect.objectContaining({
+      preferred_time: 'any time',
+      notes: 'Callback requested via chat. Customer wrote: "sure, call me on friday / tomorrow morning / in the morning is best"',
+    }))
+  })
+
+  it('what was written for a call back that was refused does not go with a later one', async () => {
+    const refused = chat(customer({ state: 'SCHEDULE_CALLBACK' }))
+    await refused.say('maybe friday')
+    expect(refused.context().callback_said).toBe('maybe friday')
+    await refused.say('no thanks')
+    expect(refused.context().callback_said).toBeNull()
+
+    // and a new offer starts clean, whatever an older session left behind
+    const { services, say } = chat(customer({ state: 'ASK_CALLBACK_TIME', callback_said: 'maybe friday' }))
+    await say('yes')
+    await say('2pm')
+    expect(services.scheduleCallback).toHaveBeenCalledWith(expect.objectContaining({ notes: 'Callback requested via chat. Customer wrote: "2pm"' }))
   })
 
   it('the tries of an earlier call back do not count for the next one', async () => {
@@ -500,7 +540,7 @@ describe('call back', () => {
     }))
     expect(conversion.mock.calls.filter(([c]) => c.eventName === 'Contact')).toHaveLength(1)
     expect(alert).toHaveBeenCalledTimes(1) // not while it waited for the phone: once, when it was recorded
-    expect(alert).toHaveBeenCalledWith('callbackRequested', { name: null, phone: '7045551234', time: '15:00' })
+    expect(alert).toHaveBeenCalledWith('callbackRequested', { name: null, phone: '7045551234', time: '15:00', said: '3pm' })
     // A call back needs the number only: no account was looked up, no code texted, the session identifies nobody
     expect(services.findCustomerByPhone).not.toHaveBeenCalled()
     expect(services.sendVerificationCode).not.toHaveBeenCalled()

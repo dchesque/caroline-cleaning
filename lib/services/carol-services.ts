@@ -268,7 +268,9 @@ export interface SessionContext {
     /** The last reply asked "Want me to schedule it?"; the next message answers it */
     schedule_offered?: boolean
     /** A call back asked for when the session had no phone: recorded as soon as a phone is confirmed, then cleared. */
-    pending_callback?: { preferred_time: string } | null
+    pending_callback?: { preferred_time: string; said?: string } | null
+    /** What the customer has written so far about when to call: goes into the call back's note, then cleared. */
+    callback_said?: string | null
     update_request: string | null
     // Internal counters (prefixed _ to distinguish from user-facing fields)
     _callback_retries: number
