@@ -28,9 +28,6 @@ describe('duration wording', () => {
 })
 
 describe('details', () => {
-  it('booking_conflict names no other times', () => {
-    expect(REPLIES.booking_conflict({ time: '10:00' })).toBe('Sorry, 10:00 AM was just taken. Which other time or date works for you?')
-  })
   it('callback_scheduled: a time, or the customer words, never a bad time', () => {
     expect(REPLIES.callback_scheduled({ name: null, time: '14:00' })).toBe('Done! Someone from our team will call you around 2:00 PM.')
     expect(REPLIES.callback_scheduled({ name: null, time: '25:00' })).not.toMatch(/around/)
@@ -134,7 +131,6 @@ const SAMPLE: { [K in ReplyKey]: Parameters<(typeof REPLIES)[K]>[0] } = {
   ask_time: { date: '2026-12-14', slots: ['10:00', '14:00'] },
   invalid_time: { slots: ['10:00', '14:00'] },
   time_not_available: { time: '15:00', slots: ['10:00', '14:00'] },
-  booking_conflict: { time: '14:00' },
   need_address: {}, booking_error: {}, booking_limit: {},
   no_slots_alternatives: { date: '2026-12-14', alternatives: [{ date: '2026-12-15', slots: ['09:00'] }] },
   no_slots_at_all: {},

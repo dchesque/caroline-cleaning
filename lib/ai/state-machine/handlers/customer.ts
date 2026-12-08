@@ -256,6 +256,30 @@ export const handleCreateLead: StateHandler = async (_message, context, services
 
   const clientId = result.client_id
 
+  // The client already existed: createLead wrote nothing, so the address just given (its ZIP passed CHECK_ZIP)
+  // is still only in this conversation. Save it, or the visit would be booked on what is on file (or refused
+  // for having none). Never without both values: an empty one must not replace a stored address.
+  if (result.status === 'existing' && clientId && context.cliente_endereco && context.cliente_zip) {
+    let saved = false
+    try {
+      const update = await services.updateLead(clientId, {
+        endereco_completo: context.cliente_endereco,
+        zip_code: context.cliente_zip,
+      })
+      saved = update.status === 'updated'
+    } catch {
+      // answered below
+    }
+    // Not saved: no summary and no booking on it. Ask again; the summary guard needs an address in the context.
+    if (!saved) {
+      return {
+        nextState: 'NEW_CUSTOMER_ADDRESS',
+        response: await llm.generate('need_address', {}),
+        contextUpdates: { cliente_id: clientId, cliente_endereco: null, cliente_zip: null },
+      }
+    }
+  }
+
   // Fire Lead conversion (Meta CAPI + return eventId for client-side dedup)
   const conversion = fireServerConversion({
     eventName: 'Lead',

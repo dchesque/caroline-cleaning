@@ -11,6 +11,7 @@
 import { REPLIES } from '@/lib/ai/replies'
 import { fireServerConversion } from '@/lib/tracking/server'
 import { handleCreateBooking, handleConfirmSummary, handleUpdatePreference } from '../handlers/booking'
+import { handleCreateLead } from '../handlers/customer'
 import { buildMockLlm, buildMockServices, makeContext, startConversation } from './helpers'
 
 jest.mock('@/lib/utils', () => ({ ...jest.requireActual('@/lib/utils'), todayNY: () => '2026-12-07' })) // a Monday
@@ -337,5 +338,134 @@ describe('booking handlers: guards', () => {
     const done = await handleUpdatePreference('', booked({ booking_id: 'appt-001', canal_preferencia: 'sms' }), services, buildMockLlm())
     expect(done).toMatchObject({ nextState: 'DONE', response: REPLIES.done_booking({ name: 'John Smith', date: '2026-12-14', time: '14:00' }) })
     expect(services.updateAppointmentPreference).toHaveBeenCalledWith('appt-001', 'sms')
+  })
+
+  it('a summary left open for days: the service refuses the past date and Carol asks for a new one, not "other days"', async () => {
+    const services = buildMockServices()
+    services.createAppointment.mockResolvedValue({ status: 'conflict', available_times: [] })
+    const r = await handleCreateBooking('', booked({ selected_date: '2026-12-05' }), services, buildMockLlm())
+    expect(r).toMatchObject({ nextState: 'COLLECT_DATE', response: REPLIES.date_in_past({}) })
+    expect(r.contextUpdates).toMatchObject({ selected_date: null, selected_time: null })
+    expect(services.getAvailableSlotsMultiDay).not.toHaveBeenCalled()
+  })
+
+  // A chat that was at the summary when this code was deployed: the old code had already written the visit
+  describe('summary with a visit already written (booking_id set)', () => {
+    it.each([
+      ['no', 'DETECT_INTENT', REPLIES.booking_cancelled_by_user({})],
+      ['change the date', 'ASK_DATE', REPLIES.booking_correction({})],
+    ])('"%s" cancels that visit and forgets it', async (text, nextState, response) => {
+      const services = buildMockServices()
+      services.cancelAppointment.mockResolvedValue({ status: 'cancelled', appointment_id: 'old-1', message: '' })
+      const r = await handleConfirmSummary(text, booked({ booking_id: 'old-1', booking_confirmed: true }), services, buildMockLlm())
+      expect(services.cancelAppointment).toHaveBeenCalledTimes(1)
+      expect(services.cancelAppointment.mock.calls[0][0]).toBe('old-1')
+      expect(r).toMatchObject({ nextState, response })
+      expect(r.contextUpdates).toMatchObject({ booking_id: null, booking_confirmed: false, selected_date: null, selected_time: null })
+    })
+
+    it.each([
+      ['the service says error', () => Promise.resolve({ status: 'error', appointment_id: 'old-1', message: 'db' })],
+      ['the service throws', () => Promise.reject(new Error('network'))],
+    ])('the cancel fails (%s): Carol says so and keeps the visit in the context', async (_how, outcome) => {
+      const services = buildMockServices()
+      ;(services.cancelAppointment as jest.Mock).mockImplementation(outcome)
+      const r = await handleConfirmSummary('no', booked({ booking_id: 'old-1' }), services, buildMockLlm())
+      expect(r).toMatchObject({ nextState: 'CONFIRM_SUMMARY', response: REPLIES.cancel_error({}) })
+      expect(r.response).not.toBe(REPLIES.booking_cancelled_by_user({}))
+      expect(r.contextUpdates ?? {}).not.toHaveProperty('booking_id')
+      expect(r.contextUpdates ?? {}).not.toHaveProperty('selected_date')
+    })
+
+    it('nothing written (the normal case): nothing is cancelled', async () => {
+      const services = buildMockServices()
+      await handleConfirmSummary('no', booked(), services, buildMockLlm())
+      expect(services.cancelAppointment).not.toHaveBeenCalled()
+    })
+  })
+})
+
+describe('returning customer whose address is not on file (or is wrong)', () => {
+  const NEW_ADDRESS = '9 Oak Ave, Charlotte, NC 28202'
+  const customer = (address: string | null, zip: string | null) => ({
+    found: true as const, client_id: 'client-777',
+    customer: {
+      id: 'client-777', name: 'Ann Lee', phone: '7045551234', email: null, address, zip_code: zip, city: null, state: null,
+      status: 'ativo', has_pets: false, pets_details: null, notes: null, preferred_channel: null, has_completed_services: true,
+    },
+    upcoming_appointments: [],
+  })
+
+  function returning(address: string | null, zip: string | null) {
+    const s = setup()
+    s.services.findCustomerByPhone.mockResolvedValue(customer(address, zip))
+    s.services.createLead.mockResolvedValue({ status: 'existing', client_id: 'client-777', client_name: 'Ann Lee', message: '' })
+    s.services.updateLead.mockResolvedValue({ status: 'updated', client_id: 'client-777', updated_fields: ['endereco_completo', 'zip_code'] })
+    ;(s.llm.extract as jest.Mock).mockImplementation(async (kind: string) =>
+      kind === 'address' ? { address: NEW_ADDRESS, zip_code: '28202' } : null)
+    ;(s.llm.classifyIntent as jest.Mock).mockResolvedValue('schedule')
+    return s
+  }
+
+  it('no address on file: the one given in the chat is saved to the client, and the yes books', async () => {
+    const { services, say, context } = returning(null, null)
+    await say('hi')
+    await say('704-555-1234')
+    expect(await say('yes')).toBe(REPLIES.greet_returning({ name: 'Ann Lee' }))
+    expect(await say('I would like to book a cleaning')).toBe(REPLIES.ask_service_type({}))
+    await say('regular cleaning')
+    await say('december 14')
+    expect(await say('2pm')).toBe(REPLIES.need_address({})) // the summary cannot be shown without it
+    expect(services.updateLead).not.toHaveBeenCalled()
+
+    expect(await say(NEW_ADDRESS)).toBe(REPLIES.ask_date({}))
+    expect(services.checkZipCoverage).toHaveBeenCalledWith('28202') // saved only after the area check
+    expect(services.updateLead).toHaveBeenCalledTimes(1)
+    expect(services.updateLead).toHaveBeenCalledWith('client-777', { endereco_completo: NEW_ADDRESS, zip_code: '28202' })
+
+    await say('december 14')
+    expect(await say('2pm')).toContain(`• Address: ${NEW_ADDRESS}`)
+    expect(services.createAppointment).not.toHaveBeenCalled()
+    expect(await say('yes')).toBe(REPLIES.ask_preference({}))
+    expect(services.createAppointment).toHaveBeenCalledTimes(1)
+    expect(services.createAppointment).toHaveBeenCalledWith(expect.objectContaining({ client_id: 'client-777', date: '2026-12-14', time: '14:00' }))
+    expect(services.updateLead).toHaveBeenCalledTimes(1)
+    expect(context()).toMatchObject({ state: 'COLLECT_PREFERENCE', booking_id: 'appt-001' })
+  })
+
+  it('a wrong address corrected at "is this still your address?" is saved too', async () => {
+    const { services, say } = returning('1 Old Rd, Fort Mill, SC 29708', '29708')
+    await say('hi')
+    await say('704-555-1234')
+    await say('yes')
+    expect(await say('I would like to book a cleaning')).toBe(REPLIES.confirm_address({ address: '1 Old Rd, Fort Mill, SC 29708' }))
+    expect(await say('no')).toBe(REPLIES.ask_address_again({}))
+    await say(NEW_ADDRESS)
+    expect(services.updateLead).toHaveBeenCalledWith('client-777', { endereco_completo: NEW_ADDRESS, zip_code: '28202' })
+  })
+
+  it.each([
+    ['the service says error', () => Promise.resolve({ status: 'error', client_id: 'client-777', updated_fields: [], message: 'db' })],
+    ['the service throws', () => Promise.reject(new Error('network'))],
+  ])('the address cannot be saved (%s): it is asked again and dropped from the context, no lead event', async (_how, outcome) => {
+    const services = buildMockServices()
+    services.createLead.mockResolvedValue({ status: 'existing', client_id: 'client-777', client_name: 'Ann Lee', message: '' })
+    ;(services.updateLead as jest.Mock).mockImplementation(outcome)
+    const r = await handleCreateLead('', makeContext({
+      cliente_id: 'client-777', cliente_nome: 'Ann Lee', cliente_telefone: '7045551234', cliente_endereco: NEW_ADDRESS, cliente_zip: '28202',
+    }), services, buildMockLlm())
+    expect(r).toMatchObject({ nextState: 'NEW_CUSTOMER_ADDRESS', response: REPLIES.need_address({}) })
+    expect(r.contextUpdates).toMatchObject({ cliente_endereco: null, cliente_zip: null })
+    expect(conversion).not.toHaveBeenCalled()
+  })
+
+  it('a brand-new client: the address went in with the lead, no second write', async () => {
+    const services = buildMockServices()
+    services.createLead.mockResolvedValue({ status: 'created', client_id: 'client-001', client_name: 'John Smith', message: '' })
+    const r = await handleCreateLead('', makeContext({
+      cliente_nome: 'John Smith', cliente_telefone: '7045551234', cliente_endereco: ADDRESS, cliente_zip: '29708',
+    }), services, buildMockLlm())
+    expect(services.updateLead).not.toHaveBeenCalled()
+    expect(r).toMatchObject({ nextState: 'ASK_DATE', contextUpdates: { cliente_id: 'client-001' } })
   })
 })

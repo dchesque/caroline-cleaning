@@ -735,8 +735,9 @@ export class CarolServices {
 
     /**
      * Books a visit. Called only after the customer confirmed (Carol) or by the internal actions route.
-     * Order: client and address, the 3-future-visits limit, the slot list, the per-IP limit, the insert,
-     * a re-check for a visit booked at the same moment (undone when it clashes).
+     * Order: client and address, not a past date, the limit of 3 future one-off visits, the slot list,
+     * the per-IP limit, the insert, a re-check for a visit booked at the same moment (undone when it clashes
+     * or cannot be checked). A request for a visit this client already holds returns that visit as `created`.
      */
     async createAppointment(params: CreateAppointmentParams, sessionId?: string): Promise<AppointmentResult> {
         logger.info('createAppointment', { client_id: params.client_id, date: params.date, time: params.time })
@@ -766,20 +767,57 @@ export class CarolServices {
             }
         }
 
-        // 2. Limite por cliente: visitas futuras não canceladas
+        // Uma conversa parada no resumo por dias não agenda o passado
+        const today = getTodayStr()
+        if (params.date < today) {
+            return { status: 'conflict', available_times: [] }
+        }
+
+        const time = normalizeClock(params.time)
+
+        // Um turno que morreu depois do insert deixa a visita gravada sem a conversa saber o id. O mesmo pedido de novo
+        // (mesmo cliente, dia e hora) É essa visita: não é conflito nem conta nos limites. Falha na busca = segue normal.
+        const alreadyBooked = async (): Promise<AppointmentResult | null> => {
+            if (!time) return null
+            const { data: own, error: ownError } = await this.supabase
+                .from('agendamentos')
+                .select('id')
+                .eq('cliente_id', params.client_id)
+                .eq('data', params.date)
+                .eq('horario_inicio', time)
+                .not('status', 'in', '("cancelado","reagendado")')
+                .limit(1)
+            if (ownError || !own?.[0]) return null
+            return {
+                status: 'created',
+                appointment_id: own[0].id,
+                details: {
+                    client_name: client.nome,
+                    service: params.service_type,
+                    date: params.date,
+                    time,
+                    duration: params.duration,
+                    address: client.endereco_completo
+                }
+            }
+        }
+
+        // 2. Limite por cliente: visitas avulsas futuras não canceladas. As do plano (recorrencia_id) não contam:
+        //    um cliente semanal tem sempre 3 ou mais.
         const { count: futureVisits, error: countError } = await this.supabase
             .from('agendamentos')
             .select('id', { count: 'exact', head: true })
             .eq('cliente_id', params.client_id)
+            .is('recorrencia_id', null)
             .not('status', 'in', '("cancelado","reagendado")')
-            .gte('data', getTodayStr())
+            .gte('data', today)
 
         if (countError) {
             logger.error('createAppointment: future visits count failed', { client_id: params.client_id, code: countError.code })
             return { status: 'error' }
         }
         if ((futureVisits ?? 0) >= MAX_FUTURE_VISITS) {
-            return { status: 'limit' }
+            return (await alreadyBooked()) ?? { status: 'limit' }
         }
 
         // 3. Vaga: o horário pedido tem de estar na lista de get_available_slots
@@ -789,9 +827,8 @@ export class CarolServices {
         } catch {
             return { status: 'error' } // getAvailableSlots já registrou o erro
         }
-        const time = normalizeClock(params.time)
         if (!time || !openTimes.includes(time)) {
-            return { status: 'conflict', available_times: openTimes }
+            return (await alreadyBooked()) ?? { status: 'conflict', available_times: openTimes }
         }
 
         // 4. Limite por IP. checkRateLimit conta sempre, por isso fica colado no insert:
@@ -831,7 +868,7 @@ export class CarolServices {
         }
 
         // 6. Reconferir depois do insert (corrida): outra visita do mesmo dia que se sobrepõe desfaz a nossa
-        const { data: sameDay } = await this.supabase
+        const { data: sameDay, error: recheckError } = await this.supabase
             .from('agendamentos')
             .select('id, horario_inicio, duracao_minutos')
             .eq('data', params.date)
@@ -845,7 +882,8 @@ export class CarolServices {
             return (startMinutes < aptEndMin) && (endMinutes > aptStartMin)
         })
 
-        if (clash) {
+        // Sem conseguir conferir também desfaz: nunca 'created' sobre uma corrida não verificada
+        if (recheckError || clash) {
             const { error: undoError } = await this.supabase.from('agendamentos').delete().eq('id', appointment.id)
             if (undoError) {
                 // A visita ficou gravada em cima de outra: nunca dizer 'created'; alguém precisa olhar
@@ -854,12 +892,19 @@ export class CarolServices {
                 })
                 return { status: 'error' }
             }
+            if (recheckError) {
+                logger.error('createAppointment: race re-check failed, visit undone', {
+                    appointmentId: appointment.id, date: params.date, time, code: recheckError.code
+                })
+                return { status: 'error' }
+            }
             logger.warn('createAppointment: post-insert conflict detected, rolled back', {
                 appointmentId: appointment.id, date: params.date, time
             })
+            // Quando os dois desfazem um ao outro o horário volta a aparecer livre: não oferecer de volta o que acabou de falhar
             const stillOpen = await this.getAvailableSlots(params.date, params.duration)
-                .then(r => r.slots.map(s => s.time), () => openTimes.filter(t => t !== time))
-            return { status: 'conflict', available_times: stillOpen }
+                .then(r => r.slots.map(s => s.time), () => openTimes)
+            return { status: 'conflict', available_times: stillOpen.filter(t => t !== time) }
         }
 
         // 7. Log da ação

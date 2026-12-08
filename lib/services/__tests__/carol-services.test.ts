@@ -8,31 +8,70 @@ import { logger } from '@/lib/logger'
 jest.mock('@/lib/supabase/server', () => ({ createAdminClient: jest.fn() }))
 jest.mock('@/lib/logger', () => ({ logger: { debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn() } }))
 
-type Query = { table: string; op: 'select' | 'insert' | 'update' | 'delete'; payload?: any; count?: boolean }
+type Row = Record<string, unknown>
+type Query = {
+  table: string; op: 'select' | 'insert' | 'update' | 'delete'; payload?: any; count?: boolean
+  cols: string[]; filters: ((row: Row) => boolean)[]
+}
+type Kind = 'count' | 'own' | 'recheck'
+type Options = {
+  client?: unknown; rows?: Row[]; slots?: string[]
+  insertError?: unknown; undoError?: unknown; errors?: Partial<Record<Kind, unknown>>
+}
 
-/** A Supabase client that records every query and answers it from `answer`. Filters are chainable and ignored. */
-function fakeDb(answer: (q: Query) => unknown, slots: string[]) {
+// A TIME column: '14:00' and '14:00:00' are the same value
+const same = (col: string, a: unknown, b: unknown) =>
+  col === 'horario_inicio' ? String(a).slice(0, 5) === String(b).slice(0, 5) : a === b
+
+/**
+ * A Supabase client over in-memory `agendamentos` rows. A select returns only the rows its filters keep
+ * (eq, neq, is, gte, not-in), so a query that drops a filter gives a different answer. A filter this fake
+ * does not know throws. The slot list is NOT derived from the rows: each test sets `slots`.
+ */
+function db(o: Options = {}) {
   const queries: Query[] = []
+  const answer = (q: Query) => {
+    if (q.table === 'clientes') return { data: o.client === undefined ? CLIENT : o.client, error: null }
+    if (q.table !== 'agendamentos') return { data: null, error: null }
+    if (q.op === 'insert') return o.insertError ? { data: null, error: o.insertError } : { data: { id: 'appt-1' }, error: null }
+    if (q.op === 'delete') return { error: o.undoError ?? null }
+    // count: the future-visits limit; recheck: the race check after the insert (it excludes our id); own: the lost-turn lookup
+    const kind: Kind = q.count ? 'count' : q.cols.includes('id') ? 'recheck' : 'own'
+    if (o.errors?.[kind]) return { data: null, count: null, error: o.errors[kind] }
+    const found = (o.rows ?? []).filter(row => q.filters.every(keep => keep(row)))
+    return q.count ? { count: found.length, error: null } : { data: found, error: null }
+  }
   const from = (table: string) => {
-    const q: Query = { table, op: 'select' }
+    const q: Query = { table, op: 'select', cols: [], filters: [] }
     queries.push(q)
+    const where = (col: string, test: (value: unknown) => boolean) => { q.cols.push(col); q.filters.push(row => test(row[col])) }
     const builder: any = new Proxy({}, {
-      get: (_target, prop) => {
+      get: (_target, prop: string) => {
         if (prop === 'then') return (ok: any, fail: any) => Promise.resolve(answer(q)).then(ok, fail)
-        return (...args: any[]) => {
-          if (prop === 'insert' || prop === 'update' || prop === 'delete') { q.op = prop; q.payload = args[0] }
-          if (prop === 'select' && args[1]?.count) q.count = true
+        return (...a: any[]) => {
+          if (prop === 'insert' || prop === 'update' || prop === 'delete') { q.op = prop; q.payload = a[0] }
+          else if (prop === 'select') { if (a[1]?.count) q.count = true }
+          else if (prop === 'eq') where(a[0], v => same(a[0], v, a[1]))
+          else if (prop === 'neq') where(a[0], v => !same(a[0], v, a[1]))
+          else if (prop === 'is') where(a[0], v => (v ?? null) === a[1])
+          else if (prop === 'gte') where(a[0], v => String(v) >= String(a[1]))
+          else if (prop === 'not' && a[1] === 'in') {
+            const list: string[] = String(a[2]).match(/[\w-]+/g) ?? []
+            where(a[0], v => !list.includes(String(v)))
+          } else if (prop !== 'single' && prop !== 'limit') throw new Error(`fake db: filter not supported: ${prop}`)
           return builder
         }
       },
     })
     return builder
   }
+  const slots = o.slots ?? ['10:00', '14:00', '16:00']
   const rpc = jest.fn(async (_name: string, _args: unknown) => ({
     data: slots.map(t => ({ slot_inicio: `${t}:00`, slot_fim: `${t}:00`, disponivel: true })), error: null,
   }))
   ;(createAdminClient as jest.Mock).mockReturnValue({ from, rpc })
-  return { queries, rpc, inserts: () => queries.filter(q => q.table === 'agendamentos' && q.op === 'insert') }
+  const on = (op: Query['op']) => queries.filter(q => q.table === 'agendamentos' && q.op === op)
+  return { queries, rpc, inserts: () => on('insert'), deletes: () => on('delete') }
 }
 
 const CLIENT = {
@@ -40,16 +79,14 @@ const CLIENT = {
 }
 const PARAMS = { client_id: 'c1', service_type: 'regular', date: '2099-06-15', time: '14:00', duration: 120 }
 
-function db(o: { client?: unknown; future?: number; slots?: string[]; insertError?: unknown; sameDay?: unknown[]; undoError?: unknown } = {}) {
-  return fakeDb(q => {
-    if (q.table === 'clientes') return { data: o.client === undefined ? CLIENT : o.client, error: null }
-    if (q.table !== 'agendamentos') return { data: null, error: null }
-    if (q.op === 'insert') return o.insertError ? { data: null, error: o.insertError } : { data: { id: 'appt-1' }, error: null }
-    if (q.op === 'delete') return { error: o.undoError ?? null }
-    if (q.count) return { count: o.future ?? 0, error: null }
-    return { data: o.sameDay ?? [], error: null } // the re-check after the insert
-  }, o.slots ?? ['10:00', '14:00', '16:00'])
-}
+let rowId = 0
+/** A visit of client c1 booked in chat, on a day that is not PARAMS.date. */
+const visit = (o: Row = {}): Row => ({
+  id: `v${++rowId}`, cliente_id: 'c1', data: '2099-07-01', horario_inicio: '09:00:00', duracao_minutos: 120,
+  status: 'agendado', recorrencia_id: null, ...o,
+})
+const book = (params: Partial<typeof PARAMS> & { client_ip?: string | null } = {}) =>
+  new CarolServices().createAppointment({ ...PARAMS, ...params })
 
 const fetchSpy = jest.fn()
 beforeEach(() => {
@@ -60,7 +97,7 @@ beforeEach(() => {
 describe('createAppointment', () => {
   it('books an open time: one row, no travel row, no tracking event of its own', async () => {
     const { rpc, inserts } = db()
-    const result = await new CarolServices().createAppointment(PARAMS)
+    const result = await book()
 
     expect(result).toEqual({
       status: 'created', appointment_id: 'appt-1',
@@ -77,94 +114,170 @@ describe('createAppointment', () => {
 
   it('compares the time as HH:MM', async () => {
     const { inserts } = db()
-    expect((await new CarolServices().createAppointment({ ...PARAMS, time: '14:00:00' })).status).toBe('created')
+    expect((await book({ time: '14:00:00' })).status).toBe('created')
     expect(inserts()[0].payload.horario_inicio).toBe('14:00')
   })
 
   it.each(['15:00', '2pm', ''])('time %p is not in the slot list: conflict with the open times, nothing written', async time => {
     const { inserts } = db()
-    expect(await new CarolServices().createAppointment({ ...PARAMS, time })).toEqual({
-      status: 'conflict', available_times: ['10:00', '14:00', '16:00'],
-    })
+    expect(await book({ time })).toEqual({ status: 'conflict', available_times: ['10:00', '14:00', '16:00'] })
     expect(inserts()).toHaveLength(0)
   })
 
-  it('3 future visits: limit, before any slot check or write', async () => {
-    const { rpc, inserts } = db({ future: 3 })
-    expect(await new CarolServices().createAppointment(PARAMS)).toEqual({ status: 'limit' })
+  it('a date before today (New York) is refused before any slot check or write', async () => {
+    const { rpc, inserts } = db()
+    expect(await book({ date: '2000-01-03' })).toEqual({ status: 'conflict', available_times: [] })
     expect(rpc).not.toHaveBeenCalled()
     expect(inserts()).toHaveLength(0)
   })
 
-  it('2 future visits still book', async () => {
-    db({ future: 2 })
-    expect((await new CarolServices().createAppointment(PARAMS)).status).toBe('created')
+  describe('limit of 3 future visits', () => {
+    // None of these is a future visit booked one by one for c1
+    const notCounted = [
+      ...Array.from({ length: 5 }, () => visit({ recorrencia_id: 'plan-1' })), // the weekly plan
+      visit({ data: '2000-01-03' }), // already happened
+      visit({ status: 'cancelado' }),
+      visit({ status: 'reagendado' }),
+      ...Array.from({ length: 3 }, () => visit({ cliente_id: 'c2' })), // someone else
+    ]
+
+    it('plan visits, past, cancelled and other customers do not count: 2 chat visits still book', async () => {
+      db({ rows: [...notCounted, visit(), visit()] })
+      expect((await book()).status).toBe('created')
+    })
+
+    it('3 chat visits: limit, before any slot check or write', async () => {
+      const { rpc, inserts } = db({ rows: [...notCounted, visit(), visit(), visit()] })
+      expect(await book()).toEqual({ status: 'limit' })
+      expect(rpc).not.toHaveBeenCalled()
+      expect(inserts()).toHaveLength(0)
+    })
+
+    it('the count failing is an error, not a free pass', async () => {
+      const { inserts } = db({ errors: { count: { code: '57014' } } })
+      expect(await book()).toEqual({ status: 'error' })
+      expect(inserts()).toHaveLength(0)
+    })
+  })
+
+  describe('a turn that died after the insert (the visit exists, the conversation never learned its id)', () => {
+    const taken = { slots: ['10:00', '16:00'] } // 14:00 is no longer open: the customer's own row holds it
+    const orphan = (o: Row = {}) => visit({ id: 'orphan', data: PARAMS.date, horario_inicio: '14:00:00', ...o })
+
+    it('the same request again is that visit: created with its id, no second row', async () => {
+      const { inserts } = db({ ...taken, rows: [orphan()] })
+      expect(await book()).toMatchObject({ status: 'created', appointment_id: 'orphan', details: { date: PARAMS.date, time: '14:00' } })
+      expect(inserts()).toHaveLength(0)
+    })
+
+    it('it is not refused by the limits: not by 3 future visits (it is one of them), not by the IP count', async () => {
+      const ip = '203.0.113.60'
+      for (let i = 0; i < 3; i++) {
+        db()
+        expect((await book({ client_ip: ip })).status).toBe('created')
+      }
+      db()
+      expect((await book({ client_ip: ip })).status).toBe('limit') // the IP is used up
+      const { inserts } = db({ ...taken, rows: [orphan(), visit(), visit()] }) // and the orphan is the 3rd visit
+      expect(await book({ client_ip: ip })).toMatchObject({ status: 'created', appointment_id: 'orphan' })
+      expect(inserts()).toHaveLength(0)
+    })
+
+    it.each([
+      ['of another customer', orphan({ cliente_id: 'c2' })],
+      ['that was cancelled', orphan({ status: 'cancelado' })],
+      ['at another time', orphan({ horario_inicio: '13:00:00' })],
+      ['on another day', orphan({ data: '2099-06-16' })],
+    ])('a visit %s is not ours: conflict', async (_what, row) => {
+      const { inserts } = db({ ...taken, rows: [row] })
+      expect(await book()).toEqual({ status: 'conflict', available_times: ['10:00', '16:00'] })
+      expect(inserts()).toHaveLength(0)
+    })
+
+    it('the lookup failing falls back to the normal conflict', async () => {
+      db({ ...taken, rows: [orphan()], errors: { own: { code: '57014' } } })
+      expect(await book()).toEqual({ status: 'conflict', available_times: ['10:00', '16:00'] })
+    })
   })
 
   it('no address on file: missing_address, nothing written', async () => {
     const { inserts } = db({ client: { ...CLIENT, zip_code: null } })
-    expect((await new CarolServices().createAppointment(PARAMS)).status).toBe('missing_address')
+    expect((await book()).status).toBe('missing_address')
     expect(inserts()).toHaveLength(0)
   })
 
   it('unknown client: error', async () => {
     db({ client: null })
-    expect(await new CarolServices().createAppointment(PARAMS)).toEqual({ status: 'error' })
+    expect(await book()).toEqual({ status: 'error' })
   })
 
   it('insert error: error, and the log carries ids only', async () => {
     db({ insertError: { code: '23514', message: 'violates check', details: 'Failing row contains (John Smith, 7045551234)' } })
-    expect(await new CarolServices().createAppointment(PARAMS)).toEqual({ status: 'error' })
+    expect(await book()).toEqual({ status: 'error' })
     expect(JSON.stringify((logger.error as jest.Mock).mock.calls)).not.toMatch(/John|7045551234|Main St/)
   })
 
   it('per-IP limit: the 4th booking in the hour is refused, and refused attempts do not count', async () => {
-    const services = new CarolServices()
     const ip = '203.0.113.50'
     // Five attempts that never reach the insert
     for (let i = 0; i < 5; i++) {
       db()
-      expect((await services.createAppointment({ ...PARAMS, time: '15:00', client_ip: ip })).status).toBe('conflict')
+      expect((await book({ time: '15:00', client_ip: ip })).status).toBe('conflict')
     }
     for (let i = 0; i < 3; i++) {
       db()
-      expect((await new CarolServices().createAppointment({ ...PARAMS, client_ip: ip })).status).toBe('created')
+      expect((await book({ client_ip: ip })).status).toBe('created')
     }
     const { inserts } = db()
-    expect(await new CarolServices().createAppointment({ ...PARAMS, client_ip: ip })).toEqual({ status: 'limit' })
+    expect(await book({ client_ip: ip })).toEqual({ status: 'limit' })
     expect(inserts()).toHaveLength(0)
     // Another IP has its own count
     db()
-    expect((await new CarolServices().createAppointment({ ...PARAMS, client_ip: '203.0.113.51' })).status).toBe('created')
+    expect((await book({ client_ip: '203.0.113.51' })).status).toBe('created')
     // No IP, or one the proxy could not tell: the IP limit is skipped, it does not block
     for (const none of [undefined, null, 'unknown']) {
       for (let i = 0; i < 4; i++) {
         db()
-        expect((await new CarolServices().createAppointment({ ...PARAMS, client_ip: none })).status).toBe('created')
+        expect((await book({ client_ip: none })).status).toBe('created')
       }
     }
   })
 
-  it('a visit booked at the same moment: ours is undone and the answer is conflict', async () => {
-    const { queries } = db({ sameDay: [{ id: 'other', horario_inicio: '15:00:00', duracao_minutos: 120 }] })
-    const result = await new CarolServices().createAppointment(PARAMS)
-    expect(result.status).toBe('conflict')
-    expect(result.appointment_id).toBeUndefined()
-    expect(queries.filter(q => q.table === 'agendamentos' && q.op === 'delete')).toHaveLength(1)
-  })
+  describe('the race check after the insert', () => {
+    const other = (start: string) => visit({ id: 'other', cliente_id: 'c2', data: PARAMS.date, horario_inicio: start })
 
-  it('a same-day visit that does not overlap is not a clash', async () => {
-    db({ sameDay: [{ id: 'other', horario_inicio: '10:00:00', duracao_minutos: 120 }] })
-    expect((await new CarolServices().createAppointment(PARAMS)).status).toBe('created')
-  })
+    it('a visit booked at the same moment: ours is undone and the answer is conflict', async () => {
+      const { deletes } = db({ rows: [other('15:00:00')] })
+      const result = await book()
+      expect(result.status).toBe('conflict')
+      expect(result.appointment_id).toBeUndefined()
+      expect(deletes()).toHaveLength(1)
+    })
 
-  it('clash and the undo fails: error (never created), logged with ids only', async () => {
-    db({ sameDay: [{ id: 'other', horario_inicio: '14:00:00', duracao_minutos: 120 }], undoError: { code: '42501', message: 'denied' } })
-    expect(await new CarolServices().createAppointment(PARAMS)).toEqual({ status: 'error' })
-    expect(logger.error).toHaveBeenCalledWith(
-      'createAppointment: clash after insert and the undo failed',
-      { appointmentId: 'appt-1', date: '2099-06-15', time: '14:00', code: '42501' },
-    )
+    it('both undid each other and the time reads open again: it is still not offered back', async () => {
+      db({ rows: [other('14:00:00')] }) // the fresh list still has 14:00
+      expect(await book()).toEqual({ status: 'conflict', available_times: ['10:00', '16:00'] })
+    })
+
+    it('a same-day visit that does not overlap, or a cancelled one, is not a clash', async () => {
+      db({ rows: [other('10:00:00'), visit({ cliente_id: 'c2', data: PARAMS.date, horario_inicio: '14:00:00', status: 'cancelado' })] })
+      expect((await book()).status).toBe('created')
+    })
+
+    it('clash and the undo fails: error (never created), logged with ids only', async () => {
+      db({ rows: [other('14:00:00')], undoError: { code: '42501', message: 'denied' } })
+      expect(await book()).toEqual({ status: 'error' })
+      expect(logger.error).toHaveBeenCalledWith(
+        'createAppointment: clash after insert and the undo failed',
+        { appointmentId: 'appt-1', date: '2099-06-15', time: '14:00', code: '42501' },
+      )
+    })
+
+    it('the check itself failing: ours is undone and the answer is error, never created', async () => {
+      const { deletes } = db({ errors: { recheck: { code: '57014', message: 'timeout' } } })
+      expect(await book()).toEqual({ status: 'error' })
+      expect(deletes()).toHaveLength(1)
+    })
   })
 })
 

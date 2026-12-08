@@ -127,8 +127,6 @@ export const REPLIES = {
     `I didn't catch the time. These are open: ${times(d.slots)}. Which one works for you?`,
   time_not_available: (d: { time: string; slots: string[] }) =>
     `${formatTime12(d.time)} is not open that day. I can do ${joinOr(d.slots.map(formatTime12))}. Which one works?`,
-  booking_conflict: (d: { time: string }) =>
-    `Sorry, ${formatTime12(d.time)} was just taken. Which other time or date works for you?`,
   need_address: (_: NoData) =>
     'I need your address before I can schedule. What is the full address, including the ZIP code?',
   booking_error: (_: NoData) =>

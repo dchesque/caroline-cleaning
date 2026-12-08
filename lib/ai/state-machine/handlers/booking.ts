@@ -432,7 +432,7 @@ function clockPlus(hhmm: string, minutes: number): string {
  * CONFIRM_SUMMARY: Show what Carol is about to book and ask. NOTHING is written here.
  * yes -> CREATE_BOOKING; correction -> a new date; no -> nothing is booked; not understood -> the summary again.
  */
-export const handleConfirmSummary: StateHandler = async (message, context, _services, llm) => {
+export const handleConfirmSummary: StateHandler = async (message, context, services, llm) => {
   const visit = pendingVisit(context)
   if (typeof visit === 'string') return collectMissing(visit, llm)
 
@@ -463,7 +463,24 @@ export const handleConfirmSummary: StateHandler = async (message, context, _serv
   }
 
   // correction / no: nothing was booked, so there is nothing to cancel. Only the pending date and time go.
-  const cleared = { selected_date: null, selected_time: null, available_slots: null, retry_count: 0 }
+  const cleared: Partial<SessionContext> = { selected_date: null, selected_time: null, available_slots: null, retry_count: 0 }
+
+  // Except in a chat that was already at the summary when booking moved after the "yes": the old code had
+  // written the visit. Cancel it, or a later booking here would be skipped as "already booked".
+  if (context.booking_id) {
+    let cancelled = false
+    try {
+      cancelled = (await services.cancelAppointment(context.booking_id, 'Declined at the summary')).status === 'cancelled'
+    } catch {
+      // answered below
+    }
+    // Still booked: do not say "I won't book it", and keep booking_id so the next "no" tries again
+    if (!cancelled) {
+      return { nextState: 'CONFIRM_SUMMARY', response: await llm.generate('cancel_error', {}) }
+    }
+    cleared.booking_id = null
+    cleared.booking_confirmed = false
+  }
 
   if (intent === 'correction') {
     // A date or time inside the correction is not applied in the same turn: clear and ask
@@ -502,8 +519,16 @@ export const handleCreateBooking: StateHandler = async (message, context, servic
 
   if (result.status === 'conflict') {
     const open = result.available_times ?? []
-    // Nothing left that day: look at other days
     if (open.length === 0) {
+      // A summary left open for days: the date itself is gone, so "other days near it" would be past days too
+      if (visit.date < todayNY()) {
+        return {
+          nextState: 'COLLECT_DATE',
+          response: await llm.generate('date_in_past', {}),
+          contextUpdates: { selected_date: null, selected_time: null, available_slots: null },
+        }
+      }
+      // Nothing left that day: look at other days
       return { nextState: 'NO_SLOTS', response: '', silent: true, contextUpdates: { selected_time: null, available_slots: null } }
     }
     return {
