@@ -56,18 +56,21 @@ export function FooterContactLinks({ phone, phoneDisplay }: FooterContactLinksPr
                     <span>Text: {phoneDisplay}</span>
                 )}
             </li>
-            <li className="flex gap-3">
-                <WhatsAppIcon className="w-5 h-5 shrink-0" style={{ color: '#25D366' }} />
-                <a
-                    href={`https://wa.me/${toWaNumber(phone)}`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="hover:text-white transition-colors"
-                    onClick={() => trackEvent('ClickToWhatsApp', { content_name: 'Footer WhatsApp' })}
-                >
-                    WhatsApp: {phoneDisplay}
-                </a>
-            </li>
+            {/* Same check as the SMS link: no valid phone, no wa.me link */}
+            {smsHref && (
+                <li className="flex gap-3">
+                    <WhatsAppIcon className="w-5 h-5 shrink-0" style={{ color: '#25D366' }} />
+                    <a
+                        href={`https://wa.me/${toWaNumber(phone)}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="hover:text-white transition-colors"
+                        onClick={() => trackEvent('ClickToWhatsApp', { content_name: 'Footer WhatsApp' })}
+                    >
+                        WhatsApp: {phoneDisplay}
+                    </a>
+                </li>
+            )}
         </>
     )
 }

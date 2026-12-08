@@ -130,18 +130,21 @@ export function Header() {
                             ) : (
                                 <span className="flex items-center gap-2">{smsLabel}</span>
                             )}
-                            <a
-                                href={`https://wa.me/${toWaNumber(settings.business_phone)}`}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                onClick={() => trackEvent('ClickToWhatsApp', { content_name: 'Header WhatsApp' })}
-                                aria-label="WhatsApp"
-                                title="WhatsApp"
-                                className="flex items-center hover:opacity-80 transition-opacity"
-                                style={{ color: '#25D366' }}
-                            >
-                                <WhatsAppIcon className="w-5 h-5" />
-                            </a>
+                            {/* Same check as the SMS link: no valid phone, no wa.me link */}
+                            {sms && (
+                                <a
+                                    href={`https://wa.me/${toWaNumber(settings.business_phone)}`}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    onClick={() => trackEvent('ClickToWhatsApp', { content_name: 'Header WhatsApp' })}
+                                    aria-label="WhatsApp"
+                                    title="WhatsApp"
+                                    className="flex items-center hover:opacity-80 transition-opacity"
+                                    style={{ color: '#25D366' }}
+                                >
+                                    <WhatsAppIcon className="w-5 h-5" />
+                                </a>
+                            )}
                         </div>
                         <Button
                             size="sm"
