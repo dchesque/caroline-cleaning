@@ -54,7 +54,6 @@ function makeServices(contextOverride?: Partial<SessionContext>): jest.Mocked<Ca
     checkZipCoverage: jest.fn(),
     getServicePricing: jest.fn(),
     getBusinessInfo: jest.fn(),
-    getSystemConfig: jest.fn(),
     createLead: jest.fn(),
     updateLead: jest.fn(),
     createAppointment: jest.fn(),

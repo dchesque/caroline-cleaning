@@ -294,7 +294,7 @@ async function queryServiceAreas(supabase: any, params: any) {
 // Buscar informações do negócio
 async function queryBusinessInfo(supabase: any) {
     // ✅ Corrigido para buscar da estrutura chave/valor
-    const keys = ['business_name', 'business_phone', 'business_email', 'horario_inicio', 'horario_fim']
+    const keys = ['empresa_nome', 'empresa_telefone', 'empresa_email', 'horario_inicio', 'horario_fim']
     const { data } = await supabase
         .from('configuracoes')
         .select('chave, valor')
@@ -306,9 +306,9 @@ async function queryBusinessInfo(supabase: any) {
     })
 
     return {
-        name: settings.business_name || 'Chesque Premium Cleaning',
-        phone: settings.business_phone || '(551) 389-7394',
-        email: settings.business_email || 'hello@chesquecleaning.com',
+        name: settings.empresa_nome || '',
+        phone: settings.empresa_telefone || '',
+        email: settings.empresa_email || '',
         hours: {
             start: settings.horario_inicio || '08:00',
             end: settings.horario_fim || '18:00',

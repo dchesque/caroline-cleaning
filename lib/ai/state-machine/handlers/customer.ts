@@ -3,7 +3,7 @@
 import type { StateHandler } from '../types'
 import { MAX_COLLECTION_RETRIES } from '../types'
 import { extractZipFromAddress, getDurationForService } from '../validators'
-import { parseServiceType } from '../parsers'
+import { parseServiceType, parseYesNo } from '../parsers'
 import { askAgain } from './ask-again'
 import { routeByIntent } from './guardrail'
 import { fireServerConversion } from '@/lib/tracking/server'
@@ -339,7 +339,32 @@ export const handleReturningCustomer: StateHandler = async (_message, context, _
 /**
  * DETECT_INTENT: Classify what the user wants and route to the right flow.
  */
-export const handleDetectIntent: StateHandler = async (message, context, _services, llm) => {
+export const handleDetectIntent: StateHandler = async (message, context, services, llm) => {
+  // The FAQ fallback asked "Would you like a call back?": read the answer with code, no model
+  if (context.callback_offered) {
+    const answer = parseYesNo(message)
+    if (answer === 'yes') {
+      return {
+        nextState: 'ASK_CALLBACK_TIME',
+        response: '',
+        silent: true,
+        contextUpdates: { previousState: context.state, intent_retry_count: 0, callback_offered: false },
+      }
+    }
+    if (answer === 'no') {
+      return {
+        nextState: 'DETECT_INTENT',
+        response: await llm.generate('anything_else', {}),
+        contextUpdates: { callback_offered: false },
+      }
+    }
+  }
+  // Every other answer is classified as usual, and the offer is over
+  const result = await detectIntent(message, context, services, llm)
+  return { ...result, contextUpdates: { ...result.contextUpdates, callback_offered: false } }
+}
+
+const detectIntent: StateHandler = async (message, context, _services, llm) => {
   const intent = await llm.classifyIntent(message, [
     'schedule',
     'cancel',

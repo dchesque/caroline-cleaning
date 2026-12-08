@@ -66,6 +66,9 @@ type NoData = Record<string, never>
 type Named = { name: string | null }
 type Visit = { date: string; time: string }
 
+/** What the customer reads when a general question cannot be answered from what the admin stored. */
+export const FAQ_FALLBACK = "I don't have that information, but our team can help. Would you like a call back?"
+
 export const REPLIES = {
   // ── Phone and identity ──
   ask_phone_lookup: (_: NoData) => 'Could you share your phone number so I can pull up your account? 😊',
@@ -226,6 +229,7 @@ export const REPLIES = {
   reschedule_cancel_failed: (_: NoData) =>
     "Sorry, I had trouble changing your previous visit. Please contact us directly.",
   anything_else: (_: NoData) => 'Is there anything else I can help you with?',
+  faq_fallback: (_: NoData) => FAQ_FALLBACK,
 
   // ── Deflections ──
   deflect_price: (_: NoData) =>
