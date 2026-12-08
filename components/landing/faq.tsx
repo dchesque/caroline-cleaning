@@ -32,7 +32,8 @@ export function FAQ() {
                             <AccordionTrigger className="text-left text-base font-body text-foreground hover:text-brandy-rose-600 hover:no-underline py-4">
                                 {faq.question}
                             </AccordionTrigger>
-                            <AccordionContent className="text-base font-body text-muted-foreground pb-4">
+                            {/* forceMount: the answers are in the server HTML although every item starts closed */}
+                            <AccordionContent forceMount className="text-base font-body text-muted-foreground pb-4">
                                 {faq.answer}
                             </AccordionContent>
                         </AccordionItem>
