@@ -46,7 +46,8 @@ export default function ChatLogsPage() {
   const [dateRange, setDateRange] = useState('7')
 
   // The same interval feeds the list and the delete, so the count shown is what gets deleted.
-  const periodFrom = dayInNY(parseInt(dateRange))
+  // The range counts today: "Hoje" (1) starts today, "7 dias" starts 6 days back.
+  const periodFrom = dayInNY(parseInt(dateRange) - 1)
   const periodTo = dayInNY(0)
   // Business days in New York. The list filters with lte, the delete with lt: 1 ms before the exclusive end is the same set.
   const bounds = toTimestampBounds({ start: periodFrom, end: periodTo })
