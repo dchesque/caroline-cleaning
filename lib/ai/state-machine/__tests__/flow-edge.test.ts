@@ -137,6 +137,9 @@ describe('call back', () => {
       client_id: 'client-001', phone: '7045559876', preferred_time: 'any time',
     }))
     expect(context()).toMatchObject({ state: 'DONE', _callback_retries: 0 })
+    // The owners are told who to call; "any time" is ours, so no time goes in the alert
+    expect(alert).toHaveBeenCalledTimes(1)
+    expect(alert).toHaveBeenCalledWith('callbackRequested', { name: 'Jane Doe', phone: '7045559876', time: null })
   })
 
   it('a time on the second try is the time scheduled', async () => {
@@ -496,6 +499,8 @@ describe('call back', () => {
       client_id: null, phone: '7045551234', preferred_time: '15:00',
     }))
     expect(conversion.mock.calls.filter(([c]) => c.eventName === 'Contact')).toHaveLength(1)
+    expect(alert).toHaveBeenCalledTimes(1) // not while it waited for the phone: once, when it was recorded
+    expect(alert).toHaveBeenCalledWith('callbackRequested', { name: null, phone: '7045551234', time: '15:00' })
     // A call back needs the number only: no account was looked up, no code texted, the session identifies nobody
     expect(services.findCustomerByPhone).not.toHaveBeenCalled()
     expect(services.sendVerificationCode).not.toHaveBeenCalled()
@@ -547,6 +552,7 @@ describe('call back', () => {
     expect(await say('yes')).toBe(REPLIES.callback_error({}))
     expect(context()).toMatchObject({ state: 'DETECT_INTENT', pending_callback: null })
     expect(conversion).not.toHaveBeenCalled()
+    expect(alert).not.toHaveBeenCalled() // nothing recorded, nothing announced
   })
 })
 

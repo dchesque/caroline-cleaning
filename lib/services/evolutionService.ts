@@ -14,6 +14,7 @@ export type EvolutionEventType =
     | 'paymentReceived'
     | 'lowRating'
     | 'rescheduleOldVisitKept'
+    | 'callbackRequested'
 
 function isConfigured(): boolean {
     return !!(
@@ -89,6 +90,14 @@ const TEMPLATES: Record<EvolutionEventType, (d: Record<string, unknown>) => stri
         `A nova visita foi agendada, mas a antiga continua na agenda. Cancele a antiga no painel.\n\n` +
         `*Nova visita (ID):* ${d.new_id}\n` +
         `*Visita antiga (ID):* ${d.old_id}\n`,
+
+    // The chat promised the customer a call: everything needed to make it is here
+    callbackRequested: (d) =>
+        `📞 *Pedido de Ligação!*\n\n` +
+        `A Carol prometeu ao cliente que alguém da equipe vai ligar.\n\n` +
+        (d.name ? `*Cliente:* ${d.name}\n` : '') +
+        `*Telefone:* ${d.phone || 'N/A'}\n` +
+        `*Horário preferido:* ${d.time || 'qualquer horário'}\n`,
 }
 
 // Maps EvolutionEventType → notification_types JSONB key in user_profiles
@@ -101,6 +110,7 @@ const PREF_KEY: Record<EvolutionEventType, string> = {
     paymentReceived:      'paymentReceived',
     lowRating:            'lowRating',
     rescheduleOldVisitKept: 'newAppointment', // quem recebe os agendamentos recebe este aviso
+    callbackRequested: 'newLead', // someone waiting to be contacted, like a lead
 }
 
 async function sendText(to: string, text: string): Promise<void> {

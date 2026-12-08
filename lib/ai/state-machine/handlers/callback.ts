@@ -7,6 +7,7 @@ import { isNegated, parseClockTime, parseDecline, parseYesNo } from '../parsers'
 import { ANY_TIME } from '../../replies'
 import { handleDetectIntent } from './customer'
 import { fireServerConversion } from '@/lib/tracking/server'
+import { notifyAdmins } from '@/lib/services/evolutionService'
 
 /** Answers with no time in them before the call back is scheduled without one. */
 const MAX_TIME_TRIES = 2
@@ -153,6 +154,12 @@ export async function recordCallback(
     return failed()
   }
   if (result.status !== 'scheduled') return failed()
+
+  // The reply promises a call: the owners get who to call and when, once per call back recorded.
+  // ANY_TIME is ours, not a time the customer gave. Never awaited, never throws.
+  void notifyAdmins('callbackRequested', {
+    name: context.cliente_nome, phone: context.cliente_telefone, time: preferredTime === ANY_TIME ? null : preferredTime,
+  })
 
   const response = await llm.generate('callback_scheduled', {
     name: context.cliente_nome,

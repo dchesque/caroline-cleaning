@@ -57,6 +57,17 @@ describe('what the owners read', () => {
     expect(text).toContain('Jane Doe')
   })
 
+  it('a call-back request: the phone to call and when, with the name when there is one', async () => {
+    setup()
+    await notifyAdmins('callbackRequested', { name: 'Jane Doe', phone: '7045559876', time: '15:00' })
+    await notifyAdmins('callbackRequested', { name: null, phone: '7045551234', time: null })
+    const [timed, open] = sent().map(m => m.text)
+    for (const part of ['Ligação', 'Jane Doe', '7045559876', '15:00']) expect(timed).toContain(part)
+    expect(open).toContain('7045551234')
+    expect(open).toContain('qualquer horário')
+    expect(open).not.toMatch(/null|undefined|N\/A/)
+  })
+
   it('a new visit says where it came from when the caller tells', async () => {
     setup()
     await notifyAdmins('newAppointment', { name: 'Jane Doe', service: 'regular', date: '2026-12-16', time: '10:00', source: 'Carol (chat)' })
