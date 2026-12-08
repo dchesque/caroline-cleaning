@@ -33,6 +33,7 @@ export function AlertsPanel() {
     const [alerts, setAlerts] = useState<Alert[]>([])
     const [callbacks, setCallbacks] = useState<PendingCallback[]>([])
     const [callbackCount, setCallbackCount] = useState(0)
+    const [reloadKey, setReloadKey] = useState(0)
     const [isLoading, setIsLoading] = useState(true)
     const supabase = createClient()
 
@@ -53,7 +54,7 @@ export function AlertsPanel() {
                             .range(from, to),
                     ).catch(() => [] as { valor: number }[]), // a failed read hides this alert only, not the call-backs
                     // Pending callbacks, oldest first
-                    // shortcut: lists 20 (the count is of all); the rest show on reload as these are marked done
+                    // lists 20 (the count is of all); marking one done reloads, so the next ones come in
                     supabase
                         .from('callbacks')
                         .select('id, telefone, horario_preferido, created_at, clientes(nome)', { count: 'exact' })
@@ -123,7 +124,8 @@ export function AlertsPanel() {
             }
         }
         fetchAlerts()
-    }, [])
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- loads on mount and after a call-back is marked done; a language switch must not refetch
+    }, [reloadKey])
 
     const markCallbackDone = async (id: string) => {
         const { data: { user } } = await supabase.auth.getUser()
@@ -140,6 +142,7 @@ export function AlertsPanel() {
         }
         setCallbacks(list => list.filter(c => c.id !== id))
         setCallbackCount(n => Math.max(0, n - 1))
+        setReloadKey(k => k + 1) // refill the list: more than the 20 shown may be waiting
     }
 
     const iconMap = {
