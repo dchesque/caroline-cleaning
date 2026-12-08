@@ -54,6 +54,12 @@ export function checkRateLimit(
   return true
 }
 
+/** True when the next `checkRateLimit(ip, config)` would be refused. Counts nothing. */
+export function isRateLimited(ip: string, config: RateLimitConfig): boolean {
+  const entry = memoryMap.get(`${config.prefix}:${ip}`)
+  return !!entry && Date.now() - entry.timestamp <= config.windowMs && entry.count >= config.limit
+}
+
 /**
  * Rate limit configurations for all endpoints.
  */

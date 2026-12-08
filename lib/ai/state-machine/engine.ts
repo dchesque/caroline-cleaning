@@ -90,15 +90,16 @@ const SESSION_IDLE_LIMIT_MS = 24 * 60 * 60_000
 
 /**
  * Checked once, where the session is loaded: why the stored identity must not be used for this turn, or null.
- * - `idle`: the last saved turn is more than 24 hours old (or its time cannot be read).
+ * - `idle`: the last saved turn is more than 24 hours old. A time that is missing or cannot be read is "old" for a
+ *   session that identifies someone (`cliente_id`); one that identifies nobody is left alone.
  * - `unverified`: marked as an existing customer without `phone_verified` (a session from before the code existed).
  *   A session waiting for its code has `pending_cliente_id` and is not this case: the guard below handles it.
  */
 function staleIdentity(context: SessionContext): 'idle' | 'unverified' | null {
   // `_last_activity` is written by updateSession with every saved turn and by nothing else
   // (the `last_activity` column is also moved by the n8n webhook, which is not the visitor)
-  const last = context._last_activity
-  if (last !== undefined && !(Date.now() - Date.parse(last) <= SESSION_IDLE_LIMIT_MS)) return 'idle'
+  const age = Date.now() - Date.parse(context._last_activity ?? '')
+  if (Number.isNaN(age) ? !!context.cliente_id : age > SESSION_IDLE_LIMIT_MS) return 'idle'
   if (context.is_returning === true && context.phone_verified !== true && !context.pending_cliente_id) return 'unverified'
   return null
 }

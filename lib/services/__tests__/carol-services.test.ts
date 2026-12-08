@@ -685,4 +685,28 @@ describe('sendVerificationCode', () => {
       now.mockRestore()
     }
   })
+  it('a phone refused by the limit of everyone keeps its own 3 codes for the hour', async () => {
+    // Another later hour than the test above (it left one code counted in its own)
+    const start = Date.now() + 6 * 60 * 60_000
+    const now = jest.spyOn(Date, 'now').mockReturnValue(start)
+    try {
+      for (let i = 0; i < 30; i++) expect(checkRateLimit(SMS_CODE_GLOBAL_KEY, RATE_LIMITS.smsCodeGlobal)).toBe(true)
+
+      const phone = nextPhone()
+      const services = new CarolServices()
+      for (let i = 0; i < 5; i++) expect(await services.sendVerificationCode(phone, 'session-g')).toEqual({ sent: false })
+      expect(sms).not.toHaveBeenCalled()
+      expect(logger.warn).toHaveBeenLastCalledWith('sendVerificationCode: refused', { sessionId: 'session-g', reason: 'global_limit' })
+
+      // None of the five was counted against the phone: all 3 of its hour are still there
+      for (let i = 0; i < 3; i++) expect(checkRateLimit(phone, RATE_LIMITS.smsCode)).toBe(true)
+      expect(checkRateLimit(phone, RATE_LIMITS.smsCode)).toBe(false)
+
+      // Leave an open hour behind, not a full one
+      now.mockReturnValue(start + 61 * 60_000)
+      expect(checkRateLimit(SMS_CODE_GLOBAL_KEY, RATE_LIMITS.smsCodeGlobal)).toBe(true)
+    } finally {
+      now.mockRestore()
+    }
+  })
 })

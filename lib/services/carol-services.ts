@@ -5,7 +5,7 @@
 import { randomInt } from 'crypto'
 import { createAdminClient } from '@/lib/supabase/server'
 import { logger } from '@/lib/logger'
-import { checkRateLimit, RATE_LIMITS, SMS_CODE_GLOBAL_KEY } from '@/lib/rate-limit'
+import { checkRateLimit, isRateLimited, RATE_LIMITS, SMS_CODE_GLOBAL_KEY } from '@/lib/rate-limit'
 import { normalizeClock } from '@/lib/ai/state-machine/parsers'
 import { hashVerificationCode } from '@/lib/ai/state-machine/validators'
 import { sendSMS } from '@/lib/twilio'
@@ -1075,8 +1075,10 @@ export class CarolServices {
      */
     async sendVerificationCode(phone: string, sessionId: string): Promise<{ sent: boolean; codeHash?: string; expiresAt?: string }> {
         const digits = normalizePhone(phone)
-        // The phone's own limit first: a number that is already refused does not use up the limit of everyone
+        // The limit of everyone is looked at first and counted last: a phone refused by it keeps its own 3 codes,
+        // and a phone over its own limit does not use up the limit of everyone.
         const refused = !digits ? 'invalid_number'
+            : isRateLimited(SMS_CODE_GLOBAL_KEY, RATE_LIMITS.smsCodeGlobal) ? 'global_limit'
             : !checkRateLimit(digits, RATE_LIMITS.smsCode) ? 'rate_limit'
             : !checkRateLimit(SMS_CODE_GLOBAL_KEY, RATE_LIMITS.smsCodeGlobal) ? 'global_limit'
             : null

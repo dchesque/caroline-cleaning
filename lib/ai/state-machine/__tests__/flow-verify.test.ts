@@ -440,6 +440,22 @@ describe('an identity that is old or was never verified is dropped when the sess
     restarted(context())
   })
 
+  it('an identified session with no last-activity time at all (saved before the time was kept) restarts', async () => {
+    const { services, say, context } = session({
+      state: 'DETECT_INTENT', cliente_id: 'lead-1', cliente_nome: 'Mary Jones', cliente_telefone: '7045550000', _last_activity: undefined,
+    })
+    expect(await say('cancel my visit')).toBe(REPLIES.ask_phone({}))
+    restarted(context())
+    expect(services.getClientHistory).not.toHaveBeenCalled()
+  })
+
+  it.each([undefined, 'yesterday'])('a session that identifies nobody is left alone when its last-activity time is %s', async stamp => {
+    const { services, say, context } = session({ state: 'CONFIRM_PHONE', cliente_telefone: '7045550000', _last_activity: stamp })
+    services.findCustomerByPhone.mockResolvedValue({ found: false })
+    expect(await say('yes')).toBe(REPLIES.ask_name({}))
+    expect(context()).toMatchObject({ state: 'NEW_CUSTOMER_NAME', cliente_telefone: '7045550000' })
+  })
+
   it('a session waiting for its code is not dropped: the code step goes on', async () => {
     const { say, context } = parked('VERIFY_PHONE', { _last_activity: ago(1) })
     expect(await say(SMS_CODE)).toBe(REPLIES.greet_returning({ name: 'John Smith' }))
@@ -542,6 +558,26 @@ describe('new phone numbers', () => {
     expect(reply).not.toMatch(ACCOUNT)
     expect(services.updateLead).not.toHaveBeenCalled()
     expect(context()).toMatchObject({ state: 'VERIFY_PHONE', pending_cliente_id: 'client-001', cliente_id: null, phone_verified: false })
+  })
+
+  it('an existing number, then a number that has no account: the waiting code is forgotten and onboarding goes on', async () => {
+    // Back at the phone step with the first number's code still out (a call back asked for, a new greeting, …)
+    const { services, say, context } = parked('COLLECT_PHONE', { cliente_telefone: null, verify_attempts: 2 })
+    services.findCustomerByPhone.mockResolvedValue({ found: false })
+
+    await say('704-555-9999')
+    expect(await say('yes')).toBe(REPLIES.ask_name({}))
+    expect(context()).toMatchObject({
+      state: 'NEW_CUSTOMER_NAME', cliente_telefone: '7045559999', pending_cliente_id: null,
+      verify_code_hash: null, verify_expires_at: null, verify_attempts: 0, phone_verified: false, cliente_id: null,
+    })
+
+    // The next turn is the name step, not the code step
+    const reply = await say('Mary Jones')
+    expect([REPLIES.verify_ask_code({}), REPLIES.verify_wrong_code({}), REPLIES.verify_failed({})]).not.toContain(reply)
+    expect(context().state).not.toBe('VERIFY_PHONE')
+    expect(context().previousState).toBe('NEW_CUSTOMER_NAME')
+    expect(services.sendVerificationCode).not.toHaveBeenCalled()
   })
 
   it('a verified session never adopts a different existing account at CREATE_LEAD: back to the lookup and the code', async () => {

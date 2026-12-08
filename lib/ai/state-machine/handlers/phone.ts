@@ -179,10 +179,12 @@ export const handleLookupCustomer: StateHandler = async (_message, context, serv
     }
   }
 
-  // Not found — new customer flow
+  // Not found — new customer flow. A code still out for a number given before is forgotten: it was for another
+  // account, and with `pending_cliente_id` left the guard would send every onboarding step back to the code.
   const response = await llm.generate('ask_name', {})
   return {
     nextState: 'NEW_CUSTOMER_NAME',
     response,
+    contextUpdates: { pending_cliente_id: null, verify_code_hash: null, verify_expires_at: null, verify_attempts: 0 },
   }
 }

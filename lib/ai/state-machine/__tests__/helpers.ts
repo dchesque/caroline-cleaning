@@ -58,11 +58,13 @@ export function makeContext(overrides: Partial<SessionContext> = {}): SessionCon
 
 /** Services with an in-memory session (as Supabase would keep it). Every other method is a bare jest.fn(). */
 export function buildMockServices(initial: SessionContext = makeContext()): jest.Mocked<CarolServices> {
-  let stored: SessionContext = { ...initial }
+  // Stamped like the real updateSession does on every write (pass `_last_activity: undefined` for a row without it)
+  const stamp = () => new Date().toISOString()
+  let stored: SessionContext = { _last_activity: stamp(), ...initial }
   return {
     getSession: jest.fn(async () => ({ ...stored })),
     getDefaultContext: jest.fn(() => makeContext()),
-    updateSession: jest.fn(async (_id: string, ctx: SessionContext) => { stored = { ...ctx } }),
+    updateSession: jest.fn(async (_id: string, ctx: SessionContext) => { ctx._last_activity = stamp(); stored = { ...ctx } }),
     saveMessage: jest.fn(async () => undefined),
     findCustomerByPhone: jest.fn(),
     // No SMS: the "texted" code is always SMS_CODE, good for 10 minutes
