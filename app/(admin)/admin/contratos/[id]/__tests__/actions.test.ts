@@ -5,6 +5,7 @@ const updSelect = jest.fn()
 const updIn = jest.fn()
 const updEq = jest.fn()
 const update = jest.fn()
+const restoreFilters = jest.fn()
 
 jest.mock('@/lib/supabase/server', () => ({ requireAdmin: (...a: unknown[]) => requireAdmin(...a) }))
 jest.mock('@/lib/twilio', () => ({ sendSMS: (...a: unknown[]) => sendSMS(...a) }))
@@ -23,7 +24,7 @@ describe('requestContractSignature', () => {
   beforeEach(() => {
     jest.clearAllMocks()
     updIn.mockReturnValue({ select: updSelect })
-    updEq.mockReturnValue({ in: updIn, eq: () => Promise.resolve({ error: null }) })
+    updEq.mockReturnValue({ in: updIn, eq: (...a: unknown[]) => ({ eq: (...b: unknown[]) => { restoreFilters(a, b); return Promise.resolve({ error: null }) } }) })
     update.mockReturnValue({ eq: updEq })
     const supabase = {
       from: () => ({ select: () => ({ eq: () => ({ single }) }), update }),
@@ -63,6 +64,9 @@ describe('requestContractSignature', () => {
     sendSMS.mockResolvedValue({ success: false, error: 'Twilio not configured' })
     expect((await requestContractSignature(ID)).success).toBe(false)
     expect(update).toHaveBeenLastCalledWith({ status: 'pendente', enviado_em: null })
+    // only its own send is undone: still 'enviado', with the very timestamp this call wrote
+    const sentAt = update.mock.calls[0][0].enviado_em
+    expect(restoreFilters).toHaveBeenCalledWith(['status', 'enviado'], ['enviado_em', sentAt])
   })
 
   it('sends no SMS when the update returns zero rows (signed in between)', async () => {

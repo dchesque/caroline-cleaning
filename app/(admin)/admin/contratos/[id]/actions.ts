@@ -32,10 +32,11 @@ export async function requestContractSignature(contractId: string): Promise<{ su
     const first = (cliente.nome ?? '').trim().split(/\s+/)[0] || 'there'
     const body = `Hi ${first}, your Chesque Premium Cleaning service agreement is ready to sign: ${appUrl}/contrato/${contractId}/assinar`
 
+    const sentAt = new Date().toISOString()
     // The row is written first: with the SMS first, a write that failed left the button on screen and every click sent another SMS.
     const { data: updated, error: updateError } = await supabase
         .from('contratos')
-        .update({ status: 'enviado', enviado_em: new Date().toISOString() })
+        .update({ status: 'enviado', enviado_em: sentAt })
         .eq('id', contractId)
         .in('status', ['pendente', 'enviado'])
         .select('id')
@@ -46,12 +47,13 @@ export async function requestContractSignature(contractId: string): Promise<{ su
 
     const sms = await sendSMS(cliente.telefone, body)
     if (!sms.success) {
-        // Back to what it was, unless the customer signed in the meantime.
+        // Back to what it was, but only this call's own send: not a signature, nor another send that did go out in the meantime.
         const { error: restoreError } = await supabase
             .from('contratos')
             .update({ status: contract.status, enviado_em: contract.enviado_em ?? null })
             .eq('id', contractId)
             .eq('status', 'enviado')
+            .eq('enviado_em', sentAt)
         logger.error('[CONTRACT] signature SMS not sent', { contractId, restoreCode: restoreError?.code })
         revalidatePath(`/admin/contratos/${contractId}`)
         return { success: false, error: `SMS não enviado: ${sms.error ?? 'falha desconhecida'}` }
