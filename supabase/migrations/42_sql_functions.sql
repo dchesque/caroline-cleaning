@@ -8,6 +8,7 @@
 --    cancelado, pausado, lead, lead_incomplete, contatado, retorno_futuro, descartado.
 --    The trigger keeps moving customers between 'ativo' and 'inativo' exactly as before, and keeps filling
 --    data_primeiro_servico for everybody (Carol reads it to know a returning customer).
+--    FOR THE OWNER: a lead who gets serviced now stays 'lead' until converted by hand (Convert to client).
 -- 2. get_client_stats(): total_gasto summed every paid financeiro row of the customer, costs included.
 --    It now sums only tipo = 'receita' (still only status = 'pago').
 -- 3. "Today" came from the server clock (CURRENT_DATE, UTC on Supabase), so from 7/8 pm in North Carolina
@@ -24,19 +25,46 @@
 -- Functions: CREATE OR REPLACE keeps owner, grants and the trigger, but resets SECURITY DEFINER and SET options
 -- to what this file says (none, as in the repository). If the live functions had any, the last block aborts.
 --
+-- Five objects are overwritten with the repository's text (the two functions, v_agenda_hoje, v_dashboard_stats,
+-- v_proximos_agendamentos). The repository is not a verified copy of the live database, so the first block
+-- prints the live definition of every object this file touches ("LIVE DEFINITION BEFORE 42"). That output is
+-- the only record of what was there: a body changed by hand in the dashboard cannot be recovered without it.
+--
 -- HOW TO APPLY
---   Order: after 35 (if run before it, these four views get security_invoker here and 35 skips them).
+--   APPLY WITH psql, NEVER WITH THE DASHBOARD SQL EDITOR: the SQL Editor shows no NOTICE, and the NOTICEs are
+--   the only place where the live definitions are printed.
+--   Order: after 35. If 42 is applied before 35, the four views become security_invoker at that moment:
+--   anything reading them with the anon key gets no rows from then on (35 then finds them done and skips them).
 --   Independent of 38: the self-check only writes statuses the original CHECK already accepts.
 --   psql -v ON_ERROR_STOP=1 -f <this file>
 --   1. Dry run with psql: replace the final "COMMIT;" with "ROLLBACK;" and run the file. Nothing is saved.
 --      (The self-check inside already undoes its own test rows either way.)
---   2. Put "COMMIT;" back and run it for real.
+--   2. Save the whole output. Compare each "LIVE DEFINITION BEFORE 42" with supabase/schema.sql (the trigger
+--      function and the views) and supabase/migrations/00_get_client_stats.sql. If a live body differs from the
+--      repository in anything but layout, STOP: do not apply, bring the difference back so it is merged into
+--      this file first. Read also the last NOTICE ("still taking today from the server clock").
+--   3. Put "COMMIT;" back and run it for real.
 --   Do NOT wrap the file in an outer "BEGIN; ... ROLLBACK;": this file has its own COMMIT, which would
 --   commit the outer BEGIN and apply the migration for real.
 BEGIN;
 
 SET LOCAL lock_timeout = '5s';          -- fail fast instead of queueing the site behind a long query
 SET LOCAL plpgsql.check_asserts = on;   -- the ASSERTs are the safety net: a session setting must not skip them
+
+-- Record of what is about to be replaced. Runs first, so it prints even when a later check aborts.
+DO $$
+DECLARE obj text;
+BEGIN
+  FOREACH obj IN ARRAY ARRAY['public.update_cliente_status()', 'public.get_client_stats(uuid)'] LOOP
+    RAISE NOTICE 'LIVE DEFINITION BEFORE 42, function %: %', obj,
+      E'\n' || coalesce(pg_get_functiondef(to_regprocedure(obj)), 'not present');
+  END LOOP;
+  FOREACH obj IN ARRAY ARRAY['public.v_agenda_hoje', 'public.v_clientes_inativos',
+                             'public.v_dashboard_stats', 'public.v_proximos_agendamentos'] LOOP
+    RAISE NOTICE 'LIVE DEFINITION BEFORE 42, view %: %', obj,
+      E'\n' || coalesce(pg_get_viewdef(to_regclass(obj), true), 'not present');
+  END LOOP;
+END $$;
 
 -- Preflight: things CREATE OR REPLACE would silently lose or that the self-check depends on.
 DO $$
@@ -194,9 +222,10 @@ BEGIN
       n := n + 1;
       INSERT INTO public.clientes (nome, telefone, status)
         VALUES ('m42 selfcheck ' || s, '000000420' || n::text, s) RETURNING id INTO v_id;
+      -- a different hour and minute per test row: a live no-double-booking rule must not trip on our own rows
       INSERT INTO public.agendamentos (cliente_id, tipo, data, horario_inicio, duracao_minutos, status)
-        VALUES (v_id, 'regular', v_hoje - 1, '03:07', 1, 'concluido'),
-               (v_id, 'regular', v_hoje + 7, '03:07', 1, 'agendado');
+        VALUES (v_id, 'regular', v_hoje - 1, make_time(n, n, 0),      1, 'concluido'),
+               (v_id, 'regular', v_hoje + 7, make_time(n, 30 + n, 0), 1, 'agendado');
       SELECT status INTO v_st FROM public.clientes WHERE id = v_id;
       ASSERT v_st = s, format('a %s customer became %s', s, v_st);
     END LOOP;
@@ -265,6 +294,21 @@ BEGIN
       OR p.provolatile IS DISTINCT FROM b.provolatile;
   ASSERT lost IS NULL,
     'the live function had settings this file reset; add them to its CREATE OR REPLACE FUNCTION and run again: ' || lost;
+
+  -- Sweep for objects the repository does not know about. Information only: nothing is changed or aborted.
+  -- (now() AT TIME ZONE ...)::date does not match. Column defaults are out of scope and not listed.
+  SELECT string_agg(x.o, ', ' ORDER BY x.o) INTO v
+    FROM (SELECT 'function ' || p.oid::regprocedure::text AS o
+            FROM pg_proc p JOIN pg_language l ON l.oid = p.prolang
+           WHERE p.pronamespace = 'public'::regnamespace AND l.lanname IN ('sql', 'plpgsql')
+             AND p.prosrc ~* 'current_date|(now[(][)]|current_timestamp)[)]?::date'
+          UNION ALL
+          SELECT 'view ' || c.relname::text
+            FROM pg_class c
+           WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('v', 'm')
+             AND pg_get_viewdef(c.oid) ~* 'current_date|(now[(][)]|current_timestamp)[)]?::date') x;
+  RAISE NOTICE 'still taking today from the server clock in schema public (not changed by this file): %',
+    coalesce(v, 'nothing found');
 END $$;
 
 COMMIT;
