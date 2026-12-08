@@ -80,9 +80,12 @@ const OPEN_WITHOUT_CODE: ReadonlySet<CarolState> = new Set<CarolState>([
  * An existing account found by phone (`pending_cliente_id`) and not opened with the code sends any other state to VERIFY_PHONE.
  */
 function guardAccount(state: CarolState, context: SessionContext): CarolState {
-  return context.pending_cliente_id && context.phone_verified !== true && !OPEN_WITHOUT_CODE.has(state)
-    ? 'VERIFY_PHONE'
-    : state
+  if (!context.pending_cliente_id || context.phone_verified === true || OPEN_WITHOUT_CODE.has(state)) return state
+  // No code can open the account any more (three wrong ones, or none could be texted): the customer may still ask a
+  // question or say no to the call back. DETECT_INTENT reads nothing of the account, and whatever it hands a
+  // booking, cancel or account request to passes here again and lands on VERIFY_PHONE (the call-back offer).
+  if (state === 'DETECT_INTENT' && !context.verify_code_hash) return state
+  return 'VERIFY_PHONE'
 }
 
 /** A session not used for this long starts again from the greeting, whoever it had identified. */

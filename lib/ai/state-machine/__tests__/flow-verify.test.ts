@@ -505,6 +505,29 @@ describe('engine guard', () => {
     expect(services.scheduleCallback).toHaveBeenCalledTimes(1)
   })
 
+  it('a session no code can open any more is not stuck on the offer: questions are answered, the account stays closed', async () => {
+    // Three wrong codes, or no SMS: no hash is left. The customer declines the call back and asks something else.
+    const { services, llm, say, context } = parked('ASK_CALLBACK_TIME', { verify_code_hash: null, verify_expires_at: null })
+    services.getBusinessInfo.mockResolvedValue({ name: '', phone: '', email: '', hours: '', cities: ['Charlotte NC', 'Fort Mill SC'], faq: [] })
+    llm.generateFaq.mockResolvedValue('We cover Charlotte NC and Fort Mill SC.')
+
+    expect(await say('no thanks')).toBe(REPLIES.anything_else({}))
+    llm.classifyIntent.mockResolvedValue('faq')
+    expect(await say('what areas do you cover?')).toBe(`We cover Charlotte NC and Fort Mill SC.\n\n${REPLIES.anything_else({})}`)
+    expect(context().state).toBe('DETECT_INTENT')
+
+    // Anything of the account still gets the honest offer, and nothing of it is read
+    for (const [intent, words] of [['cancel', 'cancel my visit'], ['schedule', 'book a cleaning'], ['update_info', 'change my address']]) {
+      llm.classifyIntent.mockResolvedValue(intent)
+      expect(await say(words)).toBe(REPLIES.verify_failed({}))
+      expect(await say('no')).toBe(REPLIES.anything_else({}))
+    }
+    expect(context()).toMatchObject({ phone_verified: false, cliente_id: null, pending_cliente_id: 'client-001' })
+    expect(services.scheduleCallback).not.toHaveBeenCalled()
+    expect(services.getClientHistory).not.toHaveBeenCalled()
+    expect(services.findCustomerByPhone).not.toHaveBeenCalled()
+  })
+
   it('a verified session is not touched', async () => {
     const { services, llm, say } = parked('DETECT_INTENT', { ...FORCED, phone_verified: true })
     services.getClientHistory.mockResolvedValue({
