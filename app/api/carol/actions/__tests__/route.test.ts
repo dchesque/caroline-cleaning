@@ -87,7 +87,7 @@ describe('POST /api/carol/actions: lookups by phone', () => {
   it('update_lead finds the client through findCustomerByPhone', async () => {
     updateLead.mockResolvedValue({ status: 'updated' })
     const res = await act('update_lead', { phone: '+1 (704) 555-1234', updates: { name: 'Ana' } })
-    expect(findCustomerByPhone).toHaveBeenCalledWith('+1 (704) 555-1234')
+    expect(findCustomerByPhone).toHaveBeenCalledWith('7045551234')
     expect(updateLead).toHaveBeenCalledWith('c9', { name: 'Ana' })
     expect(await res.json()).toMatchObject({ result: { status: 'updated' } })
   })
@@ -95,7 +95,7 @@ describe('POST /api/carol/actions: lookups by phone', () => {
   it('create_appointment finds the client through findCustomerByPhone', async () => {
     createAppointment.mockResolvedValue({ status: 'created', appointment_id: 'a1' })
     const res = await act('create_appointment', { phone: '(704) 555-1234', service_type: 'regular', date: '2026-12-20', time: '10:00' })
-    expect(findCustomerByPhone).toHaveBeenCalledWith('(704) 555-1234')
+    expect(findCustomerByPhone).toHaveBeenCalledWith('7045551234')
     expect(createAppointment).toHaveBeenCalledWith(expect.objectContaining({ client_id: 'c9' }), 's1')
     expect(await res.json()).toMatchObject({ result: { status: 'created', appointment_id: 'a1' } })
   })

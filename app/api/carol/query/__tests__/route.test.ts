@@ -40,14 +40,14 @@ describe('POST /api/carol/query: lookups by phone', () => {
 
   it('client_history finds the client through findCustomerByPhone', async () => {
     const res = await query('client_history', { phone: '+1 (704) 555-1234' })
-    expect(findCustomerByPhone).toHaveBeenCalledWith('+1 (704) 555-1234')
+    expect(findCustomerByPhone).toHaveBeenCalledWith('7045551234')
     expect((await res.json()).data).toMatchObject({ client_id: 'c9' })
     expect(eq).not.toHaveBeenCalledWith('telefone', expect.anything())
   })
 
   it('client_info reads the row findCustomerByPhone found', async () => {
     const res = await query('client_info', { phone: '+1 (704) 555-1234' })
-    expect(findCustomerByPhone).toHaveBeenCalledWith('+1 (704) 555-1234')
+    expect(findCustomerByPhone).toHaveBeenCalledWith('7045551234')
     expect(eq).toHaveBeenCalledWith('id', 'c9')
     expect(eq).not.toHaveBeenCalledWith('telefone', expect.anything())
     expect((await res.json()).data).toMatchObject({ id: 'c9' })

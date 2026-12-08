@@ -6,6 +6,11 @@ import { logger } from '@/lib/logger'
 import { CarolActionsSchema, hasBearer, parseJson } from '@/lib/validation/schemas'
 import { notifyAdmins } from '@/lib/services/evolutionService'
 import { fireServerConversion } from '@/lib/tracking/server'
+import { normalizePhone } from '@/lib/formatters'
+
+/** A phone as `clientes.telefone` holds it (10 digits). One that is not a US number is kept as it came. */
+const storedPhone = (phone: unknown): string | undefined =>
+    phone ? normalizePhone(String(phone)) ?? String(phone) : undefined
 
 /** What a log line may say about an error: its code or name. The message can quote a row (name, phone, address). */
 const errorCode = (err: unknown): string =>
@@ -116,7 +121,8 @@ export async function POST(request: NextRequest) {
 // Criar lead
 async function actionCreateLead(services: CarolServices, sessionId: string, params: CreateLeadInput) {
     try {
-        const { name, phone, email, zip_code, service_interest, notes } = params
+        const { name, email, zip_code, service_interest, notes } = params
+        const phone = storedPhone(params.phone)
         const result = await services.createLead(
             { name, phone, email, zip_code, service_interest, notes } as CreateLeadParams,
             sessionId
@@ -150,12 +156,13 @@ async function actionCreateLead(services: CarolServices, sessionId: string, para
 // Atualizar lead
 async function actionUpdateLead(services: CarolServices, params: UpdateLeadInput) {
     try {
-        const { client_id, phone, updates } = params
+        const { client_id, updates } = params
+        const phone = storedPhone(params.phone)
 
         let clientId = client_id
 
-        // No client_id: the same phone lookup the chat uses (digits only, newest row that is not archived)
-        if (!clientId && phone) clientId = (await services.findCustomerByPhone(String(phone))).client_id
+        // No client_id: the same phone lookup the chat uses (newest row that is not archived)
+        if (!clientId && phone) clientId = (await services.findCustomerByPhone(phone)).client_id
 
         if (!clientId) {
             return { status: 'not_found', message: 'Client not found' }
@@ -173,18 +180,18 @@ async function actionCreateAppointment(services: CarolServices, sessionId: strin
     try {
         const {
             client_id,
-            phone,
             service_type,
             date,
             time,
             duration = 180,
             notes
         } = params
+        const phone = storedPhone(params.phone)
 
         let clientId = client_id
 
-        // No client_id: the same phone lookup the chat uses (digits only, newest row that is not archived)
-        if (!clientId && phone) clientId = (await services.findCustomerByPhone(String(phone))).client_id
+        // No client_id: the same phone lookup the chat uses (newest row that is not archived)
+        if (!clientId && phone) clientId = (await services.findCustomerByPhone(phone)).client_id
 
         if (!clientId) {
             return { status: 'error', message: 'Client not found. Create lead first.' }
@@ -314,7 +321,8 @@ async function actionSendQuote(supabase: SupabaseClient, sessionId: string, para
 // Agendar callback
 async function actionScheduleCallback(services: CarolServices, sessionId: string, params: ScheduleCallbackInput) {
     try {
-        const { client_id, phone, preferred_time, notes } = params
+        const { client_id, preferred_time, notes } = params
+        const phone = storedPhone(params.phone)
         return await services.scheduleCallback(
             { client_id, phone, preferred_time, notes } as CallbackParams,
             sessionId

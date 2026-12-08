@@ -4,6 +4,10 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { logger } from '@/lib/logger'
 import { CarolQuerySchema, hasBearer, parseJson } from '@/lib/validation/schemas'
 import { CarolServices } from '@/lib/services/carol-services'
+import { normalizePhone } from '@/lib/formatters'
+
+/** A phone as `clientes.telefone` holds it (10 digits). One that is not a US number is kept as it came. */
+const storedPhone = (phone: unknown): string => normalizePhone(String(phone)) ?? String(phone)
 
 function escapeLikePattern(value: string): string {
     return value.replace(/[%_\\]/g, '\\$&');
@@ -92,8 +96,8 @@ async function queryClientInfo(supabase: SupabaseClient, params: ClientInfoParam
     if (client_id) {
         query = query.eq('id', client_id)
     } else if (phone) {
-        // the same phone lookup the chat uses: digits only, newest row that is not archived
-        const found = await new CarolServices().findCustomerByPhone(String(phone))
+        // the same phone lookup the chat uses: newest row that is not archived
+        const found = await new CarolServices().findCustomerByPhone(storedPhone(phone))
         if (!found.client_id) return null
         query = query.eq('id', found.client_id)
     } else if (email) {
@@ -115,8 +119,8 @@ async function queryClientHistory(supabase: SupabaseClient, params: ClientHistor
 
     let clientId = client_id
 
-    // No client_id: the same phone lookup the chat uses (digits only, newest row that is not archived)
-    if (!clientId && phone) clientId = (await new CarolServices().findCustomerByPhone(String(phone))).client_id
+    // No client_id: the same phone lookup the chat uses (newest row that is not archived)
+    if (!clientId && phone) clientId = (await new CarolServices().findCustomerByPhone(storedPhone(phone))).client_id
 
     if (!clientId) return { appointments: [], total_spent: 0 }
 
