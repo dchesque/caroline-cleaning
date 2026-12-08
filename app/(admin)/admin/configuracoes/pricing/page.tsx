@@ -78,7 +78,8 @@ export default function PricingConfigPage() {
             setPricing(data || [])
         }
         setIsLoading(false)
-    }, [supabase, pricingT])
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- loads on mount only: a language switch must not refetch (it would discard unsaved edits / reset the view)
+    }, [supabase])
 
     useEffect(() => {
         fetchPricing()

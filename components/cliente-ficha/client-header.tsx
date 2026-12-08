@@ -46,7 +46,7 @@ import { archiveClient } from '@/lib/archive-client'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
 
 interface ClientHeaderProps {
-    client: any
+    client: { id: string; nome: string; status: string; telefone?: string | null; email?: string | null; cidade?: string | null; estado?: string | null }
 }
 
 const STATUS_CONFIG = {

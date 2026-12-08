@@ -52,8 +52,9 @@ export interface AgendaClient {
 
 export interface AgendaAddon {
     nome: string
-    preco: number
-    quantidade: number
+    preco?: number
+    preco_unitario?: number
+    quantidade?: number
 }
 
 export interface AgendaAppointment {

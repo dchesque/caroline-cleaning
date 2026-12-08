@@ -79,7 +79,8 @@ export default function ContaPage() {
         } finally {
             setLoading(false)
         }
-    }, [accountT])
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- loads on mount only: a language switch must not refetch (it would discard unsaved edits / reset the view)
+    }, [])
 
     useEffect(() => { fetchProfile() }, [fetchProfile])
 

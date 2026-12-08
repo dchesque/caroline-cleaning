@@ -18,7 +18,7 @@ import {
 import { format } from 'date-fns'
 
 interface TabNotasProps {
-    client: any
+    client: { id: string; notas?: string | null; notas_internas?: string | null; updated_at?: string | null }
 }
 
 export function TabNotas({ client }: TabNotasProps) {
@@ -212,7 +212,7 @@ export function TabNotas({ client }: TabNotasProps) {
             {/* Info de última atualização */}
             <div className="flex items-center justify-end gap-2 text-xs text-muted-foreground">
                 <Clock className="w-3 h-3" />
-                Última atualização: {format(new Date(client.updated_at), "dd/MM/yyyy 'às' HH:mm")}
+                Última atualização: {format(new Date(client.updated_at ?? 0), "dd/MM/yyyy 'às' HH:mm")}
             </div>
         </div>
     )

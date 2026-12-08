@@ -13,7 +13,7 @@ export interface FinanceTransaction {
     clientes?: { nome?: string | null } | null
 }
 
-/** A finance category (`categorias_financeiras`). */
+/** A finance category (`financeiro_categorias`). */
 export interface FinanceCategory {
     id: string
     nome: string

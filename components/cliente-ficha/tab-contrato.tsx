@@ -27,7 +27,7 @@ const STATUS_COLORS: Record<string, string> = {
 }
 
 interface TabContratoProps {
-    client: any
+    client: { id: string }
 }
 
 export function TabContrato({ client }: TabContratoProps) {

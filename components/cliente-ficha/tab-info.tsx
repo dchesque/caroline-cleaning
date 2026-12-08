@@ -61,7 +61,33 @@ const STATUS_LABELS: Record<string, { label: string; color: string }> = {
 }
 
 interface TabInfoProps {
-    client: any
+    client: {
+        id: string
+        status: string
+        created_at: string
+        telefone?: string | null
+        email?: string | null
+        endereco_completo?: string | null
+        endereco_linha?: string | null
+        endereco_linha2?: string | null
+        cidade?: string | null
+        estado?: string | null
+        zip_code?: string | null
+        origem?: string | null
+        data_aniversario?: string | null
+        tipo_residencia?: string | null
+        square_feet?: number | string | null
+        bedrooms?: number | string | null
+        bathrooms?: number | string | null
+        tem_pets?: boolean | null
+        pets_detalhes?: string | null
+        acesso_tipo?: string | null
+        acesso_codigo?: string | null
+        acesso_instrucoes?: string | null
+        tipo_servico_padrao?: string | null
+        frequencia?: string | null
+        dia_preferido?: string | null
+    }
 }
 
 export async function TabInfo({ client }: TabInfoProps) {
@@ -204,7 +230,7 @@ export async function TabInfo({ client }: TabInfoProps) {
                                 <Building className="w-5 h-5 mx-auto text-[#C48B7F] mb-1" />
                                 <p className="text-xs text-muted-foreground">Tipo</p>
                                 <p className="font-semibold text-sm">
-                                    {TIPO_RESIDENCIA_LABELS[client.tipo_residencia] || '-'}
+                                    {TIPO_RESIDENCIA_LABELS[client.tipo_residencia ?? ''] || '-'}
                                 </p>
                             </div>
                             <div className="text-center p-3 bg-gray-50 rounded-lg">
@@ -241,7 +267,7 @@ export async function TabInfo({ client }: TabInfoProps) {
                             <div className="flex items-center justify-between">
                                 <span className="text-sm text-muted-foreground">Tipo de Acesso</span>
                                 <Badge variant="outline">
-                                    {ACESSO_LABELS[client.acesso_tipo] || 'Não informado'}
+                                    {ACESSO_LABELS[client.acesso_tipo ?? ''] || 'Não informado'}
                                 </Badge>
                             </div>
                             {client.acesso_codigo && (
@@ -293,7 +319,7 @@ export async function TabInfo({ client }: TabInfoProps) {
                             <Calendar className="w-8 h-8 mx-auto mb-2 opacity-50" />
                             <p>Nenhuma recorrência configurada</p>
                             <p className="text-xs mt-1">
-                                Serviço padrão: {servicosMap[client.tipo_servico_padrao] || client.tipo_servico_padrao || '-'}
+                                Serviço padrão: {servicosMap[client.tipo_servico_padrao ?? ''] || client.tipo_servico_padrao || '-'}
                             </p>
                         </div>
                     ) : (
@@ -343,10 +369,10 @@ export async function TabInfo({ client }: TabInfoProps) {
                                             <div className="w-2 h-2 rounded-full bg-[#C48B7F]" />
                                             <div>
                                                 <p className="font-medium text-sm">
-                                                    {DIA_LABELS[client.dia_preferido] || client.dia_preferido || 'Não definido'}
+                                                    {DIA_LABELS[client.dia_preferido ?? ''] || client.dia_preferido || 'Não definido'}
                                                 </p>
                                                 <p className="text-xs text-muted-foreground">
-                                                    {servicosMap[client.tipo_servico_padrao] || client.tipo_servico_padrao}
+                                                    {servicosMap[client.tipo_servico_padrao ?? ''] || client.tipo_servico_padrao}
                                                 </p>
                                             </div>
                                         </div>

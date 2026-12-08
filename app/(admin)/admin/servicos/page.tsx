@@ -172,7 +172,8 @@ export default function ServicosPage() {
         } finally {
             setIsLoading(false)
         }
-    }, [supabase, common])
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- loads on mount only: a language switch must not refetch (it would discard unsaved edits / reset the view)
+    }, [supabase])
 
     useEffect(() => {
         fetchData()

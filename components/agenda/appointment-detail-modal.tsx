@@ -181,7 +181,7 @@ export function AppointmentDetailModal({
                                 {appointment.addons.map((addon: AgendaAddon, idx: number) => (
                                     <div key={idx} className="flex justify-between text-xs text-muted-foreground">
                                         <span>• {addon.nome} x{addon.quantidade}</span>
-                                        <span>+{formatCurrencyUSD(addon.preco * addon.quantidade)}</span>
+                                        <span>+{formatCurrencyUSD((addon.preco || addon.preco_unitario || 0) * (addon.quantidade || 1))}</span>
                                     </div>
                                 ))}
                             </div>

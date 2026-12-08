@@ -401,7 +401,7 @@ export function EditClientModal({ open, onOpenChange, clientId, onSuccess }: Edi
             onOpenChange(false)
         } catch (error) {
             console.error('Error updating client:', error)
-            toast.error(`Erro ao atualizar cliente: ${error instanceof Error ? error.message : String(error)}`)
+            toast.error(`Erro ao atualizar cliente: ${(error as { message?: string })?.message}`)
         } finally {
             setIsSaving(false)
         }

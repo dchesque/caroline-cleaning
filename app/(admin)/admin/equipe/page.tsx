@@ -356,7 +356,7 @@ export default function EquipePage() {
             setShowEquipeModal(false)
             fetchEquipesData()
         } catch (err) {
-            toast.error((err instanceof Error ? err.message : '') || 'Erro ao salvar equipe')
+            toast.error((err as { message?: string })?.message || 'Erro ao salvar equipe')
         } finally {
             setIsSaving(false)
         }
@@ -380,7 +380,7 @@ export default function EquipePage() {
             toast.success(equipe.ativo ? 'Equipe desativada' : 'Equipe ativada')
             fetchEquipesData()
         } catch (err) {
-            toast.error((err instanceof Error ? err.message : '') || 'Erro ao alterar status')
+            toast.error((err as { message?: string })?.message || 'Erro ao alterar status')
         }
     }
 
@@ -413,7 +413,7 @@ export default function EquipePage() {
             setShowManageMembrosModal(false)
             fetchEquipesData()
         } catch (err) {
-            toast.error((err instanceof Error ? err.message : '') || 'Erro ao salvar membros')
+            toast.error((err as { message?: string })?.message || 'Erro ao salvar membros')
             fetchEquipesData() // dialog stays open; show what is really stored
         } finally {
             setIsSaving(false)

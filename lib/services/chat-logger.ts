@@ -67,7 +67,7 @@ export interface SessionSummary {
   first_message_at: string
   last_message_at: string
   final_state: string
-  has_errors: boolean
+  has_errors?: boolean | null
   total_response_time_ms: number
 }
 
@@ -175,9 +175,17 @@ class ChatLoggerService {
       return query
     }
 
-    let logs: any[]
+    type LogRow = {
+      session_id: string
+      created_at: string
+      cliente_id?: string
+      errors?: unknown[] | null
+      response_time_ms?: number | null
+      state_after?: string | null
+    }
+    let logs: LogRow[]
     try {
-      logs = await fetchAll<any>((a, b) =>
+      logs = await fetchAll<LogRow>((a, b) =>
         buildQuery().order('created_at', { ascending: false }).order('id').range(a, b)
       )
     } catch (error) {
@@ -196,7 +204,7 @@ class ChatLoggerService {
       first_message_at: string
       last_message_at: string
       final_state: string
-      has_errors: boolean
+      has_errors?: boolean | null
       total_response_time_ms: number
     }>()
 

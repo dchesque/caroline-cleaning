@@ -68,7 +68,8 @@ export function CategoryManager() {
         } finally {
             setLoading(false)
         }
-    }, [supabase, categoriesT])
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- loads on mount only: a language switch must not refetch (it would discard unsaved edits / reset the view)
+    }, [supabase])
 
     useEffect(() => {
         fetchCategories()
