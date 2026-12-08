@@ -31,7 +31,6 @@ function makeDefaultContext(overrides: Partial<SessionContext> = {}): SessionCon
     appointments: null,
     booking_confirmed: false,
     booking_id: null,
-    canal_preferencia: null,
     retry_count: 0,
     last_error: null,
     pets_info: null,

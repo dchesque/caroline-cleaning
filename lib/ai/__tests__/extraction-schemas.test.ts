@@ -19,7 +19,6 @@ describe('EXTRACTION_SCHEMAS', () => {
     expect(val('service_type', { service_type: 'deep_cleaning' })).toEqual({ service_type: null })
     expect(val('time', { time: '2pm' })).toEqual({ time: null })
     expect(val('appointment_selection', { index: 0 })).toEqual({ index: null })
-    expect(val('preference', { canal: 'email' })).toEqual({ canal: null })
     expect(val('client_update', {})).toBe('FAIL')
     expect(val('client_update', { updates: 'nope' })).toBe('FAIL')
     expect(val('addons_selection', {})).toBe('FAIL')

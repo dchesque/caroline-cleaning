@@ -509,14 +509,6 @@ export function parseServiceType(text: string): ServiceType | null {
   return found.size === 1 ? [...found][0] : null
 }
 
-export function parseChannel(text: string): 'sms' | 'whatsapp' | null {
-  const t = norm(text)
-  const whatsapp = /\bwhats\s?app\b|\bwhats\b|\bwpp\b|\bzap\b/.test(t)
-  const sms = /\bsms\b|\btext(s|ing)?\b|\btexto\b/.test(t)
-  if (whatsapp === sms) return null
-  return whatsapp ? 'whatsapp' : 'sms'
-}
-
 /** '9:00' / '09:00' / '09:00:00' -> '09:00'; anything else (model output like '2pm') -> null. */
 export function normalizeClock(text: string | null | undefined): string | null {
   const m = /^(\d{1,2}):(\d{2})(?::\d{2})?$/.exec((text ?? '').trim())

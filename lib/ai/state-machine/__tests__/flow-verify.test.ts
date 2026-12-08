@@ -532,7 +532,7 @@ describe('engine guard', () => {
   it.each<CarolState>([
     'CANCEL_APPOINTMENT', 'CONFIRM_CANCEL', 'SHOW_APPOINTMENTS', 'SELECT_APPOINTMENT', 'CONFIRM_RESCHEDULE',
     'RETURNING_CUSTOMER', 'DETECT_INTENT', 'CONFIRM_ADDRESS', 'CONFIRM_SUMMARY', 'CREATE_BOOKING', 'CREATE_LEAD',
-    'UPDATE_CLIENT_INFO', 'SAVE_PET_INFO', 'SAVE_ALLERGY_INFO', 'NEW_CUSTOMER_NAME', 'NEW_CUSTOMER_ADDRESS', 'UPDATE_PREFERENCE',
+    'UPDATE_CLIENT_INFO', 'SAVE_PET_INFO', 'SAVE_ALLERGY_INFO', 'NEW_CUSTOMER_NAME', 'NEW_CUSTOMER_ADDRESS', 'COLLECT_PREFERENCE',
   ])('a forced %s state without verification goes to VERIFY_PHONE', async state => {
     const { services, llm, say, context } = parked(state, FORCED)
     llm.classifyIntent.mockResolvedValue('cancel')

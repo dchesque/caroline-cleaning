@@ -81,7 +81,7 @@ Which day works for you?`)
 
   it('done_booking', () => {
     expect(REPLIES.done_booking({ name: 'John Smith', date: '2026-12-14', time: '14:00' })).toBe(
-      "You're all set, John! Your cleaning is booked for Monday, December 14 at 2:00 PM. We'll send you a reminder before the visit.")
+      "You're all set, John! Your cleaning is booked for Monday, December 14 at 2:00 PM. We'll text you a reminder before the visit.")
   })
 
   it('time_not_available', () => {
@@ -159,7 +159,7 @@ const SAMPLE: { [K in ReplyKey]: Parameters<(typeof REPLIES)[K]>[0] } = {
     name: 'John Smith', phone: '7045551234', address: '123 Main St, Fort Mill, SC 29708',
     service: 'regular', date: '2026-12-14', time: '14:00', duration: 120,
   },
-  booking_correction: {}, booking_cancelled_by_user: {}, ask_preference: {}, ask_preference_again: {},
+  booking_correction: {}, booking_cancelled_by_user: {},
   done_booking: { name: 'John Smith', ...VISIT },
   no_upcoming_appointments: { name: 'John Smith' },
   show_appointments: { appointments: [{ ...VISIT, service: 'regular' }] },

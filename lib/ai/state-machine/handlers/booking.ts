@@ -1,11 +1,10 @@
 // lib/ai/state-machine/handlers/booking.ts
 
 import type { StateHandler, SessionContext, HandlerResult } from '../types'
-import { MAX_COLLECTION_RETRIES } from '../types'
 import type { CarolLLM } from '../../llm'
 import { getDurationForService } from '../validators'
 import {
-  MAX_DAYS_AHEAD, type DateProblem, dateProblem, mentionedWeekday, normalizeClock, parseChannel, parseClockTime, parseConfirmation, parseDate, parseDecline,
+  MAX_DAYS_AHEAD, type DateProblem, dateProblem, mentionedWeekday, normalizeClock, parseClockTime, parseConfirmation, parseDate, parseDecline,
   parseServiceType, parseTime, timeIsUnclear, validDate, weekdayOf,
 } from '../parsers'
 import { askAgain, readDate, readYesNo } from './ask-again'
@@ -542,13 +541,27 @@ export const handleConfirmSummary: StateHandler = async (message, context, servi
 }
 
 /**
+ * The visit is written: the customer reads that it is booked, in the same reply. Nothing sends a confirmation
+ * message, so none is promised. booking_id only guards the visit being booked: a later one is a new visit.
+ */
+async function bookingDone(context: SessionContext, llm: CarolLLM): Promise<HandlerResult> {
+  const { selected_date: date, selected_time: time } = context
+  return {
+    nextState: 'DONE',
+    // Booked, but the context lost what the reply shows: close without stating a date
+    response: date && time
+      ? await llm.generate('done_booking', { name: context.cliente_nome, date, time })
+      : await llm.generate('anything_else', {}),
+    contextUpdates: { booking_id: null },
+  }
+}
+
+/**
  * CREATE_BOOKING: The only step that writes the visit. Silent, reached in the same turn as the "yes" to the summary.
  */
 export const handleCreateBooking: StateHandler = async (message, context, services, llm) => {
   // Already booked in this conversation: never a second visit
-  if (context.booking_id) {
-    return { nextState: 'COLLECT_PREFERENCE', response: await llm.generate('ask_preference', {}) }
-  }
+  if (context.booking_id) return bookingDone(context, llm)
 
   // A message here means the last try failed half-way: it is not a "yes" to the summary, so show it again
   if (message) {
@@ -701,12 +714,12 @@ export const handleCreateBooking: StateHandler = async (message, context, servic
     })
   }
 
-  const askPreference = await llm.generate('ask_preference', {})
+  const done = await bookingDone(context, llm)
   return {
-    nextState: 'COLLECT_PREFERENCE',
-    response: [moved, askPreference].filter(Boolean).join('\n\n'),
+    ...done,
+    response: [moved, done.response].filter(Boolean).join('\n\n'),
     contextUpdates: {
-      booking_id: result.appointment_id,
+      ...done.contextUpdates,
       booking_confirmed: true,
       pending_conversion: pendingConversion,
       // Used once, whatever the result: it must never reach a later booking
@@ -717,75 +730,10 @@ export const handleCreateBooking: StateHandler = async (message, context, servic
 }
 
 /**
- * COLLECT_PREFERENCE: Extract SMS or WhatsApp preference from the user's response.
+ * COLLECT_PREFERENCE: no longer asked. Only a session parked there by the old "SMS or WhatsApp?" question gets
+ * here: its visit is booked (booking_id), so whatever it answers it reads that, never the question again.
  */
-export const handleCollectPreference: StateHandler = async (message, context, _services, llm) => {
-  const channel = parseChannel(message) ?? (await llm.extract('preference', message))?.canal ?? null
-
-  if (!channel) {
-    // The visit is booked: on the last try go on without a preference; a call-back offer would read as "not booked"
-    if ((context.retry_count || 0) + 1 >= MAX_COLLECTION_RETRIES) {
-      return { nextState: 'UPDATE_PREFERENCE', response: '', silent: true, contextUpdates: { retry_count: 0 } }
-    }
-    return askAgain(context, 'COLLECT_PREFERENCE', await llm.generate('ask_preference_again', {}))
-  }
-
-  return {
-    nextState: 'UPDATE_PREFERENCE',
-    response: '',
-    silent: true,
-    contextUpdates: {
-      canal_preferencia: channel,
-      retry_count: 0,
-    },
-  }
-}
-
-/**
- * UPDATE_PREFERENCE: Persist the communication preference and tell the customer they are booked. Silent handler.
- */
-export const handleUpdatePreference: StateHandler = async (_message, context, services, llm) => {
-  const { booking_id: bookingId, selected_date: date, selected_time: time } = context
-
-  // booking_error only when the booking that should exist does not
-  if (!bookingId) {
-    return {
-      nextState: 'ASK_DATE',
-      response: await llm.generate('booking_error', {}),
-      contextUpdates: { selected_date: null, selected_time: null, last_error: 'No booking at the preference step' },
-    }
-  }
-
-  if (context.cliente_id && context.canal_preferencia) {
-    try {
-      await services.updateLead(context.cliente_id, {
-        canal_preferencia: context.canal_preferencia,
-      })
-    } catch {
-      // Non-critical — preference not saved, but booking is confirmed
-    }
-  }
-
-  // Also update the appointment record so notification routing is correct
-  if (context.canal_preferencia) {
-    try {
-      await services.updateAppointmentPreference(bookingId, context.canal_preferencia)
-    } catch {
-      // Non-critical — booking is confirmed regardless
-    }
-  }
-
-  // The booking is done: booking_id only guards the visit still being confirmed, a later one is a new visit
-  const done = { booking_id: null }
-
-  // Booked, but the context lost what the confirmation shows (CREATE_BOOKING never leaves it so): close without stating a date
-  if (!date || !time) {
-    return { nextState: 'DONE', response: await llm.generate('anything_else', {}), contextUpdates: done }
-  }
-
-  return {
-    nextState: 'DONE',
-    response: await llm.generate('done_booking', { name: context.cliente_nome, date, time }),
-    contextUpdates: done,
-  }
-}
+export const handleBookingDone: StateHandler = async (_message, context, _services, llm) =>
+  context.booking_id
+    ? bookingDone(context, llm)
+    : { nextState: 'DETECT_INTENT', response: await llm.generate('anything_else', {}) }

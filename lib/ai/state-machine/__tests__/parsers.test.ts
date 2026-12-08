@@ -1,6 +1,6 @@
 import {
   parseYesNo, parseDate, mentionedWeekday, validDate, parseTime, parseIndex,
-  parseServiceType, parseChannel, parseClockTime, normalizeClock, dateProblem, parseDecline, timeIsUnclear, isNegated,
+  parseServiceType, parseClockTime, normalizeClock, dateProblem, parseDecline, timeIsUnclear, isNegated,
   parseConfirmation, type ConfirmationKind,
 } from '../parsers'
 
@@ -90,7 +90,7 @@ describe('parseTime / parseIndex', () => {
   })
 })
 
-describe('parseServiceType / parseChannel', () => {
+describe('parseServiceType', () => {
   it('service', () => {
     expect(parseServiceType('I need a deep clean before guests')).toBe('deep')
     expect(parseServiceType('moving out next week')).toBe('move_in_out')
@@ -100,11 +100,6 @@ describe('parseServiceType / parseChannel', () => {
     expect(parseServiceType('regular visit')).toBe('regular')
     expect(parseServiceType('deep or regular')).toBeNull()
     expect(parseServiceType('hello')).toBeNull()
-  })
-  it('channel', () => {
-    expect(parseChannel('WhatsApp please')).toBe('whatsapp')
-    expect(parseChannel('text me')).toBe('sms')
-    expect(parseChannel('sms or whatsapp')).toBeNull()
   })
 })
 

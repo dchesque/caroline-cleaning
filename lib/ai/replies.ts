@@ -173,11 +173,9 @@ export const REPLIES = {
     "No problem, let's pick a new date. What day works for you?",
   booking_cancelled_by_user: (_: NoData) =>
     "No problem, I won't book it. Would you like to pick another date, or is there anything else I can help with?",
-  ask_preference: (_: NoData) =>
-    'Would you like your confirmation by SMS or WhatsApp?',
-  ask_preference_again: (_: NoData) => "Sorry, I didn't get that. SMS or WhatsApp?",
+  // Said in the same reply that books. The only message that follows is the reminder text (the reminders cron)
   done_booking: (d: Named & Visit) =>
-    `You're all set${comma(d.name)}! Your cleaning is booked for ${formatDateLong(d.date)} at ${formatTime12(d.time)}. We'll send you a reminder before the visit.`,
+    `You're all set${comma(d.name)}! Your cleaning is booked for ${formatDateLong(d.date)} at ${formatTime12(d.time)}. We'll text you a reminder before the visit.`,
 
   // ── Cancel and reschedule ──
   no_upcoming_appointments: (d: Named) =>

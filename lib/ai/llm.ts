@@ -35,7 +35,6 @@ export type ExtractionType =
   | 'date'
   | 'time'
   | 'service_type'
-  | 'preference'
   | 'appointment_selection'
   | 'callback_time'
   | 'client_update'
@@ -58,7 +57,6 @@ export const EXTRACTION_SCHEMAS = {
   date: z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullish().catch(null) }),
   time: z.object({ time: hhmm }),
   service_type: z.object({ service_type: serviceType }),
-  preference: z.object({ canal: z.enum(['sms', 'whatsapp']).nullish().catch(null) }),
   appointment_selection: z.object({ index: z.number().int().min(1).nullish().catch(null) }),
   callback_time: z.object({ time: hhmm }),
   client_update: z.object({
@@ -124,9 +122,6 @@ function getExtractionPrompt(type: ExtractionType, extraContext?: ExtractionCont
 
     case 'service_type':
       return `${base} Extract the cleaning service type. Options: "regular" (recurring/weekly/biweekly), "deep" (deep clean/spring clean), "move_in_out" (move in/move out), "post_construction" (after construction/renovation), "office", "visit" (first visit/evaluation). Return {"service_type": "type"} or {"service_type": null}.`
-
-    case 'preference':
-      return `${base} Detect if the user prefers SMS or WhatsApp for communication. Return {"canal": "sms"}, {"canal": "whatsapp"}, or {"canal": null} if unclear.`
 
     case 'appointment_selection': {
       const appointments = extraContext?.appointments

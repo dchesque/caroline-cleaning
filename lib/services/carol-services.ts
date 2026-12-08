@@ -251,7 +251,6 @@ export interface SessionContext {
     appointments: SessionAppointment[] | null
     booking_confirmed: boolean
     booking_id: string | null
-    canal_preferencia: 'sms' | 'whatsapp' | null
     retry_count: number
     last_error: string | null
     pets_info: string | null
@@ -1077,13 +1076,6 @@ export class CarolServices {
         return { status: 'confirmed', appointment_id: appointmentId }
     }
 
-    async updateAppointmentPreference(appointmentId: string, canal: 'sms' | 'whatsapp'): Promise<void> {
-        await this.supabase
-            .from('agendamentos')
-            .update({ canal_preferencia: canal })
-            .eq('id', appointmentId)
-    }
-
     async scheduleCallback(params: CallbackParams, sessionId?: string): Promise<CallbackResult> {
         logger.info('scheduleCallback', { clientId: params.client_id ?? null, sessionId: sessionId ?? null })
 
@@ -1196,7 +1188,6 @@ export class CarolServices {
             appointments: null,
             booking_confirmed: false,
             booking_id: null,
-            canal_preferencia: null,
             retry_count: 0,
             last_error: null,
             pets_info: null,

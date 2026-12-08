@@ -35,7 +35,6 @@ export function makeContext(overrides: Partial<SessionContext> = {}): SessionCon
     appointments: null,
     booking_confirmed: false,
     booking_id: null,
-    canal_preferencia: null,
     retry_count: 0,
     last_error: null,
     pets_info: null,
@@ -83,7 +82,6 @@ export function buildMockServices(initial: SessionContext = makeContext()): jest
     createAppointment: jest.fn(),
     cancelAppointment: jest.fn(),
     confirmAppointment: jest.fn(),
-    updateAppointmentPreference: jest.fn(),
     scheduleCallback: jest.fn(),
   } as unknown as jest.Mocked<CarolServices>
 }

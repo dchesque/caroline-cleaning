@@ -6,12 +6,12 @@
 //     → (EXPLAIN_FIRST_VISIT) → NEW_CUSTOMER_ADDRESS → (CHECK_ZIP → CREATE_LEAD) → ASK_SERVICE_TYPE
 //     → (ASK_ADDONS → ASK_DATE) → COLLECT_DATE → (CHECK_AVAILABILITY) → COLLECT_TIME
 //     → (CONFIRM_SUMMARY) shows the summary — NOTHING IS WRITTEN
-//     → "yes" → (CREATE_BOOKING) writes the visit → COLLECT_PREFERENCE → (UPDATE_PREFERENCE) → DONE
+//     → "yes" → (CREATE_BOOKING) writes the visit and says so → DONE
 
 import { REPLIES } from '@/lib/ai/replies'
 import { fireServerConversion } from '@/lib/tracking/server'
 import { notifyAdmins } from '@/lib/services/evolutionService'
-import { handleCreateBooking, handleConfirmSummary, handleUpdatePreference } from '../handlers/booking'
+import { handleBookingDone, handleCreateBooking, handleConfirmSummary } from '../handlers/booking'
 import { handleCreateLead } from '../handlers/customer'
 import { buildMockLlm, buildMockServices, confirmPhoneWithCode, makeContext, startConversation } from './helpers'
 
@@ -118,21 +118,16 @@ describe('new customer books a visit', () => {
     expect(conversion).toHaveBeenCalledWith(expect.objectContaining({
       eventName: 'Schedule', customData: expect.objectContaining({ order_id: 'appt-001' }),
     }))
-    expect(reply).toBe(REPLIES.ask_preference({}))
-    expect(context()).toMatchObject({ state: 'COLLECT_PREFERENCE', booking_id: 'appt-001' })
+    // The same reply that follows the yes says it is booked: no question about a confirmation nothing sends
+    expect(reply).toBe("You're all set, John! Your cleaning is booked for Monday, December 14 at 2:00 PM. We'll text you a reminder before the visit.")
+    expect(reply).not.toMatch(/confirmation|WhatsApp|SMS/i)
+    expect(context()).toMatchObject({ state: 'DONE', booking_id: null, booking_confirmed: true })
     expect(alert).toHaveBeenCalledTimes(1)
     expect(alert).toHaveBeenCalledWith('newAppointment', expect.objectContaining({
       name: 'John Smith', phone: '7045551234', service: 'regular', date: '2026-12-14', time: '14:00', address: ADDRESS,
     }))
 
-    reply = await say('whatsapp')
-    expect(reply).toBe("You're all set, John! Your cleaning is booked for Monday, December 14 at 2:00 PM. We'll send you a reminder before the visit.")
-    expect(services.updateLead).toHaveBeenCalledWith('client-001', { canal_preferencia: 'whatsapp' })
-    expect(services.updateAppointmentPreference).toHaveBeenCalledWith('appt-001', 'whatsapp')
-    expect(context().state).toBe('DONE')
-    expect(services.createAppointment).toHaveBeenCalledTimes(1)
-    expect(conversion).toHaveBeenCalledTimes(1)
-    expect(alert).toHaveBeenCalledTimes(1) // one alert per visit: the preference step sends none
+    expect(services.updateLead).not.toHaveBeenCalled() // no contact preference is asked or stored
     expect(services.cancelAppointment).not.toHaveBeenCalled()
     expect(llm.classifyIntent).not.toHaveBeenCalled() // every yes/no here was read by code
   })
@@ -194,10 +189,10 @@ describe('new customer books a visit', () => {
 
     expect(await say('4pm')).toContain('• Time: 4:00 PM')
     expect(services.createAppointment).toHaveBeenCalledTimes(1)
-    expect(await say('yes')).toBe(REPLIES.ask_preference({}))
+    expect(await say('yes')).toBe(REPLIES.done_booking({ name: 'John Smith', date: '2026-12-14', time: '16:00' }))
     expect(services.createAppointment).toHaveBeenCalledTimes(2)
     expect(services.createAppointment).toHaveBeenLastCalledWith(expect.objectContaining({ date: '2026-12-14', time: '16:00' }))
-    expect(context().booking_id).toBe('appt-001')
+    expect(context()).toMatchObject({ state: 'DONE', booking_confirmed: true })
   })
 
   it('conflict with nothing left that day: offers other days', async () => {
@@ -228,11 +223,11 @@ describe('new customer books a visit', () => {
     await toSummary(say)
     await say('yes')
 
-    expect(await say('yes')).toBe(REPLIES.ask_preference_again({}))
+    expect(await say('yes')).toBe(REPLIES.goodbye({ name: 'John Smith' }))
     expect(services.createAppointment).toHaveBeenCalledTimes(1)
     expect(conversion.mock.calls.filter(([c]) => c.eventName === 'Schedule')).toHaveLength(1)
     expect(alert.mock.calls.filter(([event]) => event === 'newAppointment')).toHaveLength(1)
-    expect(context()).toMatchObject({ state: 'COLLECT_PREFERENCE', booking_id: 'appt-001' })
+    expect(context().state).toBe('DONE')
   })
 
   it('status limit: offers a call back and books nothing', async () => {
@@ -257,18 +252,18 @@ describe('new customer books a visit', () => {
     expect(conversion).not.toHaveBeenCalledWith(expect.objectContaining({ eventName: 'Schedule' }))
   })
 
-  it('the third missed preference still ends with the booked confirmation', async () => {
-    const { services, say, context } = setup()
-    await toSummary(say)
-    await say('yes')
+  // A chat that was at "SMS or WhatsApp?" when the question was removed: its visit is already written
+  it('a session parked at the old contact-preference question reads that it is booked, whatever it answers', async () => {
+    const services = buildMockServices(makeContext({
+      state: 'COLLECT_PREFERENCE', cliente_id: 'c1', cliente_nome: 'John Smith', cliente_telefone: '7045551234', cliente_endereco: ADDRESS,
+      service_type: 'regular', selected_date: '2026-12-14', selected_time: '14:00', booking_id: 'appt-001', booking_confirmed: true,
+    }))
+    const { say, context } = startConversation(services, buildMockLlm(), 'parked-preference')
 
-    expect(await say('hmm')).toBe(REPLIES.ask_preference_again({}))
-    expect(await say('not sure')).toBe(REPLIES.ask_preference_again({}))
-    expect(await say('whatever')).toBe(REPLIES.done_booking({ name: 'John Smith', date: '2026-12-14', time: '14:00' }))
-    expect(context().state).toBe('DONE')
-    expect(services.updateLead).not.toHaveBeenCalled() // no preference was given
-    expect(services.updateAppointmentPreference).not.toHaveBeenCalled()
-    expect(services.createAppointment).toHaveBeenCalledTimes(1)
+    expect(await say('whatsapp')).toBe(REPLIES.done_booking({ name: 'John Smith', date: '2026-12-14', time: '14:00' }))
+    expect(context()).toMatchObject({ state: 'DONE', booking_id: null })
+    expect(services.createAppointment).not.toHaveBeenCalled()
+    expect(services.updateLead).not.toHaveBeenCalled()
   })
 
   it('the customer IP goes with the booking (for the per-IP limit)', async () => {
@@ -360,14 +355,14 @@ describe('booking handlers: guards', () => {
     const r = await handleCreateBooking('', booked({ booking_id: 'appt-001' }), services, buildMockLlm())
     expect(services.createAppointment).not.toHaveBeenCalled()
     expect(conversion).not.toHaveBeenCalled()
-    expect(r).toMatchObject({ nextState: 'COLLECT_PREFERENCE', response: REPLIES.ask_preference({}) })
+    expect(r).toMatchObject({ nextState: 'DONE', response: REPLIES.done_booking({ name: 'John Smith', date: '2026-12-14', time: '14:00' }), contextUpdates: { booking_id: null } })
   })
 
   it('a visit that was already there (the same request again) is not a new visit: the owners are not told twice', async () => {
     const services = buildMockServices()
     services.createAppointment.mockResolvedValue({ status: 'created', appointment_id: 'appt-001', already_booked: true })
     const r = await handleCreateBooking('', booked(), services, buildMockLlm())
-    expect(r.contextUpdates).toMatchObject({ booking_id: 'appt-001', booking_confirmed: true })
+    expect(r).toMatchObject({ nextState: 'DONE', contextUpdates: { booking_confirmed: true } })
     expect(alert).not.toHaveBeenCalled()
   })
 
@@ -394,8 +389,8 @@ describe('booking handlers: guards', () => {
     services.createAppointment.mockResolvedValue({ status: 'created', appointment_id: 'appt-001' })
     conversion.mockImplementationOnce(() => { throw new Error('tracking down') })
     const r = await handleCreateBooking('', booked(), services, buildMockLlm())
-    expect(r).toMatchObject({ nextState: 'COLLECT_PREFERENCE', response: REPLIES.ask_preference({}) })
-    expect(r.contextUpdates).toMatchObject({ booking_id: 'appt-001', pending_conversion: null })
+    expect(r).toMatchObject({ nextState: 'DONE', response: REPLIES.done_booking({ name: 'John Smith', date: '2026-12-14', time: '14:00' }) })
+    expect(r.contextUpdates).toMatchObject({ booking_confirmed: true, pending_conversion: null })
   })
 
   it('missing_address from the service goes to the address step with its question', async () => {
@@ -421,15 +416,9 @@ describe('booking handlers: guards', () => {
     }
   })
 
-  it('UPDATE_PREFERENCE: booking_error only when the booking that should exist does not', async () => {
-    const services = buildMockServices()
-    const none = await handleUpdatePreference('', booked({ canal_preferencia: 'sms' }), services, buildMockLlm())
-    expect(none).toMatchObject({ nextState: 'ASK_DATE', response: REPLIES.booking_error({}) })
-    expect(services.updateAppointmentPreference).not.toHaveBeenCalled()
-
-    const done = await handleUpdatePreference('', booked({ booking_id: 'appt-001', canal_preferencia: 'sms' }), services, buildMockLlm())
-    expect(done).toMatchObject({ nextState: 'DONE', response: REPLIES.done_booking({ name: 'John Smith', date: '2026-12-14', time: '14:00' }) })
-    expect(services.updateAppointmentPreference).toHaveBeenCalledWith('appt-001', 'sms')
+  it('the parked contact-preference step never says "booked" without a booking', async () => {
+    const none = await handleBookingDone('sms', booked(), buildMockServices(), buildMockLlm())
+    expect(none).toMatchObject({ nextState: 'DETECT_INTENT', response: REPLIES.anything_else({}) })
   })
 
   // The summary can wait for hours or days before the "yes": the date is checked again, before anything is written
@@ -512,9 +501,10 @@ describe('booking handlers: guards', () => {
       const { say, context } = startConversation(services, buildMockLlm(), 'stale-yes')
 
       await say('2pm')
-      expect(await say('yes')).toBe(REPLIES.ask_preference({}))
+      expect(await say('yes')).toBe(REPLIES.done_booking({ name: 'John Smith', date: '2026-12-14', time: '14:00' }))
       expect(services.createAppointment).toHaveBeenCalledTimes(1)
-      expect(context().booking_id).toBe('appt-002')
+      expect(services.createAppointment).toHaveBeenCalledWith(expect.objectContaining({ time: '14:00' }))
+      expect(context()).toMatchObject({ state: 'DONE', booking_id: null })
     })
   })
 })
@@ -561,11 +551,11 @@ describe('returning customer whose address is not on file (or is wrong)', () => 
     expect(services.updateLead).toHaveBeenCalledTimes(1)
     expect(services.updateLead).toHaveBeenCalledWith('client-777', { endereco_completo: NEW_ADDRESS, zip_code: '28202' })
     expect(services.createAppointment).not.toHaveBeenCalled()
-    expect(await say('yes')).toBe(REPLIES.ask_preference({}))
+    expect(await say('yes')).toBe(REPLIES.done_booking({ name: 'Ann Lee', date: '2026-12-14', time: '14:00' }))
     expect(services.createAppointment).toHaveBeenCalledTimes(1)
     expect(services.createAppointment).toHaveBeenCalledWith(expect.objectContaining({ client_id: 'client-777', date: '2026-12-14', time: '14:00' }))
     expect(services.updateLead).toHaveBeenCalledTimes(1)
-    expect(context()).toMatchObject({ state: 'COLLECT_PREFERENCE', booking_id: 'appt-001' })
+    expect(context()).toMatchObject({ state: 'DONE', booking_confirmed: true })
   })
 
   it('a wrong address corrected at "is this still your address?" is saved too', async () => {

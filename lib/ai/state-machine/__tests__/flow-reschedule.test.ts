@@ -3,7 +3,7 @@
 //
 //   DETECT_INTENT → (SHOW_APPOINTMENTS) the list → SELECT_APPOINTMENT → (CONFIRM_RESCHEDULE) the question
 //     → "yes" → remembers the old visit, CANCELS NOTHING → ASK_DATE → … → CONFIRM_SUMMARY
-//     → "yes" → (CREATE_BOOKING) writes the new visit, and only then cancels the old one → COLLECT_PREFERENCE → DONE
+//     → "yes" → (CREATE_BOOKING) writes the new visit, and only then cancels the old one, and says so → DONE
 
 import { REPLIES } from '@/lib/ai/replies'
 import { logger } from '@/lib/logger'
@@ -33,6 +33,7 @@ const LIST =
 Which one? (reply with the number)`
 const MOVED = 'Done — I moved your visit from Monday, December 14 at 2:00 PM to Wednesday, December 16 at 10:00 AM.'
 const NEW_VISIT = { date: '2026-12-16', time: '10:00' }
+const BOOKED = REPLIES.done_booking({ name: 'Jane Doe', ...NEW_VISIT })
 
 const customer = (o: Partial<SessionContext> = {}) => makeContext({
   state: 'DETECT_INTENT', is_returning: true, phone_verified: true, cliente_id: 'client-001', cliente_nome: 'Jane Doe', cliente_telefone: '7045559876',
@@ -84,7 +85,7 @@ describe('returning customer reschedules a visit', () => {
     expect(services.createAppointment).not.toHaveBeenCalled()
     expect(services.cancelAppointment).not.toHaveBeenCalled()
 
-    expect(await say('yes')).toBe(`${MOVED}\n\n${REPLIES.ask_preference({})}`)
+    expect(await say('yes')).toBe(`${MOVED}\n\n${BOOKED}`)
     expect(services.createAppointment).toHaveBeenCalledTimes(1)
     // The old visit is named so it does not count against the limit of 3 future visits
     expect(services.createAppointment).toHaveBeenCalledWith(expect.objectContaining({
@@ -93,17 +94,13 @@ describe('returning customer reschedules a visit', () => {
     expect(services.cancelAppointment).toHaveBeenCalledTimes(1)
     expect(services.cancelAppointment).toHaveBeenCalledWith('appt-1', 'client-001', 'Rescheduled via chat')
     expect(services.createAppointment.mock.invocationCallOrder[0]).toBeLessThan(services.cancelAppointment.mock.invocationCallOrder[0])
-    expect(context()).toMatchObject({ state: 'COLLECT_PREFERENCE', booking_id: 'appt-new', reschedule_from_id: null })
+    expect(context()).toMatchObject({ state: 'DONE', booking_id: null, reschedule_from_id: null })
     expect(logger.error).not.toHaveBeenCalled()
     // One alert for the move (not "new visit" plus "cancelled"), with the old and the new day and time
     expect(notifyAdmins).toHaveBeenCalledTimes(1)
     expect(notifyAdmins).toHaveBeenCalledWith('appointmentRescheduled', expect.objectContaining({
       name: 'Jane Doe', phone: '7045559876', service: 'regular', old_date: '2026-12-14', old_time: '14:00', ...NEW_VISIT,
     }))
-
-    expect(await say('sms')).toBe(REPLIES.done_booking({ name: 'Jane Doe', ...NEW_VISIT }))
-    expect(services.cancelAppointment).toHaveBeenCalledTimes(1)
-    expect(services.createAppointment).toHaveBeenCalledTimes(1)
   })
 
   it('the moved visit keeps its length and its add-ons: times are searched and the visit is written with them', async () => {
@@ -191,10 +188,9 @@ describe('returning customer reschedules a visit', () => {
     await say('regular cleaning')
     await say('december 16')
     await say('10am')
-    expect(await say('yes')).toBe(REPLIES.ask_preference({})) // a plain booking: nothing "moved"
+    expect(await say('yes')).toBe(BOOKED) // a plain booking: nothing "moved"
     expect(services.createAppointment).toHaveBeenCalledTimes(1)
     expect(services.createAppointment.mock.calls[0][0].reschedule_from_id ?? null).toBeNull()
-    await say('sms')
     expect(context().state).toBe('DONE')
     expect(services.cancelAppointment).not.toHaveBeenCalled()
   })
@@ -237,11 +233,11 @@ describe('returning customer reschedules a visit', () => {
     const reply = await say('yes')
     expect(reply).toBe(
       "Your new visit is booked for Wednesday, December 16 at 10:00 AM. I couldn't remove your earlier visit, so our team will take care of that.\n\n" +
-      REPLIES.ask_preference({}))
+      BOOKED)
     expect(reply).not.toContain('moved')
     expect(services.createAppointment).toHaveBeenCalledTimes(1)
     expect(services.cancelAppointment).toHaveBeenCalledTimes(1) // tried once: the id is not kept for a second try
-    expect(context()).toMatchObject({ state: 'COLLECT_PREFERENCE', booking_id: 'appt-new', reschedule_from_id: null })
+    expect(context()).toMatchObject({ state: 'DONE', booking_id: null, reschedule_from_id: null })
     // One line, with the two ids and the status only
     expect(logger.error).toHaveBeenCalledTimes(1)
     expect((logger.error as jest.Mock).mock.calls[0][1]).toEqual({ appointmentId: 'appt-new', rescheduleFromId: 'appt-1', status })
@@ -274,8 +270,8 @@ describe('CREATE_BOOKING on a reschedule: guards', () => {
     const r = await handleCreateBooking('', atYes({ reschedule_from_id: 'not-mine' }), services, buildMockLlm())
 
     expect(services.cancelAppointment).not.toHaveBeenCalled()
-    expect(r.response).toBe(`${REPLIES.reschedule_old_kept(NEW_VISIT)}\n\n${REPLIES.ask_preference({})}`)
-    expect(r.contextUpdates).toMatchObject({ booking_id: 'appt-new', reschedule_from_id: null })
+    expect(r.response).toBe(`${REPLIES.reschedule_old_kept(NEW_VISIT)}\n\n${BOOKED}`)
+    expect(r.contextUpdates).toMatchObject({ booking_id: null, reschedule_from_id: null })
     expect(notifyAdmins).toHaveBeenCalledWith('rescheduleOldVisitKept', { new_id: 'appt-new', old_id: 'not-mine' })
   })
 
@@ -285,8 +281,8 @@ describe('CREATE_BOOKING on a reschedule: guards', () => {
     const r = await handleCreateBooking('', atYes(), services, buildMockLlm())
 
     expect(services.cancelAppointment).not.toHaveBeenCalled()
-    expect(r).toMatchObject({ nextState: 'COLLECT_PREFERENCE', response: REPLIES.ask_preference({}) })
-    expect(r.contextUpdates).toMatchObject({ booking_id: 'appt-1', reschedule_from_id: null })
+    expect(r).toMatchObject({ nextState: 'DONE', response: BOOKED })
+    expect(r.contextUpdates).toMatchObject({ booking_id: null, reschedule_from_id: null })
     expect(notifyAdmins).not.toHaveBeenCalled() // nothing was written and nothing moved
   })
 
@@ -296,6 +292,6 @@ describe('CREATE_BOOKING on a reschedule: guards', () => {
     const r = await handleCreateBooking('', atYes({ reschedule_from_id: null }), services, buildMockLlm())
 
     expect(services.cancelAppointment).not.toHaveBeenCalled()
-    expect(r.response).toBe(REPLIES.ask_preference({}))
+    expect(r.response).toBe(BOOKED)
   })
 })
