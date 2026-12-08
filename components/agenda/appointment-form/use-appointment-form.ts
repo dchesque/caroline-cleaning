@@ -7,6 +7,7 @@ import { parseCurrency, phoneSearchTerm } from '@/lib/formatters'
 import { ServicoTipo, Addon, AddonSelecionado, AppointmentFormData } from '../types'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
 import { runRecurrencesNow } from '@/lib/actions/recurrences'
+import { readRecurrenceActivation, type InactiveRecurrence, type RecurrenceActivation } from '@/lib/recurrence-form'
 
 interface UseAppointmentFormProps {
     open: boolean
@@ -302,6 +303,10 @@ export function useAppointmentForm({
         setIsSaving(true)
 
         try {
+            // An old inactive recurrence of the customer is turned back on instead of inserting a second row beside its
+            // future visits (recurrenceActivation: the rule shared with the contract page and the edit-client modal).
+            let inactive: InactiveRecurrence | null = null
+            let activation: RecurrenceActivation = 'insert'
             if (startsRecurrence) {
                 // One active recurrence per customer: a second one would double the series. Read before anything is written.
                 const { data: active, error: activeError } = await supabase
@@ -315,6 +320,10 @@ export function useAppointmentForm({
                     toast.error(agendaT.recurrenceExists)
                     return
                 }
+                const reusable = await readRecurrenceActivation(supabase, selectedClient.id)
+                if (reusable.error) throw reusable.error
+                inactive = reusable.row
+                activation = reusable.plan
             }
 
             const horarioFim = calculateEndTime(formData.horario_inicio, duracaoTotal)
@@ -363,8 +372,13 @@ export function useAppointmentForm({
                             .from('agendamentos').delete().eq('id', newApp.id).select('id')
                         let delRecErr: unknown = null
                         if (recurrenceId) {
-                            const { data: delRec, error } = await supabase
-                                .from('recorrencias').delete().eq('id', recurrenceId).select('id')
+                            // A row made by this save is removed; a reused one goes back to inactive with the dates it had
+                            // (its other columns are rewritten by whatever turns it on next).
+                            const { data: delRec, error } = inactive
+                                ? await supabase.from('recorrencias')
+                                    .update({ ativo: false, data_inicio: inactive.data_inicio, ultimo_agendamento: inactive.ultimo_agendamento })
+                                    .eq('id', recurrenceId).select('id')
+                                : await supabase.from('recorrencias').delete().eq('id', recurrenceId).select('id')
                             delRecErr = error ?? (delRec?.length ? null : new Error('recorrencia not removed'))
                         }
                         if (delAppErr || !delApp?.length || delRecErr) {
@@ -378,26 +392,46 @@ export function useAppointmentForm({
                     const dayNames = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday']
                     const diaPreferido = dayNames[dateObj.getUTCDay()]
 
-                    const { data: recurrence, error: recError } = await supabase
-                        .from('recorrencias')
-                        .insert([{
-                            cliente_id: selectedClient.id,
-                            frequencia: formData.frequencia,
-                            dia_preferido: diaPreferido,
-                            horario: formData.horario_inicio,
-                            tipo_servico: formData.tipo,
-                            duracao_minutos: duracaoTotal,
-                            valor: calculatedValues.valorBase || null,
-                            data_inicio: formData.data,
-                            ultimo_agendamento: formData.data, // Já geramos o de hoje acima
-                            ativo: true
-                        }])
-                        .select()
-                        .single()
+                    const columns = {
+                        frequencia: formData.frequencia,
+                        dia_preferido: diaPreferido,
+                        horario: formData.horario_inicio,
+                        tipo_servico: formData.tipo,
+                        duracao_minutos: duracaoTotal,
+                        valor: calculatedValues.valorBase || null,
+                        ativo: true
+                    }
+                    // The series starts after the visit booked above: the generator creates nothing up to ultimo_agendamento.
+                    const startsHere = { data_inicio: formData.data, ultimo_agendamento: formData.data }
+                    // A reused row that still has visits ahead keeps its data_inicio, and its ultimo_agendamento unless
+                    // the visit booked now is later. With none ahead it starts over at this visit, exactly as a new row.
+                    const reuseDates = activation === 'reuse_reset'
+                        ? startsHere
+                        : (inactive?.ultimo_agendamento ?? '') >= formData.data ? {} : { ultimo_agendamento: formData.data }
+                    const { data: recurrence, error: recError } = inactive
+                        ? await supabase
+                            .from('recorrencias')
+                            .update({
+                                ...columns,
+                                // the old row's weekdays, per-day services and add-ons would otherwise outlive this form's single weekday
+                                dias_semana: [diaPreferido],
+                                servicos_por_dia: [],
+                                addons_selecionados: [],
+                                ...reuseDates,
+                            })
+                            .eq('id', inactive.id)
+                            .select()
+                            .single()
+                        : await supabase
+                            .from('recorrencias')
+                            .insert([{ cliente_id: selectedClient.id, ...columns, ...startsHere }])
+                            .select()
+                            .single()
 
                     if (recError || !recurrence) {
-                        await undo()
-                        throw recError ?? new Error('recorrencias insert returned no row')
+                        // a reused row may have been written even though no row came back: put it back as it was
+                        await undo(inactive?.id)
+                        throw recError ?? new Error('recorrencias write returned no row')
                     }
 
                     // Associa a recorrência ao agendamento base
@@ -412,7 +446,8 @@ export function useAppointmentForm({
                     }
 
                     // Saved already: a failure here only delays the visits to the nightly job.
-                    const generated = await runRecurrencesNow()
+                    // The call itself can reject (network drop, tab older than the last deploy): same warning, never "not saved".
+                    const generated = await runRecurrencesNow().catch(() => ({ error: 'unreachable' }))
                     if ('error' in generated) toast.warning(agendaT.recurrenceVisitsDeferred)
                 }
 

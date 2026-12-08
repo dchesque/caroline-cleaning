@@ -1,3 +1,4 @@
+import type { PostgrestError, SupabaseClient } from '@supabase/supabase-js'
 import { parseCurrency } from '@/lib/formatters'
 import { todayNY } from '@/lib/utils'
 
@@ -97,4 +98,58 @@ export function recurrenceChange(stored: RecurrenceForm | null, form: Recurrence
   if (daysKey(stored.diasServicos) !== daysKey(form.diasServicos)) Object.assign(out, dayColumns)
   if (JSON.stringify(stored.addonsSelecionados) !== JSON.stringify(form.addonsSelecionados)) out.addons_selecionados = form.addonsSelecionados
   return Object.keys(out).length > 0 ? out : null
+}
+
+/** How a recurrence is turned ON for a customer who has no ACTIVE one. */
+export type RecurrenceActivation = 'insert' | 'reuse' | 'reuse_reset'
+
+/**
+ * One rule for every screen that turns a recurrence on (contract page, Agenda form, edit-client modal):
+ * - the customer has no inactive row: 'insert' a new one;
+ * - the newest inactive row still has a visit ahead: 'reuse' it (update, `ativo: true`) and keep its `data_inicio` and
+ *   `ultimo_agendamento`, so nothing is generated a second time beside the visits it already has;
+ * - it has no visit ahead: 'reuse_reset', the same update with `ultimo_agendamento` cleared, or the generator would
+ *   create nothing until the old value is reached (up to 60 days).
+ * A second row is never inserted beside an old one: its future visits would double the series and the reminders.
+ */
+export function recurrenceActivation(inactiveId: string | null | undefined, hasFutureVisit: boolean): RecurrenceActivation {
+  if (!inactiveId) return 'insert'
+  return hasFutureVisit ? 'reuse' : 'reuse_reset'
+}
+
+export interface InactiveRecurrence {
+  id: string
+  data_inicio: string
+  ultimo_agendamento: string | null
+}
+
+/**
+ * The two reads behind `recurrenceActivation`: the customer's newest inactive recurrence and whether it has a visit
+ * after today (New York) that is not cancelled. A failed read comes back as `error`, never as "no row".
+ */
+export async function readRecurrenceActivation(
+  supabase: SupabaseClient,
+  clienteId: string,
+  today: string = todayNY(),
+): Promise<{ error: PostgrestError } | { error: null; plan: RecurrenceActivation; row: InactiveRecurrence | null }> {
+  const { data: rows, error } = await supabase
+    .from('recorrencias')
+    .select('id, data_inicio, ultimo_agendamento')
+    .eq('cliente_id', clienteId)
+    .eq('ativo', false)
+    .order('created_at', { ascending: false })
+    .limit(1)
+  if (error) return { error }
+  const row = (rows?.[0] ?? null) as InactiveRecurrence | null
+  if (!row) return { error: null, plan: 'insert', row: null }
+
+  const { data: ahead, error: aheadError } = await supabase
+    .from('agendamentos')
+    .select('id')
+    .eq('recorrencia_id', row.id)
+    .gt('data', today)
+    .neq('status', 'cancelado')
+    .limit(1)
+  if (aheadError) return { error: aheadError }
+  return { error: null, plan: recurrenceActivation(row.id, !!ahead?.length), row }
 }

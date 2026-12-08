@@ -29,7 +29,7 @@ import {
 import { useAdminI18n } from '@/lib/admin-i18n/context'
 import { formatCurrencyInput } from '@/lib/formatters'
 import { HORARIOS } from '@/components/agenda/appointment-form/constants'
-import { recurrenceChange, recurrenceFormFromRow, recurrenceInputError, type RecurrenceForm } from '@/lib/recurrence-form'
+import { readRecurrenceActivation, recurrenceChange, recurrenceFormFromRow, recurrenceInputError, type InactiveRecurrence, type RecurrenceActivation, type RecurrenceForm } from '@/lib/recurrence-form'
 import { runRecurrencesNow } from '@/lib/actions/recurrences'
 
 interface EditClientModalProps {
@@ -92,6 +92,36 @@ const TIPOS_ACESSO = [
     { value: 'other', label: 'Outro' },
 ]
 
+const EMPTY_FORM = {
+    // Info
+    nome: '',
+    telefone: '',
+    email: '',
+    // Endereço
+    endereco_completo: '',
+    cidade: '',
+    estado: 'FL',
+    zip_code: '',
+    // Casa
+    tipo_residencia: 'house',
+    bedrooms: '3',
+    bathrooms: '2',
+    square_feet: '',
+    // Serviços
+    frequencia: 'biweekly',
+    horario: '',
+    valor: '',
+    diasServicos: [] as DiaServico[],
+    addonsSelecionados: [] as string[],
+    // Acesso
+    acesso_tipo: 'client_home',
+    acesso_codigo: '',
+    acesso_instrucoes: '',
+    tem_pets: false,
+    pets_detalhes: '',
+    notas_internas: ''
+}
+
 export function EditClientModal({ open, onOpenChange, clientId, onSuccess }: EditClientModalProps) {
     const { t } = useAdminI18n()
     const clientsT = t('clients')
@@ -106,35 +136,9 @@ export function EditClientModal({ open, onOpenChange, clientId, onSuccess }: Edi
     // The five recurrence fields as the form opened, recurrence or not: tells whether the admin touched them.
     const [initialRecurrence, setInitialRecurrence] = useState<RecurrenceForm | null>(null)
 
-    const [formData, setFormData] = useState({
-        // Info
-        nome: '',
-        telefone: '',
-        email: '',
-        // Endereço
-        endereco_completo: '',
-        cidade: '',
-        estado: 'FL',
-        zip_code: '',
-        // Casa
-        tipo_residencia: 'house',
-        bedrooms: '3',
-        bathrooms: '2',
-        square_feet: '',
-        // Serviços
-        frequencia: 'biweekly',
-        horario: '',
-        valor: '',
-        diasServicos: [] as DiaServico[],
-        addonsSelecionados: [] as string[],
-        // Acesso
-        acesso_tipo: 'client_home',
-        acesso_codigo: '',
-        acesso_instrucoes: '',
-        tem_pets: false,
-        pets_detalhes: '',
-        notas_internas: ''
-    })
+    const [formData, setFormData] = useState(EMPTY_FORM)
+    // A failed load leaves nothing to save: the form is emptied and Save is blocked until a load succeeds.
+    const [loadFailed, setLoadFailed] = useState(false)
 
     // Fetch Data
     useEffect(() => {
@@ -142,6 +146,7 @@ export function EditClientModal({ open, onOpenChange, clientId, onSuccess }: Edi
             if (!open || !clientId) return
 
             setIsLoading(true)
+            setLoadFailed(false)
             try {
                 // 1. Load Metadata
                 const [servicosRes, addonsRes] = await Promise.all([
@@ -209,6 +214,11 @@ export function EditClientModal({ open, onOpenChange, clientId, onSuccess }: Edi
             } catch (error) {
                 console.error('Error fetching client data:', error)
                 toast.error('Erro ao carregar dados do cliente')
+                // What is in state belongs to the customer opened before: saving it would write it onto this clientId.
+                setFormData(EMPTY_FORM)
+                setLoadedRecurrence(null)
+                setInitialRecurrence(null)
+                setLoadFailed(true)
             } finally {
                 setIsLoading(false)
             }
@@ -282,6 +292,7 @@ export function EditClientModal({ open, onOpenChange, clientId, onSuccess }: Edi
     }
 
     const handleSubmit = async () => {
+        if (isLoading || loadFailed) return
         const telefone = normalizePhone(formData.telefone)
         if (!telefone) {
             toast.error(clientsT.modal.validation.phoneInvalid)
@@ -317,19 +328,14 @@ export function EditClientModal({ open, onOpenChange, clientId, onSuccess }: Edi
             }
 
             // A new recurrence for a customer who had one before (switched to one-time earlier): the newest old row is
-            // turned back on instead of inserting, so it keeps its ultimo_agendamento and data_inicio and the visits it
-            // already generated are not created a second time beside them.
-            let inactiveId: string | null = null
+            // turned back on instead of inserting (recurrenceActivation: the rule shared with the contract page and the Agenda form).
+            let inactive: InactiveRecurrence | null = null
+            let activation: RecurrenceActivation = 'insert'
             if (change && !loadedRecurrence && formData.frequencia !== 'one_time') {
-                const { data: inactive, error: inactiveError } = await supabase
-                    .from('recorrencias')
-                    .select('id')
-                    .eq('cliente_id', clientId)
-                    .eq('ativo', false)
-                    .order('created_at', { ascending: false })
-                    .limit(1)
-                if (inactiveError) throw inactiveError
-                inactiveId = inactive?.[0]?.id ?? null
+                const reusable = await readRecurrenceActivation(supabase, clientId)
+                if (reusable.error) throw reusable.error
+                inactive = reusable.row
+                activation = reusable.plan
             }
 
             const servicoPrincipal = formData.diasServicos[0]?.servico || 'regular'
@@ -368,15 +374,17 @@ export function EditClientModal({ open, onOpenChange, clientId, onSuccess }: Edi
 
             // 2. Recurrence
             if (change) {
-                // data_inicio belongs to a new row only: a row turned back on keeps its own.
-                const { data_inicio: _newRowOnly, ...reactivate } = change
+                // data_inicio belongs to a new row only: a row turned back on keeps its own. With no visit ahead its
+                // ultimo_agendamento is cleared, so the visits are generated from tomorrow.
+                const { data_inicio: _newRowOnly, ...columns } = change
+                const reactivate = activation === 'reuse_reset' ? { ...columns, ultimo_agendamento: null } : columns
                 // Switching to one-time turns off EVERY active row of the customer, not only the one loaded.
                 const { error: recurrenceError } = formData.frequencia === 'one_time'
                     ? await supabase.from('recorrencias').update(change).eq('cliente_id', clientId).eq('ativo', true)
                     : loadedRecurrence
                         ? await supabase.from('recorrencias').update(change).eq('id', loadedRecurrence.id)
-                        : inactiveId
-                            ? await supabase.from('recorrencias').update(reactivate).eq('id', inactiveId)
+                        : inactive
+                            ? await supabase.from('recorrencias').update(reactivate).eq('id', inactive.id)
                             : await supabase.from('recorrencias').insert([{ cliente_id: clientId, ...change }])
                 if (recurrenceError) {
                     // The customer is already saved: say so, refresh the page behind and keep the modal open to retry.
@@ -388,7 +396,8 @@ export function EditClientModal({ open, onOpenChange, clientId, onSuccess }: Edi
 
                 if (formData.frequencia !== 'one_time') {
                     // The customer and recurrence are saved: a failure here only delays the visits to the nightly job.
-                    const generated = await runRecurrencesNow()
+                    // The call itself can reject (network drop, tab older than the last deploy): same warning, never "not saved".
+                    const generated = await runRecurrencesNow().catch(() => ({ error: 'unreachable' }))
                     if ('error' in generated) toast.warning(clientsT.modal.visitsDeferred)
                 }
             }
@@ -419,6 +428,15 @@ export function EditClientModal({ open, onOpenChange, clientId, onSuccess }: Edi
                 {isLoading ? (
                     <div className="flex items-center justify-center p-8">
                         <Loader2 className="w-8 h-8 animate-spin text-[#C48B7F]" />
+                    </div>
+                ) : loadFailed ? (
+                    <div className="space-y-4 p-4">
+                        <p role="alert" className="text-sm text-red-600">
+                            Não foi possível carregar os dados deste cliente. Nada pode ser salvo: feche e abra o cliente de novo.
+                        </p>
+                        <div className="flex justify-end">
+                            <Button variant="outline" onClick={() => onOpenChange(false)}>Fechar</Button>
+                        </div>
                     </div>
                 ) : (
                     <Tabs value={activeTab} onValueChange={setActiveTab} className="mt-4">

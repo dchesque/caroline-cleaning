@@ -346,7 +346,9 @@ export function ClientModal({ open, onOpenChange, onSuccess }: ClientModalProps)
                 }
 
                 // The customer and recurrence are saved: a failure here only delays the visits to the nightly job.
-                const generated = await runRecurrencesNow()
+                // The call itself can reject (network drop, tab older than the last deploy): the catch below would then say
+                // "not saved" and keep the modal open, and a second Save would insert the customer again.
+                const generated = await runRecurrencesNow().catch(() => ({ error: 'unreachable' }))
                 if ('error' in generated) toast.warning(clientsT.modal.visitsDeferred)
             }
 

@@ -22,6 +22,7 @@ import { toast } from 'sonner'
 import { formatCurrency, todayNY } from '@/lib/utils'
 import { formatPhoneUS } from '@/lib/formatters'
 import { runRecurrencesNow } from '@/lib/actions/recurrences'
+import { readRecurrenceActivation } from '@/lib/recurrence-form'
 import { logger } from '@/lib/logger'
 
 const TIPOS_SERVICO = [
@@ -239,16 +240,36 @@ Property Address: ${selectedCliente ? (selectedCliente.endereco_completo || '___
                     .eq('ativo', true)
                     .limit(1)
                 const hasActive = !activeError && !!active?.length
-                const { error: recurrenceError } = activeError || hasActive ? { error: activeError } : await supabase.from('recorrencias').insert({
-                    cliente_id: selectedCliente.id,
-                    frequencia: formData.frequencia,
-                    dia_preferido: formData.dia_preferido,
-                    horario: formData.horario_preferido,
-                    tipo_servico: formData.tipo_servico,
-                    valor: recurrenceValue,
-                    data_inicio: formData.data_inicio,
-                    ativo: true,
-                })
+                let recurrenceError: { code?: string } | null = activeError
+                if (!activeError && !hasActive) {
+                    const columns = {
+                        frequencia: formData.frequencia,
+                        dia_preferido: formData.dia_preferido,
+                        horario: formData.horario_preferido,
+                        tipo_servico: formData.tipo_servico,
+                        valor: recurrenceValue,
+                        ativo: true,
+                    }
+                    // No active one: an old inactive row is turned back on instead of inserting a second row beside its
+                    // future visits (recurrenceActivation: the rule shared with the Agenda form and the edit-client modal).
+                    const reusable = await readRecurrenceActivation(supabase, selectedCliente.id)
+                    if (reusable.error) {
+                        recurrenceError = reusable.error
+                    } else if (!reusable.row) {
+                        recurrenceError = (await supabase.from('recorrencias').insert({ cliente_id: selectedCliente.id, ...columns, data_inicio: formData.data_inicio })).error
+                    } else {
+                        recurrenceError = (await supabase.from('recorrencias').update({
+                            ...columns,
+                            // the old row's weekdays, per-day services and add-ons would otherwise outlive the contract's single weekday
+                            dias_semana: [formData.dia_preferido],
+                            servicos_por_dia: [],
+                            addons_selecionados: [],
+                            // No visit ahead: nothing to stay aligned with, so the row starts over on the contract's start date,
+                            // exactly as a new row would. With visits ahead its data_inicio and ultimo_agendamento are kept.
+                            ...(reusable.plan === 'reuse_reset' ? { data_inicio: formData.data_inicio, ultimo_agendamento: null } : {}),
+                        }).eq('id', reusable.row.id)).error
+                    }
+                }
                 if (recurrenceError) {
                     logger.error('[contracts] could not create recurrence', { contractId: contrato.id, clientId: selectedCliente.id, code: recurrenceError.code })
                     toast.error('Contrato criado e cliente atualizado, mas a recorrência não foi criada. Crie-a pelo cliente.')
@@ -259,7 +280,8 @@ Property Address: ${selectedCliente ? (selectedCliente.endereco_completo || '___
                 if (hasActive) {
                     toast.warning('Cliente já tem uma recorrência ativa; o contrato não criou outra. Confira dia, horário e valor no cadastro do cliente.')
                 } else {
-                    const generated = await runRecurrencesNow()
+                    // The call itself can reject (network drop, tab older than the last deploy): same warning, never "not saved".
+                    const generated = await runRecurrencesNow().catch(() => ({ error: 'unreachable' }))
                     if ('error' in generated) toast.warning('Recorrência salva. Os agendamentos serão gerados pela rotina noturna.')
                 }
             }
