@@ -68,7 +68,7 @@ export function StatsCards() {
                 const ratings = ratingsRes.data
                 const ratingMedio = ratings?.length
                     ? (ratings.reduce((acc, curr) => acc + curr.rating, 0) / ratings.length).toFixed(1)
-                    : '5.0'
+                    : '—' // no feedback yet: no invented grade
 
                 setStats({
                     agendamentosHoje: agendamentosRes.count || 0,
@@ -135,7 +135,7 @@ export function StatsCards() {
         {
             title: dashboardT.stats.revenueMonth,
             value: formatCurrencyLocale(stats.receitaMes, locale),
-            subtitle: dashboardT.subtitles.vsLastMonth,
+            subtitle: '', // there is no comparison number to label
             icon: DollarSign,
             color: 'text-green-500',
             bgColor: 'bg-green-50',
@@ -159,7 +159,7 @@ export function StatsCards() {
                             <div>
                                 <p className="text-sm font-medium text-muted-foreground">{card.title}</p>
                                 <p className="text-2xl font-bold text-foreground mt-1">{card.value}</p>
-                                <p className="text-xs text-muted-foreground mt-1">{card.subtitle}</p>
+                                {card.subtitle && <p className="text-xs text-muted-foreground mt-1">{card.subtitle}</p>}
                             </div>
                             <div className={`p-3 rounded-lg ${card.bgColor}`}>
                                 <card.icon className={`w-5 h-5 ${card.color}`} />
