@@ -44,6 +44,7 @@ export function ChatWidget({ mode = 'full' }: { mode?: ChatMode } = {}) {
     const INITIAL_DELAY_MS = 15000 // 15 seconds
     const SECOND_DELAY_MS = 45000 // 45 seconds total
     const BUBBLE_DISMISSED_KEY = 'carol-bubble-dismissed'
+    const CHAT_TRACKED_KEY = 'chat-initiate-tracked'
 
     useEffect(() => {
         const wasDismissed = sessionStorage.getItem(BUBBLE_DISMISSED_KEY)
@@ -116,7 +117,9 @@ export function ChatWidget({ mode = 'full' }: { mode?: ChatMode } = {}) {
     const handleToggleChat = useCallback((newState?: boolean) => {
         const nextState = newState !== undefined ? newState : !isOpen
 
-        if (nextState && !isOpen) {
+        // Once per session: reopening the chat must not count as another Meta "Contact".
+        if (nextState && !isOpen && !sessionStorage.getItem(CHAT_TRACKED_KEY)) {
+            sessionStorage.setItem(CHAT_TRACKED_KEY, 'true')
             trackEvent('InitiateChat', {
                 content_name: 'Chat Widget',
             })
@@ -178,6 +181,8 @@ export function ChatWidget({ mode = 'full' }: { mode?: ChatMode } = {}) {
                     size="icon"
                     onClick={() => handleToggleChat()}
                     aria-label="Open chat"
+                    aria-hidden={isOpen}
+                    tabIndex={isOpen ? -1 : 0}
                     className={cn(
                         "h-14 w-14 rounded-full shadow-lg bg-brandy-rose-500 hover:bg-brandy-rose-600 text-white transition-transform duration-300",
                         isOpen ? "rotate-90 scale-0 opacity-0" : "rotate-0 scale-100 opacity-100"

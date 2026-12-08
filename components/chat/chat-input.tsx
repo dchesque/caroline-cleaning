@@ -37,6 +37,8 @@ export function ChatInput({ onSend, isLoading }: ChatInputProps) {
                     onChange={(e) => setInput(e.target.value)}
                     onKeyDown={handleKeyDown}
                     placeholder="Type a message..."
+                    aria-label="Message"
+                    autoFocus // the textarea only exists while the chat is open
                     className="flex-1 min-h-[44px] max-h-32 w-full rounded-md border border-input bg-transparent px-3 py-3 text-base shadow-sm placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-brandy-rose-400 disabled:cursor-not-allowed disabled:opacity-50 resize-none overflow-y-auto"
                     rows={1}
                     maxLength={2000}
