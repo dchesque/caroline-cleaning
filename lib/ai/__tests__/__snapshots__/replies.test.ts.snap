@@ -85,6 +85,7 @@ Which day works for you?",
   "show_appointments": "Here are your upcoming visits:
 1. Monday, December 14 at 2:00 PM — Regular cleaning
 Which one? (reply with the number)",
+  "summary_change_address": "No problem. What is the right address, including the ZIP code?",
   "time_not_available": "3:00 PM is not open that day. I can do 10:00 AM or 2:00 PM. Which one works?",
   "update_failed": "Sorry, I couldn't save that. Would you like to try again, or have someone from our team call you back?",
   "verify_ask_code": "Before I can open your account, please type the 6-digit code I texted you. Type resend if you need a new one.",

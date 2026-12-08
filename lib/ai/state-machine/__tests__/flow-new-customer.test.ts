@@ -154,7 +154,8 @@ describe('new customer books a visit', () => {
     expect(context()).toMatchObject({ state: 'DETECT_INTENT', selected_date: null, selected_time: null, booking_id: null })
   })
 
-  it.each(['no wait, make it 3pm', 'actually tuesday'])('correction at the summary (%s) clears date and time and asks the date', async text => {
+  it.each(['no wait, make it 3pm', 'actually tuesday', 'can we move it to another day', 'change the visit to friday'])(
+    'correction at the summary (%s) clears date and time and asks the date', async text => {
     const { services, say, context } = setup()
     await toSummary(say)
 
@@ -162,6 +163,40 @@ describe('new customer books a visit', () => {
     expect(context()).toMatchObject({ state: 'ASK_DATE', selected_date: null, selected_time: null, booking_id: null })
     expect(services.createAppointment).not.toHaveBeenCalled()
     expect(services.cancelAppointment).not.toHaveBeenCalled()
+  })
+
+  // "change something" is not only the date: the address goes to the address step and comes back to the summary
+  it('"change the address" at the summary asks the address, keeps the date and time, and shows the summary with the new one', async () => {
+    const { services, llm, say, context } = setup()
+    await toSummary(say)
+    const NEW_ADDRESS = '55 Oak St, Fort Mill, SC 29708'
+    ;(llm.extract as jest.Mock).mockImplementation(async (kind: string) => kind === 'address' ? { address: NEW_ADDRESS, zip_code: '29708' } : null)
+    // The row this chat created answers "existing" from now on, and the address is saved to it
+    services.createLead.mockResolvedValue({ status: 'existing', client_id: 'client-001', client_name: 'John Smith', message: '' })
+    services.updateLead.mockResolvedValue({ status: 'updated', client_id: 'client-001', updated_fields: ['endereco_completo', 'zip_code'] })
+
+    expect(await say('change the address please')).toBe(REPLIES.summary_change_address({}))
+    expect(context()).toMatchObject({
+      state: 'NEW_CUSTOMER_ADDRESS', cliente_endereco: null, cliente_zip: null, selected_date: '2026-12-14', selected_time: '14:00',
+    })
+
+    expect(await say(NEW_ADDRESS)).toBe(SUMMARY.replace(ADDRESS, NEW_ADDRESS))
+    expect(services.checkZipCoverage).toHaveBeenLastCalledWith('29708') // the new address passes the area check too
+    expect(services.updateLead).toHaveBeenCalledWith('client-001', { endereco_completo: NEW_ADDRESS, zip_code: '29708' })
+    expect(context()).toMatchObject({ state: 'CONFIRM_SUMMARY', cliente_endereco: NEW_ADDRESS })
+    expect(services.createAppointment).not.toHaveBeenCalled() // still only the yes books
+  })
+
+  it.each(['change it to a deep cleaning', 'different service please'])(
+    'a correction that names the service (%s) asks the service again, and with it add-ons, date and time', async text => {
+    const { services, say, context } = setup()
+    await toSummary(say)
+
+    expect(await say(text)).toBe(REPLIES.ask_service_type({}))
+    expect(context()).toMatchObject({ state: 'ASK_SERVICE_TYPE', selected_date: null, selected_time: null })
+    expect(await say('deep')).toBe(REPLIES.ask_date({}))
+    expect(context()).toMatchObject({ service_type: 'deep', duration_minutes: 180, selected_addons: [] })
+    expect(services.createAppointment).not.toHaveBeenCalled()
   })
 
   it('a summary that is not understood never writes; the third time Carol offers a call back', async () => {

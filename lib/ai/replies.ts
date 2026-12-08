@@ -173,6 +173,8 @@ export const REPLIES = {
     'Should I book it? (yes / no / change something)',
   booking_correction: (_: NoData) =>
     "No problem, let's pick a new date. What day works for you?",
+  summary_change_address: (_: NoData) =>
+    'No problem. What is the right address, including the ZIP code?',
   booking_cancelled_by_user: (_: NoData) =>
     "No problem, I won't book it. Would you like to pick another date, or is there anything else I can help with?",
   // Said in the same reply that books. The only message that follows is the reminder text (the reminders cron)

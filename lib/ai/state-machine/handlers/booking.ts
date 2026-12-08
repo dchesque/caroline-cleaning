@@ -467,9 +467,13 @@ function asksForChange(message: string, visit: PendingVisit): boolean {
   return time !== null && time !== visit.time
 }
 
+// A correction about the service, not the day. Not parseServiceType: "move it to Friday" and "change the visit" are dates.
+const SERVICE_WORD = /\b(?:service|cleaning|deep|regular|move[\s-]?(?:in|out))\b/i
+
 /**
  * CONFIRM_SUMMARY: Show what Carol is about to book and ask. NOTHING is written here.
- * yes -> CREATE_BOOKING; correction -> a new date; no -> nothing is booked; not understood -> the summary again.
+ * yes -> CREATE_BOOKING; correction -> the address, the service or a new date; no -> nothing is booked;
+ * not understood -> the summary again.
  */
 export const handleConfirmSummary: StateHandler = async (message, context, services, llm) => {
   const visit = pendingVisit(context)
@@ -504,8 +508,8 @@ export const handleConfirmSummary: StateHandler = async (message, context, servi
     return { nextState: 'CREATE_BOOKING', response: '', silent: true, contextUpdates: { retry_count: 0 } }
   }
 
-  // correction / no: nothing was booked, so there is nothing to cancel. Only the pending date and time go.
-  const cleared: Partial<SessionContext> = { selected_date: null, selected_time: null, available_slots: null, retry_count: 0 }
+  // correction / no: nothing was booked, so there is nothing to cancel.
+  const kept: Partial<SessionContext> = { retry_count: 0 }
 
   // Except in a chat that was already at the summary when booking moved after the "yes": the old code had
   // written the visit. Cancel it, or a later booking here would be skipped as "already booked".
@@ -518,11 +522,29 @@ export const handleConfirmSummary: StateHandler = async (message, context, servi
       // Still booked: do not say "I won't book it", and keep booking_id so the next "no" tries again
       return { nextState: 'CONFIRM_SUMMARY', response: await llm.generate('cancel_error', {}) }
     }
-    cleared.booking_id = null
-    cleared.booking_confirmed = false
+    kept.booking_id = null
+    kept.booking_confirmed = false
   }
 
+  // "change the address": the address step asks it, checks its ZIP and saves it, then the summary comes back
+  // (CREATE_LEAD) with the same date and time. Nothing in the correction itself is applied.
+  if (intent === 'correction' && /\b(?:address|zip)\b/i.test(message)) {
+    return {
+      nextState: 'NEW_CUSTOMER_ADDRESS',
+      response: await llm.generate('summary_change_address', {}),
+      contextUpdates: { ...kept, cliente_endereco: null, cliente_zip: null },
+    }
+  }
+
+  // Anything else that changes, and a "no": the pending date and time go
+  const cleared: Partial<SessionContext> = { ...kept, selected_date: null, selected_time: null, available_slots: null }
+
   if (intent === 'correction') {
+    // "change it to a deep cleaning": the service step asks it again, and add-ons, date and time follow from it.
+    // Not on a move, which keeps the service of the visit it replaces.
+    if (!context.reschedule_from_id && SERVICE_WORD.test(message)) {
+      return { nextState: 'ASK_SERVICE_TYPE', response: await llm.generate('ask_service_type', {}), contextUpdates: cleared }
+    }
     // A date or time inside the correction is not applied in the same turn: clear and ask
     return { nextState: 'ASK_DATE', response: await llm.generate('booking_correction', {}), contextUpdates: cleared }
   }
