@@ -35,6 +35,8 @@ import {
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { getDateRange, type Period } from '@/lib/date-range'
+import { sumExpenses, sumByCategory } from '@/components/financeiro/totals'
+import { fetchAll } from '@/lib/supabase/fetch-all'
 import Link from 'next/link'
 
 interface Transaction {
@@ -85,26 +87,23 @@ export default function DespesasPage() {
         try {
             const { start, end } = getDateRange(PERIOD_MAP[period] ?? 'month')
 
-            let query = supabase
-                .from('financeiro')
-                .select('*')
-                .eq('tipo', 'custo')
-                .gte('data', start)
-                .lte('data', end)
-                .order('data', { ascending: false })
+            // Paged: one request stops at 1,000 rows, and a year can have more.
+            const data = await fetchAll<Transaction>((from, to) => {
+                let query = supabase
+                    .from('financeiro')
+                    .select('*')
+                    .eq('tipo', 'custo')
+                    .gte('data', start)
+                    .lte('data', end)
 
-            if (categoryFilter !== 'all') {
-                query = query.eq('categoria', categoryFilter)
-            }
+                if (categoryFilter !== 'all') {
+                    query = query.eq('categoria', categoryFilter)
+                }
+                return query.order('data', { ascending: false }).order('id').range(from, to)
+            })
 
-            const { data, error } = await query
-
-            if (error) throw error
-
-            if (data) {
-                setTransactions(data)
-                processStats(data)
-            }
+            setTransactions(data)
+            processStats(data)
         } catch (error) {
             console.error(error)
             toast.error(expT.toast.loadError)
@@ -118,30 +117,17 @@ export default function DespesasPage() {
     }, [fetchTransactions])
 
     const processStats = (data: Transaction[]) => {
-        const totalPeriod = data.reduce((acc, curr) => acc + curr.valor, 0)
-        const count = data.length
-        const totalPaid = data.filter(t => t.status === 'pago').reduce((acc, curr) => acc + curr.valor, 0)
-        const totalPending = data.filter(t => t.status !== 'pago').reduce((acc, curr) => acc + curr.valor, 0)
-
-        const categories = new Map<string, number>()
-        data.forEach(t => {
-            const current = categories.get(t.categoria) || 0
-            categories.set(t.categoria, current + t.valor)
-        })
-
-        const sortedCategories = Array.from(categories.entries())
-            .sort((a, b) => b[1] - a[1])
-
-        const chart = sortedCategories.map(([name, value]) => ({ name, value }))
+        const { total, paid, pending } = sumExpenses(data)
+        const chart = sumByCategory(data)
         setChartData(chart)
 
         setStats({
-            totalPeriod,
-            count,
-            totalPaid,
-            totalPending,
-            topCategory: sortedCategories[0]?.[0] || '-',
-            dailyAverage: totalPeriod / 30
+            totalPeriod: total,
+            count: data.length,
+            totalPaid: paid,
+            totalPending: pending,
+            topCategory: chart[0]?.name || '-',
+            dailyAverage: total / 30
         })
     }
 

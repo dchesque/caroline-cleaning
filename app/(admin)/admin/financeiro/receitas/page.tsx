@@ -33,6 +33,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { getDateRange, type Period } from '@/lib/date-range'
 import { sumRevenue } from '@/components/financeiro/totals'
+import { fetchAll } from '@/lib/supabase/fetch-all'
 import Link from 'next/link'
 
 interface Transaction {
@@ -85,29 +86,26 @@ export default function ReceitasPage() {
         try {
             const { start, end } = getDateRange(PERIOD_MAP[period] ?? 'month')
 
-            let query = supabase
-                .from('financeiro')
-                .select('*')
-                .eq('tipo', 'receita')
-                .gte('data', start)
-                .lte('data', end)
-                .order('data', { ascending: false })
+            // Paged: one request stops at 1,000 rows, and a year can have more.
+            const data = await fetchAll<Transaction>((from, to) => {
+                let query = supabase
+                    .from('financeiro')
+                    .select('*')
+                    .eq('tipo', 'receita')
+                    .gte('data', start)
+                    .lte('data', end)
 
-            if (filtroStatus !== 'all') {
-                query = query.eq('status', filtroStatus)
-            }
-            if (filtroCategoria !== 'all') {
-                query = query.eq('categoria', filtroCategoria)
-            }
+                if (filtroStatus !== 'all') {
+                    query = query.eq('status', filtroStatus)
+                }
+                if (filtroCategoria !== 'all') {
+                    query = query.eq('categoria', filtroCategoria)
+                }
+                return query.order('data', { ascending: false }).order('id').range(from, to)
+            })
 
-            const { data, error } = await query
-
-            if (error) throw error
-
-            if (data) {
-                setTransactions(data)
-                calculateStats(data)
-            }
+            setTransactions(data)
+            calculateStats(data)
         } catch (error) {
             console.error(error)
             toast.error(revT.toast.loadError)

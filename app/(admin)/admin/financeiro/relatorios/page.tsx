@@ -36,7 +36,10 @@ import {
 } from 'recharts'
 import { formatCurrency, todayNY } from '@/lib/utils'
 import { getDateRange, type Period } from '@/lib/date-range'
-import { format, startOfMonth, endOfMonth, eachMonthOfInterval, parseISO } from 'date-fns'
+import { format, eachMonthOfInterval, parseISO } from 'date-fns'
+import { toast } from 'sonner'
+import { fetchAll } from '@/lib/supabase/fetch-all'
+import { reportTotals, monthlyTotals, sumByCategory } from '@/components/financeiro/totals'
 import { ptBR, enUS } from 'date-fns/locale'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
 import type { FinanceTransaction } from '@/components/financeiro/types'
@@ -55,103 +58,63 @@ export default function RelatoriosPage() {
     const { t, locale } = useAdminI18n()
     const reportsT = t('finance_reports')
     const common = t('common')
+    const loadErrorText = t('finance_revenues').toast.loadError
     const currentLocale = locale === 'pt-BR' ? ptBR : enUS
 
     const [loading, setLoading] = useState(true)
     const [period, setPeriod] = useState('this_year')
-    const [transactions, setTransactions] = useState<FinanceTransaction[]>([])
+    // The rows of the selected period, up to today: cards, charts and CSV all read this one list.
+    const [filteredTransactions, setTransactions] = useState<FinanceTransaction[]>([])
     const supabase = createClient()
 
+    // `data` is a DATE column: the range is YYYY-MM-DD strings. Future-dated rows stay out.
+    const { start, end: periodEnd } = getDateRange(PERIOD_MAP[period] ?? 'year')
+    const today = todayNY()
+    const end = periodEnd < today ? periodEnd : today
+
     useEffect(() => {
-        const fetchData = async () => {
-            setLoading(true)
-            const { data } = await supabase
+        let cancelled = false
+        setLoading(true)
+        // Paged: one request stops at 1,000 rows.
+        fetchAll<FinanceTransaction>((from, to) =>
+            supabase
                 .from('financeiro')
                 .select('*')
+                .gte('data', start)
+                .lte('data', end)
                 .order('data', { ascending: true })
-
-            if (data) setTransactions(data)
-            setLoading(false)
-        }
-        fetchData()
-    }, [supabase])
-
-    // Filter transactions by selected period
-    const filteredTransactions = useMemo(() => {
-        const { start, end } = getDateRange(PERIOD_MAP[period] ?? 'year')
-        const today = todayNY()
-
-        // `data` is a DATE column: compare the YYYY-MM-DD strings. Future-dated rows stay out, as before.
-        return transactions.filter(t => t.data >= start && t.data <= end && t.data <= today)
-    }, [transactions, period])
-
-    // Process data for charts - using filtered transactions for stats but full range for chart
-    const chartData = useMemo(() => {
-        if (!transactions.length) return []
-
-        // Same window as the totals: the selected range's months, up to today.
-        const { start, end } = getDateRange(PERIOD_MAP[period] ?? 'year')
-        const today = todayNY()
-        const interval = eachMonthOfInterval({
-            start: parseISO(start),
-            end: parseISO(end < today ? end : today)
-        })
-
-        return interval.map(month => {
-            const mStart = startOfMonth(month)
-            const mEnd = endOfMonth(month)
-
-            const monthTrans = transactions.filter(t => {
-                const d = parseISO(t.data)
-                return d >= mStart && d <= mEnd
+                .order('id')
+                .range(from, to),
+        )
+            .then(rows => { if (!cancelled) setTransactions(rows) })
+            .catch(() => {
+                if (cancelled) return
+                setTransactions([])
+                toast.error(loadErrorText)
             })
+            .finally(() => { if (!cancelled) setLoading(false) })
+        return () => { cancelled = true }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the error text follows the language; a language switch must not refetch
+    }, [supabase, start, end])
 
-            const revenue = monthTrans
-                .filter(t => t.tipo === 'receita' && t.status === 'pago')
-                .reduce((acc, curr) => acc + curr.valor, 0)
+    const chartData = useMemo(() => {
+        const months = eachMonthOfInterval({ start: parseISO(start), end: parseISO(end) })
+        return monthlyTotals(filteredTransactions, months.map(m => format(m, 'yyyy-MM'))).map((m, i) => ({
+            name: format(months[i], 'MMM/yy', { locale: currentLocale }),
+            revenue: m.revenue,
+            expenses: m.expenses,
+            profit: m.profit,
+        }))
+    }, [filteredTransactions, currentLocale, start, end])
 
-            const expenses = monthTrans
-                .filter(t => t.tipo === 'custo')
-                .reduce((acc, curr) => acc + curr.valor, 0)
-
-            return {
-                name: format(month, 'MMM/yy', { locale: currentLocale }),
-                revenue,
-                expenses,
-                profit: revenue - expenses
-            }
-        })
-    }, [transactions, currentLocale, period])
-
-    const categoryData = useMemo(() => {
-        const expenses = filteredTransactions.filter(t => t.tipo === 'custo')
-        const groups = new Map()
-
-        expenses.forEach(t => {
-            const val = groups.get(t.categoria) || 0
-            groups.set(t.categoria, val + t.valor)
-        })
-
-        return Array.from(groups.entries())
-            .map(([name, value]) => ({ name, value }))
-            .sort((a, b) => b.value - a.value)
-    }, [filteredTransactions])
+    const categoryData = useMemo(
+        () => sumByCategory(filteredTransactions.filter(t => t.tipo === 'custo')),
+        [filteredTransactions],
+    )
 
     const stats = useMemo(() => {
-        const revenue = filteredTransactions
-            .filter(t => t.tipo === 'receita' && t.status === 'pago')
-            .reduce((acc, curr) => acc + curr.valor, 0)
-
-        const expenses = filteredTransactions
-            .filter(t => t.tipo === 'custo')
-            .reduce((acc, curr) => acc + curr.valor, 0)
-
-        return {
-            totalRevenue: revenue,
-            totalExpenses: expenses,
-            netProfit: revenue - expenses,
-            margin: revenue > 0 ? ((revenue - expenses) / revenue) * 100 : 0
-        }
+        const { revenue, expenses, profit, margin } = reportTotals(filteredTransactions)
+        return { totalRevenue: revenue, totalExpenses: expenses, netProfit: profit, margin }
     }, [filteredTransactions])
 
     if (loading) {
