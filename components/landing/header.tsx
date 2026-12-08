@@ -57,6 +57,14 @@ export function Header() {
             <Link key={id} href={`/#${id}`} onClick={() => setIsMobileMenuOpen(false)} className={className}>{label}</Link>
         )
 
+    const sms = contactHref('sms', settings.business_phone)
+    const smsLabel = (
+        <>
+            <MessageSquare className="w-4 h-4 text-brandy-rose-500" />
+            {settings.business_phone_display}
+        </>
+    )
+
     return (
         <header
             className={cn(
@@ -109,26 +117,17 @@ export function Header() {
                     {/* Desktop Actions */}
                     <div className="hidden lg:flex items-center gap-6">
                         <div className="flex items-center gap-3 text-sm font-medium text-muted-foreground">
-                            {(() => {
-                                const sms = contactHref('sms', settings.business_phone)
-                                const inner = (
-                                    <>
-                                        <MessageSquare className="w-4 h-4 text-brandy-rose-500" />
-                                        {settings.business_phone_display}
-                                    </>
-                                )
-                                return sms ? (
-                                    <a
-                                        href={sms}
-                                        onClick={() => trackEvent('ClickToCall', { content_name: 'Header SMS' })}
-                                        className="flex items-center gap-2 hover:text-brandy-rose-600 transition-colors"
-                                    >
-                                        {inner}
-                                    </a>
-                                ) : (
-                                    <span className="flex items-center gap-2">{inner}</span>
-                                )
-                            })()}
+                            {sms ? (
+                                <a
+                                    href={sms}
+                                    onClick={() => trackEvent('ClickToCall', { content_name: 'Header SMS' })}
+                                    className="flex items-center gap-2 hover:text-brandy-rose-600 transition-colors"
+                                >
+                                    {smsLabel}
+                                </a>
+                            ) : (
+                                <span className="flex items-center gap-2">{smsLabel}</span>
+                            )}
                             <a
                                 href={`https://wa.me/${toWaNumber(settings.business_phone)}`}
                                 target="_blank"
