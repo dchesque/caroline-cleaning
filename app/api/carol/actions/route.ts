@@ -2,9 +2,8 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createAdminClient } from '@/lib/supabase/server'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { CarolServices, type CreateLeadParams, type CreateAppointmentParams, type CallbackParams, type UpdateLeadParams } from '@/lib/services/carol-services'
-import { timingSafeEqual } from 'crypto'
 import { logger } from '@/lib/logger'
-import { CarolActionsSchema, parseJson } from '@/lib/validation/schemas'
+import { CarolActionsSchema, hasBearer, parseJson } from '@/lib/validation/schemas'
 import { notifyAdmins } from '@/lib/services/evolutionService'
 import { fireServerConversion } from '@/lib/tracking/server'
 
@@ -30,19 +29,8 @@ type ScheduleCallbackInput = Partial<CallbackParams>
 
 export async function POST(request: NextRequest) {
     // Auth: internal-only bearer token
-    const authHeader = request.headers.get('authorization') || ''
-    const internalSecret = process.env.CRON_SECRET
-
-    if (!internalSecret) {
-        logger.error('CRON_SECRET not configured')
-        return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-    }
-
-    const expectedAuth = `Bearer ${internalSecret}`
-    if (
-        authHeader.length !== expectedAuth.length ||
-        !timingSafeEqual(Buffer.from(authHeader), Buffer.from(expectedAuth))
-    ) {
+    if (!process.env.CRON_SECRET) logger.error('CRON_SECRET not configured')
+    if (!hasBearer(request, process.env.CRON_SECRET)) {
         return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
     }
 

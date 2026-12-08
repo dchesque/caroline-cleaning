@@ -1,9 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminClient } from '@/lib/supabase/server'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { timingSafeEqual } from 'crypto'
 import { logger } from '@/lib/logger'
-import { CarolQuerySchema, parseJson } from '@/lib/validation/schemas'
+import { CarolQuerySchema, hasBearer, parseJson } from '@/lib/validation/schemas'
 import { CarolServices } from '@/lib/services/carol-services'
 
 function escapeLikePattern(value: string): string {
@@ -20,19 +19,8 @@ type ServiceAreasParams = { zip_code?: string }
 
 export async function POST(request: NextRequest) {
     // Auth: internal-only bearer token
-    const authHeader = request.headers.get('authorization') || ''
-    const internalSecret = process.env.CRON_SECRET
-
-    if (!internalSecret) {
-        logger.error('CRON_SECRET not configured')
-        return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-    }
-
-    const expectedAuth = `Bearer ${internalSecret}`
-    if (
-        authHeader.length !== expectedAuth.length ||
-        !timingSafeEqual(Buffer.from(authHeader), Buffer.from(expectedAuth))
-    ) {
+    if (!process.env.CRON_SECRET) logger.error('CRON_SECRET not configured')
+    if (!hasBearer(request, process.env.CRON_SECRET)) {
         return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
     }
 

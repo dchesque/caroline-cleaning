@@ -1,4 +1,4 @@
-import { TrackingEventSchema, LeadContextSchema, ContactRequestSchema, ChatRequestSchema, parseJson } from '../schemas'
+import { TrackingEventSchema, LeadContextSchema, ContactRequestSchema, ChatRequestSchema, parseJson, hasBearer } from '../schemas'
 import { defaultLeadContext, type LeadContext } from '@/types/lead-chat'
 
 describe('TrackingEventSchema', () => {
@@ -40,6 +40,26 @@ describe('TrackingEventSchema', () => {
         })
         const r = await parseJson(req, TrackingEventSchema, 10_000)
         expect(r).toMatchObject({ ok: false, status: 413 })
+    })
+})
+
+describe('hasBearer', () => {
+    const req = (authorization?: string) => new Request('http://x', { headers: authorization ? { authorization } : {} })
+
+    it('aceita só o cabeçalho exato', () => {
+        expect(hasBearer(req('Bearer secret'), 'secret')).toBe(true)
+        expect(hasBearer(req('Bearer secreT'), 'secret')).toBe(false)
+        expect(hasBearer(req('secret'), 'secret')).toBe(false)
+        expect(hasBearer(req(), 'secret')).toBe(false)
+    })
+
+    it('recusa tudo quando o segredo não está definido', () => {
+        expect(hasBearer(req('Bearer '), undefined)).toBe(false)
+        expect(hasBearer(req('Bearer '), '')).toBe(false)
+    })
+
+    it('recusa, sem lançar erro, cabeçalho com o mesmo número de letras e mais bytes', () => {
+        expect(hasBearer(req('Bearer secr\u00e9t'), 'secret')).toBe(false)
     })
 })
 
