@@ -56,9 +56,6 @@ jest.config.ts
 
 # Scripts (not needed in production)
 scripts/
-audit_db_groups.ts
-test_settings_resolution.ts
-update_brand_db.ts
 
 # Misc
 *.log

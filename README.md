@@ -4,25 +4,30 @@
 
 Plataforma completa de atendimento automatizado via IA e gestão operacional para serviços de limpeza residencial e comercial de alto padrão.
 
-## 🚀 Visão Geral
+## Visão Geral
 
-Este projeto é uma aplicação web moderna construída com **Next.js 15** (App Router), projetada para:
-1.  **Atendimento Automático**: Secretária virtual "Carol" (IA) que atende leads 24/7.
-2.  **Gestão Operacional**: Painel administrativo para controle completo da operação (agenda, clientes, financeiro).
-3.  **Experiência Premium**: Design high-end focado em conversão e confiança.
+App de uma empresa de limpeza residencial (Chesque Premium Cleaning): site público com chat de IA e painel administrativo (`/admin`) para agenda, clientes, leads, contratos, financeiro, equipe, tracking e logs do chat.
 
-## 🛠️ Tech Stack
+- **Chat**: `CHAT_MODE=lead` (captura de leads, `/api/lead-chat`) ou `full` (Carol, atendimento completo com agendamento, `/api/chat`). Padrão: `full`. Lido em tempo de execução; trocar exige reiniciar, não rebuild.
+- **Admin**: Supabase Auth; dados no Postgres do Supabase (RLS).
 
--   **Framework**: [Next.js 15](https://nextjs.org/) (App Router, Server Actions)
--   **Linguagem**: TypeScript
--   **Estilização**: [Tailwind CSS v4](https://tailwindcss.com/)
--   **UI Components**: [shadcn/ui](https://ui.shadcn.com/) (Radix UI)
--   **Banco de Dados**: [Supabase](https://supabase.com/) (PostgreSQL)
--   **Autenticação**: Supabase Auth
--   **Ícones**: Lucide React
--   **Integração**: Webhooks para n8n (Automação AI)
--   **Charts**: Recharts
--   **Deploy**: Docker / Easypanel
+## Tech Stack
+
+-   **Framework**: Next.js 15 (App Router), React 18, TypeScript estrito
+-   **Estilização**: Tailwind CSS v4, shadcn/ui (Radix UI), Lucide React, Recharts
+-   **Banco e Auth**: Supabase (migrações em `supabase/migrations/`)
+-   **IA**: OpenRouter
+-   **Mensagens**: Twilio (SMS), Evolution API (WhatsApp para os donos), webhooks n8n
+-   **Deploy**: um contêiner Docker (Next.js standalone) no Easypanel
+
+## Comandos
+
+```bash
+npm run dev         # servidor de desenvolvimento
+npm test            # Jest
+npm run type-check  # tsc --noEmit
+npm run build       # build de produção
+```
 
 ## 📂 Estrutura do Projeto
 
@@ -118,7 +123,7 @@ Acesse [**docs/README.md**](docs/README.md) para o índice completo com:
 ## 🤝 Colaboração
 
 Instruções para desenvolvimento:
-1.  Siga o **Design System** definido em `docs/DESIGN_SYSTEM_Chesque.md`.
+1.  Siga o **Design System** definido em `docs/DESIGN_SYSTEM.md`.
 2.  Mantenha a estrutura de pastas do **App Router**.
 3.  Use **Server Components** por padrão, adicione `'use client'` apenas quando necessário.
 4.  Commits devem seguir o padrão [Conventional Commits](https://www.conventionalcommits.org/).

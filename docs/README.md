@@ -31,10 +31,6 @@
 - **[PRD.md](PRD.md)** — Product Requirements Document (vision, features, metrics)
 - **[ROUTES_SCREENS.md](ROUTES_SCREENS.md)** — Complete routes map and UI screens
 
-### Reference
-- **[archive/IMPLEMENTATION_PHASES.md](archive/IMPLEMENTATION_PHASES.md)** — Historical implementation phases (FASE_1-8) for reference
-- **[archive/CONTEXT_DOCS.md](archive/CONTEXT_DOCS.md)** — Original context documentation and glossary
-
 ---
 
 ## 🚀 Quick Links
@@ -103,9 +99,6 @@ README (you are here)
   ├── Production & Security
   │   ├── DEPLOYMENT.md
   │   └── SECURITY.md
-  │
-  └── Reference & Archive
-      └── archive/
 ```
 
 ---
@@ -134,7 +127,6 @@ README (you are here)
 - Code examples are **tested** and follow project conventions
 - Each doc has a **Table of Contents** at the top
 - Links between docs use relative paths for portability
-- Historical docs are moved to `archive/` with explanatory notes
 
 ---
 
@@ -145,7 +137,7 @@ When updating documentation:
 1. Keep docs **synchronized** with code changes
 2. Add a **timestamp** when updating a doc
 3. Link related docs together
-4. Move outdated docs to `archive/` instead of deleting
+4. Delete outdated docs (git keeps the history)
 5. Update this README's index if adding new docs
 
 ---

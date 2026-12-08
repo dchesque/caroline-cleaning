@@ -255,8 +255,7 @@ lib/
 ├── config/                # Configuration
 │   └── webhooks.ts
 │
-├── actions/               # Server Actions
-│   └── webhook.ts
+├── actions/               # Server Actions (auth, recurrences, revalidate)
 │
 └── utils.ts               # Utilities
 

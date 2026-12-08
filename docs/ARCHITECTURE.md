@@ -119,8 +119,7 @@ Admin Panel (Dashboard updates live)
 ```
 Admin Panel (App Component)
     ↓
-useWebhook* Hook (e.g., useNotifyAppointmentCreated)
-    ↓ Server Action (sendWebhookAction)
+webhookService (lib/services/webhookService.ts, e.g. notifyAppointmentCreated)
     ↓
 Supabase (Insert/Update)
     ↓
@@ -200,8 +199,7 @@ caroline-cleaning/
 │   ├── services/                 # Business logic
 │   │   └── webhookService.ts     # Webhook processing
 │   │
-│   ├── actions/                  # Server actions
-│   │   └── webhook.ts            # sendWebhookAction
+│   ├── actions/                  # Server actions (auth.ts, recurrences.ts, revalidate.ts)
 │   │
 │   ├── utils.ts                  # Utility functions
 │   ├── formatters.ts             # Date/currency/phone formatting
@@ -279,7 +277,7 @@ export async function POST(request: Request) {
   const { data } = await supabase.from('messages').insert({...});
   
   // 4. Trigger webhooks if needed
-  await sendWebhookAction('appointment_created', {...});
+  await notifyAppointmentCreated({...}); // lib/services/webhookService.ts
   
   // 5. Return response
   return Response.json({ success: true, data });
@@ -360,25 +358,7 @@ export function useChat() {
 
 ### 2. Server Actions (Secure Mutations)
 
-```ts
-// Exemplo de Server Action
-'use server'
-
-export async function sendWebhookAction(
-  eventType: string,
-  payload: unknown
-) {
-  const secret = process.env.N8N_WEBHOOK_SECRET;
-  const hmac = crypto.createHmac('sha256', secret);
-  hmac.update(JSON.stringify(payload));
-  
-  await fetch(process.env.NEXT_PUBLIC_N8N_WEBHOOK_URL, {
-    method: 'POST',
-    headers: { 'x-webhook-secret': hmac.digest('hex') },
-    body: JSON.stringify({ event: eventType, payload })
-  });
-}
-```
+Server actions live in `lib/actions/` (`auth.ts`, `recurrences.ts`, `revalidate.ts`). Webhooks to n8n are sent through `lib/services/webhookService.ts`.
 
 ### 3. Realtime Subscriptions
 
@@ -458,7 +438,7 @@ Next.js Server (App Router)
     ├── Middleware (auth, rate-limit)
     ├── Pages (SSR/ISR)
     ├── Components (React)
-    └── Hooks (useChat, useWebhook)
+    └── Hooks (useChat)
     ↓
 API Routes (Route Handlers)
     ├── Validation (Zod)
