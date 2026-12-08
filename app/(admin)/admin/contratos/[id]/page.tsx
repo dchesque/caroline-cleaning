@@ -73,6 +73,9 @@ export default async function ContratoDetalhePage({ params }: PageProps) {
     const statusConfig = STATUS_CONTRACT[contract.status as keyof typeof STATUS_CONTRACT]
     const getLabel = (array: { value: string; label: string }[], value: string) => array.find(i => i.value === value)?.label || value
     const recurrence = recurrences[0]
+    // What the customer signed and what the recurrence charges: the agreed value after the discount (same rounding as contratos/novo).
+    const discount = Number(contract.desconto_percentual) || 0
+    const finalValue = Math.round(Number(contract.valor_acordado) * (1 - discount / 100) * 100) / 100
 
     return (
         <div className="space-y-6">
@@ -287,14 +290,19 @@ export default async function ContratoDetalhePage({ params }: PageProps) {
                             <div>
                                 <p className="text-caption text-muted-foreground">Valor por Serviço</p>
                                 <p className="text-h3 font-semibold text-brandy-rose-600">
-                                    {formatCurrency(contract.valor_acordado)}
+                                    {formatCurrency(finalValue)}
                                 </p>
+                                {discount > 0 && (
+                                    <p className="text-caption text-muted-foreground">
+                                        {formatCurrency(contract.valor_acordado)} com {discount}% de desconto
+                                    </p>
+                                )}
                             </div>
                             <div className="pt-4 border-t border-pampas">
                                 <p className="text-caption text-muted-foreground">Estimativa Mensal</p>
                                 <p className="text-h4 font-semibold">
                                     {formatCurrency(
-                                        contract.valor_acordado *
+                                        finalValue *
                                         (contract.frequencia === 'weekly' ? 4 :
                                             contract.frequencia === 'biweekly' ? 2 : 1)
                                     )}

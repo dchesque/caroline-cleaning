@@ -61,10 +61,15 @@ interface ContractRow {
     data_inicio: string
     data_fim?: string | null
     valor_acordado: number
+    desconto_percentual?: number | null
     frequencia: string
     documento_url?: string | null
     clientes?: { nome?: string } | null
 }
+
+// What the customer signed: the agreed value after the discount (same rounding as contratos/novo).
+const finalValue = (c: ContractRow) =>
+    Math.round((Number(c.valor_acordado) || 0) * (1 - (Number(c.desconto_percentual) || 0) / 100) * 100) / 100
 
 export default function ContratosPage() {
     const { t } = useAdminI18n()
@@ -120,7 +125,7 @@ export default function ContratosPage() {
         pendentes: contracts.filter(c => c.status === 'pendente' || c.status === 'enviado').length,
         valorTotal: contracts
             .filter(c => c.status === 'assinado')
-            .reduce((acc, c) => acc + (c.valor_acordado || 0), 0),
+            .reduce((acc, c) => acc + finalValue(c), 0),
     }
 
     return (
@@ -271,7 +276,7 @@ export default function ContratosPage() {
                                                 </Link>
                                             </TableCell>
                                             <TableCell>
-                                                <p className="font-medium">{formatCurrency(contract.valor_acordado)}</p>
+                                                <p className="font-medium">{formatCurrency(finalValue(contract))}</p>
                                                 <p className="text-caption text-muted-foreground capitalize">
                                                     {contract.frequencia}
                                                 </p>
