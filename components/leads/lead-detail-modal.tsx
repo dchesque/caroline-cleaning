@@ -50,7 +50,13 @@ const sourceLabels = {
   form: 'Formulário de Contato'
 }
 
-export function LeadDetailModal({ lead, open, onOpenChange, onLeadUpdated, onConvert }: LeadDetailModalProps) {
+// Remounted per lead: the notes field (and the return-date form) must start from the lead being
+// opened, not keep what was typed for the previous one.
+export function LeadDetailModal(props: LeadDetailModalProps) {
+  return <LeadDetailModalBody key={props.lead?.id} {...props} />
+}
+
+function LeadDetailModalBody({ lead, open, onOpenChange, onLeadUpdated, onConvert }: LeadDetailModalProps) {
   const { t, locale } = useAdminI18n()
   const leadsT = t('leads')
   const common = t('common')
@@ -156,7 +162,7 @@ export function LeadDetailModal({ lead, open, onOpenChange, onLeadUpdated, onCon
   }
 
   const handleSaveNotes = async () => {
-    if (notes === lead.notas) return
+    if (notes === (lead.notas || '')) return
 
     setIsSaving(true)
 
