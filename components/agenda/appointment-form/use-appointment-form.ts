@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo, useCallback } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { toast } from 'sonner'
 import { format } from 'date-fns'
+import { totalDuration, baseFromSavedTotal } from './duration'
 import { parseCurrency, phoneSearchTerm } from '@/lib/formatters'
 import { ServicoTipo, Addon, AddonSelecionado, AppointmentFormData } from '../types'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
@@ -84,10 +85,33 @@ export function useAppointmentForm({
                         .single()
 
                     if (app && !error) {
+                        const savedAddons: AddonSelecionado[] = Array.isArray(app.addons)
+                            ? app.addons.map((a: any) => ({
+                                codigo: a.codigo || a.id,
+                                nome: a.nome,
+                                preco: a.preco || a.preco_unitario || 0,
+                                quantidade: a.quantidade || 1
+                            }))
+                            : []
+
+                        // duracao_minutos is the saved TOTAL: take the add-ons' minutes out to get the base
+                        let baseMinutes: number = app.duracao_minutos
+                        if (savedAddons.length > 0) {
+                            const { data: minutes, error: minError } = await supabase
+                                .from('addons')
+                                .select('codigo, minutos_adicionais')
+                                .in('codigo', savedAddons.map(a => a.codigo))
+                            if (minError) throw minError
+                            baseMinutes = baseFromSavedTotal(app.duracao_minutos, savedAddons.map(a => ({
+                                minutos_adicionais: minutes?.find(m => m.codigo === a.codigo)?.minutos_adicionais,
+                                quantidade: a.quantidade
+                            })))
+                        }
+
                         setFormData({
                             data: app.data,
                             horario_inicio: app.horario_inicio.substring(0, 5),
-                            duracao_minutos: app.duracao_minutos.toString(),
+                            duracao_minutos: baseMinutes.toString(),
                             tipo: app.tipo,
                             status: app.status,
                             valor: app.valor?.toString() || '',
@@ -98,16 +122,7 @@ export function useAppointmentForm({
                         setSelectedClient(app.cliente)
 
                         // Garantir que os addons carregados correspondam ao tipo AddonSelecionado
-                        if (app.addons && Array.isArray(app.addons)) {
-                            setAddonsSelecionados(app.addons.map((a: any) => ({
-                                codigo: a.codigo || a.id,
-                                nome: a.nome,
-                                preco: a.preco || a.preco_unitario || 0,
-                                quantidade: a.quantidade || 1
-                            })))
-                        } else {
-                            setAddonsSelecionados([])
-                        }
+                        setAddonsSelecionados(savedAddons)
                     }
                 } catch (error) {
                     console.error('Error loading appointment:', error)
@@ -200,11 +215,10 @@ export function useAppointmentForm({
     // Calcular duração total
     const duracaoTotal = useMemo(() => {
         const duracaoBase = parseInt(formData.duracao_minutos) || 180
-        const duracaoAddons = addonsSelecionados.reduce((acc, a) => {
-            const addon = addonsDisponiveis.find(ad => ad.codigo === a.codigo)
-            return acc + ((addon?.minutos_adicionais || 0) * a.quantidade)
-        }, 0)
-        return duracaoBase + duracaoAddons
+        return totalDuration(duracaoBase, addonsSelecionados.map(a => ({
+            minutos_adicionais: addonsDisponiveis.find(ad => ad.codigo === a.codigo)?.minutos_adicionais,
+            quantidade: a.quantidade
+        })))
     }, [formData.duracao_minutos, addonsSelecionados, addonsDisponiveis])
 
     // Calcular horário de término
@@ -309,6 +323,18 @@ export function useAppointmentForm({
 
                 // Se houver frequência, cria a recorrência e engatilha o cron
                 if (formData.frequencia && formData.frequencia !== 'one_time') {
+                    // Undo what this save created; the undo's own errors are read too
+                    const undo = async (recurrenceId?: string) => {
+                        const { error: delAppErr } = await supabase.from('agendamentos').delete().eq('id', newApp.id)
+                        const delRecErr = recurrenceId
+                            ? (await supabase.from('recorrencias').delete().eq('id', recurrenceId)).error
+                            : null
+                        if (delAppErr || delRecErr) {
+                            console.error('Undo of recurring save failed', delAppErr, delRecErr)
+                            toast.error('Falha ao desfazer o agendamento parcial; confira a agenda')
+                        }
+                    }
+
                     // Descobre o dia preferido baseado na data inicial
                     const dateObj = new Date(`${formData.data}T12:00:00.000Z`)
                     const dayNames = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday']
@@ -330,14 +356,20 @@ export function useAppointmentForm({
                         .select()
                         .single()
 
-                    if (recError) throw recError
+                    if (recError || !recurrence) {
+                        await undo()
+                        throw recError ?? new Error('recorrencias insert returned no row')
+                    }
 
                     // Associa a recorrência ao agendamento base
-                    if (newApp && recurrence) {
-                        await supabase
-                            .from('agendamentos')
-                            .update({ recorrencia_id: recurrence.id, e_recorrente: true })
-                            .eq('id', newApp.id)
+                    const { error: linkError } = await supabase
+                        .from('agendamentos')
+                        .update({ recorrencia_id: recurrence.id, e_recorrente: true })
+                        .eq('id', newApp.id)
+
+                    if (linkError) {
+                        await undo(recurrence.id)
+                        throw linkError
                     }
 
                     // Gatilho do cron
