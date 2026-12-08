@@ -41,20 +41,22 @@ export function Testimonials() {
                     <h2 className="font-heading text-3xl md:text-4xl text-foreground mb-4">
                         {settings.testimonials_title || 'What Our Clients Say'}
                     </h2>
-                    <a
-                        href={settings.badges_google_reviews_url || '#'}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-2 text-sm text-brandy-rose-600 hover:text-brandy-rose-700 transition-colors"
-                    >
-                        <div className="flex">
-                            {[...Array(5)].map((_, i) => (
-                                <Star key={i} className="w-4 h-4 fill-yellow-400 text-yellow-400" />
-                            ))}
-                        </div>
-                        <span className="font-medium">Average rating {settings.badges_rating || '4.9'} based on {settings.badges_reviews_count || '150+'} reviews</span>
-                        <ExternalLink className="w-3 h-3" />
-                    </a>
+                    {settings.badges_google_reviews_url && (
+                        <a
+                            href={settings.badges_google_reviews_url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-2 text-sm text-brandy-rose-600 hover:text-brandy-rose-700 transition-colors"
+                        >
+                            <div className="flex">
+                                {[...Array(5)].map((_, i) => (
+                                    <Star key={i} className="w-4 h-4 fill-yellow-400 text-yellow-400" />
+                                ))}
+                            </div>
+                            <span className="font-medium">Average rating {settings.badges_rating || '4.9'} based on {settings.badges_reviews_count || '150+'} reviews</span>
+                            <ExternalLink className="w-3 h-3" />
+                        </a>
+                    )}
                 </div>
 
                 {/* Grid */}

@@ -29,6 +29,12 @@ export function normalizePhone(input: string): string | null {
     return digits.length === 10 ? digits : null
 }
 
+/** `tel:+1…`/`sms:+1…` só quando o telefone é um número US válido; senão null (sem link). */
+export function contactHref(scheme: 'tel' | 'sms', phone: string | null | undefined): string | null {
+    const digits = normalizePhone(phone ?? '')
+    return digits ? `${scheme}:+1${digits}` : null
+}
+
 /**
  * Termo de busca: se parece telefone (>= 3 dígitos, só caracteres de telefone),
  * vira só dígitos (sem o 1 de +1); senão volta igual.

@@ -1,4 +1,4 @@
-import { normalizePhone, formatPhoneUS, phoneSearchTerm, isValidPhoneUS } from '../formatters'
+import { normalizePhone, contactHref, formatPhoneUS, phoneSearchTerm, isValidPhoneUS } from '../formatters'
 
 describe('isValidPhoneUS', () => {
   it('agrees with normalizePhone', () => {
@@ -46,5 +46,18 @@ describe('phoneSearchTerm', () => {
     expect(phoneSearchTerm('Maria')).toBe('Maria')
     expect(phoneSearchTerm('12 Oak St')).toBe('12 Oak St')
     expect(phoneSearchTerm('70')).toBe('70')
+  })
+})
+
+describe('contactHref', () => {
+  it('builds +1 links for valid US phones', () => {
+    expect(contactHref('tel', '(704) 555-1234')).toBe('tel:+17045551234')
+    expect(contactHref('sms', '+17045551234')).toBe('sms:+17045551234')
+  })
+
+  it('returns null for invalid or empty phones', () => {
+    expect(contactHref('tel', '704555')).toBeNull()
+    expect(contactHref('sms', '')).toBeNull()
+    expect(contactHref('sms', undefined)).toBeNull()
   })
 })

@@ -1,5 +1,6 @@
 'use client'
 
+import { usePathname } from 'next/navigation'
 import { useState, useEffect, useCallback } from 'react'
 import { Button } from '@/components/ui/button'
 import { MessageCircle } from 'lucide-react'
@@ -23,6 +24,7 @@ function CarolChat(props: WindowProps) {
 }
 
 export function ChatWidget({ mode = 'full' }: { mode?: ChatMode } = {}) {
+    const pathname = usePathname()
     const [isOpen, setIsOpen] = useState(false)
     const { trackEvent } = useTracking()
 
@@ -147,6 +149,9 @@ export function ChatWidget({ mode = 'full' }: { mode?: ChatMode } = {}) {
         onClose: () => handleToggleChat(false),
         className: "w-[90vw] h-[80vh] md:w-[400px] md:h-[600px] mb-4 rounded-xl shadow-2xl",
     }
+
+    // Signing page must stay distraction-free (after all hooks).
+    if (/^\/contrato\/[^/]+\/assinar/.test(pathname ?? '')) return null
 
     return (
         <div className="fixed bottom-4 right-4 z-50 flex flex-col items-end">
