@@ -335,6 +335,7 @@ export const translations = {
         clients: {
             title: 'Clientes',
             subtitle: 'Gerencie seus clientes e leads',
+            loadFailed: 'Erro ao carregar os clientes. A lista abaixo pode estar incompleta: isto não quer dizer que o cliente não existe. Recarregue a página.',
             newClient: 'Novo Cliente',
             filters: {
                 search: 'Buscar clientes por nome ou telefone...',
@@ -577,6 +578,7 @@ export const translations = {
         contracts: {
             title: 'Contratos',
             subtitle: 'Gerencie os contratos dos seus clientes',
+            loadFailed: 'Erro ao carregar os contratos. A lista e os totais abaixo podem estar incompletos. Recarregue a página.',
             newContract: 'Novo Contrato',
             stats: {
                 total: 'Total',
@@ -1782,6 +1784,7 @@ export const translations = {
         clients: {
             title: 'Clients',
             subtitle: 'Manage your clients and leads',
+            loadFailed: 'Could not load the clients. The list below may be incomplete: this does not mean the client does not exist. Reload the page.',
             newClient: 'New Client',
             filters: {
                 search: 'Search clients by name or phone...',
@@ -2025,6 +2028,7 @@ export const translations = {
             title: 'Contracts',
             subtitle: 'Manage your clients\' contracts',
             newContract: 'New Contract',
+            loadFailed: 'Could not load the contracts. The list and the totals below may be incomplete. Reload the page.',
             stats: {
                 total: 'Total',
                 signed: 'Signed',
