@@ -591,6 +591,8 @@ export const handleCreateBooking: StateHandler = async (message, context, servic
     addons: context.selected_addons ?? [],
     client_ip: context.browser_context?.clientIp,
     reschedule_from_id: context.reschedule_from_id ?? null,
+    // What the customer wrote about a first visit. A move keeps the notes of the visit it replaces.
+    notes: context.reschedule_from_id ? undefined : context.notas_visita ?? undefined,
   })
 
   if (result.status === 'conflict') {
@@ -723,8 +725,9 @@ export const handleCreateBooking: StateHandler = async (message, context, servic
       ...done.contextUpdates,
       booking_confirmed: true,
       pending_conversion: pendingConversion,
-      // Used once, whatever the result: it must never reach a later booking
+      // Used once, whatever the result: they must never reach a later booking
       reschedule_from_id: null,
+      notas_visita: null,
       retry_count: 0,
     },
   }

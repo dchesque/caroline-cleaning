@@ -74,18 +74,24 @@ export const handleExplainFirstVisit: StateHandler = async (_message, context, _
   }
 }
 
+/** The customer's own words, as the team reads them in the visit's notes. */
+const VISIT_NOTE_MAX = 500
+
 /**
- * COLLECT_VISIT_PREFERENCES: Collect service type and notes from returning customer
- * who needs a first visit. Then route to ASK_DATE silently.
+ * COLLECT_VISIT_PREFERENCES: The cleaning a returning customer with no service yet has in mind. Then ASK_DATE, silently.
+ * What is booked stays the free 60-minute visit Carol has just announced (set when the account opened): the answer
+ * is kept in the customer's own words and goes to the team with that visit.
  */
 export const handleCollectVisitPreferences: StateHandler = async (message, context, _services, llm) => {
-  const extracted = await llm.extract('visit_preferences', message)
-  // The model is still asked for the notes; the service type comes from the words first
-  const serviceType = parseServiceType(message) ?? extracted?.service_type ?? null
-  const notes = extracted?.extra_notes ?? null
+  // The model only says whether the message answers the question: nothing it writes is stored
+  let answered: string | null = parseServiceType(message)
+  if (!answered) {
+    const read = await llm.extract('visit_preferences', message)
+    answered = read?.service_type ?? read?.extra_notes ?? null
+  }
 
   // Nothing understood: ask again, then offer a call back
-  if (!serviceType && !notes) {
+  if (!answered) {
     return askAgain(
       context,
       'COLLECT_VISIT_PREFERENCES',
@@ -98,9 +104,9 @@ export const handleCollectVisitPreferences: StateHandler = async (message, conte
     response: '',
     silent: true,
     contextUpdates: {
-      service_type: serviceType ?? 'visit',
+      service_type: 'visit',
       duration_minutes: 60,
-      ...(notes ? { notas_visita: notes } : {}),
+      notas_visita: `Customer wrote in the chat: ${message.trim().slice(0, VISIT_NOTE_MAX)}`,
       retry_count: 0,
     },
   }

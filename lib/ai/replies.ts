@@ -177,7 +177,7 @@ export const REPLIES = {
     "No problem, I won't book it. Would you like to pick another date, or is there anything else I can help with?",
   // Said in the same reply that books. The only message that follows is the reminder text (the reminders cron)
   done_booking: (d: Named & Visit) =>
-    `You're all set${comma(d.name)}! Your cleaning is booked for ${formatDateLong(d.date)} at ${formatTime12(d.time)}. We'll text you a reminder before the visit.`,
+    `You're all set${comma(d.name)}! Your visit is booked for ${formatDateLong(d.date)} at ${formatTime12(d.time)}. We'll text you a reminder before the visit.`,
 
   // ── Cancel and reschedule ──
   no_upcoming_appointments: (d: Named) =>

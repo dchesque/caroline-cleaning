@@ -119,7 +119,7 @@ describe('new customer books a visit', () => {
       eventName: 'Schedule', customData: expect.objectContaining({ order_id: 'appt-001' }),
     }))
     // The same reply that follows the yes says it is booked: no question about a confirmation nothing sends
-    expect(reply).toBe("You're all set, John! Your cleaning is booked for Monday, December 14 at 2:00 PM. We'll text you a reminder before the visit.")
+    expect(reply).toBe("You're all set, John! Your visit is booked for Monday, December 14 at 2:00 PM. We'll text you a reminder before the visit.")
     expect(reply).not.toMatch(/confirmation|WhatsApp|SMS/i)
     expect(context()).toMatchObject({ state: 'DONE', booking_id: null, booking_confirmed: true })
     expect(alert).toHaveBeenCalledTimes(1)

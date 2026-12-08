@@ -81,7 +81,7 @@ Which day works for you?`)
 
   it('done_booking', () => {
     expect(REPLIES.done_booking({ name: 'John Smith', date: '2026-12-14', time: '14:00' })).toBe(
-      "You're all set, John! Your cleaning is booked for Monday, December 14 at 2:00 PM. We'll text you a reminder before the visit.")
+      "You're all set, John! Your visit is booked for Monday, December 14 at 2:00 PM. We'll text you a reminder before the visit.")
   })
 
   it('time_not_available', () => {

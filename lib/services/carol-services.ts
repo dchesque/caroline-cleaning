@@ -251,6 +251,8 @@ export interface SessionContext {
     appointments: SessionAppointment[] | null
     booking_confirmed: boolean
     booking_id: string | null
+    /** What a customer with no service yet wrote about the cleaning they have in mind: written to the visit's notes, then cleared. */
+    notas_visita?: string | null
     retry_count: number
     last_error: string | null
     pets_info: string | null
