@@ -17,6 +17,9 @@ import { toast } from 'sonner'
 import { Loader2, Upload } from 'lucide-react'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
 import type { BeforeAfterItem } from '@/types/before-after'
+import { imageExtFromMime, removeStoredImage } from '@/lib/storage-upload'
+
+const BUCKET = 'before-after'
 
 const ALLOWED_TYPES = ['image/jpeg', 'image/png', 'image/webp']
 const MAX_SIZE = 5 * 1024 * 1024 // 5 MB
@@ -53,10 +56,13 @@ export function BeforeAfterModal({
 
     const inputAntesRef = useRef<HTMLInputElement>(null)
     const inputDepoisRef = useRef<HTMLInputElement>(null)
+    // files uploaded in this edit and not saved yet: removed on cancel, on a second pick, or when replaced
+    const pendingRef = useRef<{ antes: string; depois: string }>({ antes: '', depois: '' })
 
     // Reset state on open/item change
     useEffect(() => {
         if (!open) return
+        pendingRef.current = { antes: '', depois: '' }
         if (item) {
             setId(item.id)
             setTitulo(item.titulo)
@@ -97,20 +103,29 @@ export function BeforeAfterModal({
     async function handleUpload(kind: 'antes' | 'depois', file: File) {
         if (!validateFile(file)) return
 
-        const ext = file.name.split('.').pop() ?? 'jpg'
-        const path = `${id}/${kind === 'antes' ? 'antes' : 'depois'}.${ext}`
+        const ext = imageExtFromMime(file.type)
+        if (!ext) {
+            toast.error(ba.invalidFileType)
+            return
+        }
+        // unique name: the file the public site shows is never overwritten before Save
+        const path = `${id}/${kind}-${Date.now()}.${ext}`
 
         kind === 'antes' ? setUploadingAntes(true) : setUploadingDepois(true)
         try {
             const { error: uploadError } = await supabase.storage
                 .from('before-after')
-                .upload(path, file, { upsert: true, contentType: file.type })
+                .upload(path, file, { upsert: false, contentType: file.type })
 
             if (uploadError) throw uploadError
 
             const {
                 data: { publicUrl },
             } = supabase.storage.from('before-after').getPublicUrl(path)
+
+            // a second pick in the same edit: the first upload will never be saved
+            await removeStoredImage(supabase, BUCKET, pendingRef.current[kind])
+            pendingRef.current[kind] = publicUrl
 
             if (kind === 'antes') {
                 setImgAntes(publicUrl)
@@ -147,6 +162,12 @@ export function BeforeAfterModal({
             const { error } = await supabase.from('before_after').upsert(payload)
             if (error) throw error
 
+            // saved: the files this record pointed to before are no longer used
+            const uploaded = pendingRef.current
+            pendingRef.current = { antes: '', depois: '' }
+            if (uploaded.antes && item?.imagem_antes !== imgAntes) await removeStoredImage(supabase, BUCKET, item?.imagem_antes)
+            if (uploaded.depois && item?.imagem_depois !== imgDepois) await removeStoredImage(supabase, BUCKET, item?.imagem_depois)
+
             toast.success(ba.saveSuccess)
             onSaved()
             onOpenChange(false)
@@ -158,11 +179,22 @@ export function BeforeAfterModal({
         }
     }
 
+    // closing without saving: drop what was uploaded in this edit
+    function handleOpenChange(next: boolean) {
+        if (!next) {
+            const { antes, depois } = pendingRef.current
+            pendingRef.current = { antes: '', depois: '' }
+            void removeStoredImage(supabase, BUCKET, antes)
+            void removeStoredImage(supabase, BUCKET, depois)
+        }
+        onOpenChange(next)
+    }
+
     const inputClasses =
         'bg-white border-gray-200 shadow-sm focus:border-brandy-rose-400 focus:ring-brandy-rose-400'
 
     return (
-        <Dialog open={open} onOpenChange={onOpenChange}>
+        <Dialog open={open} onOpenChange={handleOpenChange}>
             <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
                 <DialogHeader>
                     <DialogTitle>
@@ -334,7 +366,7 @@ export function BeforeAfterModal({
                 <DialogFooter>
                     <Button
                         variant="outline"
-                        onClick={() => onOpenChange(false)}
+                        onClick={() => handleOpenChange(false)}
                         disabled={saving}
                     >
                         {ba.cancelButton}

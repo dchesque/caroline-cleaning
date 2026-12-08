@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { useRouter } from 'next/navigation'
 import { createClient } from '@/lib/supabase/client'
 import { Button } from '@/components/ui/button'
@@ -42,6 +42,10 @@ import { cn } from '@/lib/utils'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
 import { getBusinessSettingsByGrupo, saveBusinessSettings, DEFAULT_SETTINGS } from '@/lib/business-config'
 import { revalidateLandingPage } from '@/lib/actions/revalidate'
+import { imageExtFromMime, removeStoredImage } from '@/lib/storage-upload'
+
+const BUCKET = 'company-assets'
+const IMAGE_FIELDS = ['about_image'] as const
 
 export default function PaginaInicialConfigPage() {
     const { t } = useAdminI18n()
@@ -54,6 +58,9 @@ export default function PaginaInicialConfigPage() {
     const [config, setConfig] = useState<any>(DEFAULT_SETTINGS)
 
     const supabase = createClient()
+    // image URLs stored in the database, and files uploaded in this edit that are not saved yet
+    const savedImagesRef = useRef<Record<string, string>>({})
+    const pendingImagesRef = useRef<Record<string, string>>({})
     const inputClasses = "bg-white border-gray-200 shadow-sm focus:border-brandy-rose-400 focus:ring-brandy-rose-400"
 
     const loadConfig = useCallback(async () => {
@@ -72,6 +79,8 @@ export default function PaginaInicialConfigPage() {
                 ...empresaData, 
                 ...lpData 
             }))
+            const stored: any = { ...empresaData, ...lpData }
+            for (const field of IMAGE_FIELDS) savedImagesRef.current[field] = stored[field] ?? ''
             setLoadFailed(false)
         } catch (error) {
             console.error('Error loading settings:', error)
@@ -86,12 +95,27 @@ export default function PaginaInicialConfigPage() {
         loadConfig()
     }, [loadConfig])
 
+    // leaving the page without saving: drop the files uploaded in this edit
+    useEffect(() => () => {
+        for (const url of Object.values(pendingImagesRef.current)) void removeStoredImage(supabase, BUCKET, url)
+    }, [])
+
     const handleSave = async () => {
         setIsSaving(true)
         try {
             // removed fields keep their stored values: leave them out of what is saved
             const { ai_avatar, testimonials_subtitle, ...toSave } = config
             await saveBusinessSettings(toSave, 'pagina_inicial')
+            // saved: previous files (and uploads that were replaced) are no longer used
+            const previous = { ...savedImagesRef.current }
+            const pending = { ...pendingImagesRef.current }
+            pendingImagesRef.current = {}
+            for (const field of IMAGE_FIELDS) {
+                const current = config[field] ?? ''
+                savedImagesRef.current[field] = current
+                if (previous[field] && previous[field] !== current) await removeStoredImage(supabase, BUCKET, previous[field])
+                if (pending[field] && pending[field] !== current) await removeStoredImage(supabase, BUCKET, pending[field])
+            }
             await revalidateLandingPage()
             toast.success(settingsT.saved)
         } catch (error) {
@@ -106,22 +130,30 @@ export default function PaginaInicialConfigPage() {
         const file = e.target.files?.[0]
         if (!file) return
 
+        const fileExt = imageExtFromMime(file.type)
+        if (!fileExt) {
+            toast.error('Error uploading image')
+            e.target.value = ''
+            return
+        }
+
         setIsUploading(field)
         try {
-            const fileExt = file.name.split('.').pop()
-            const fileName = `${field}-${Math.random()}.${fileExt}`
-            const filePath = `landing/${fileName}`
+            const filePath = `landing/${field}-${Date.now()}.${fileExt}`
 
             const { error: uploadError } = await supabase.storage
-                .from('company-assets')
-                .upload(filePath, file)
+                .from(BUCKET)
+                .upload(filePath, file, { upsert: false, contentType: file.type })
 
             if (uploadError) throw uploadError
 
             const { data: { publicUrl } } = supabase.storage
-                .from('company-assets')
+                .from(BUCKET)
                 .getPublicUrl(filePath)
 
+            // a second pick in the same edit: the first upload will never be saved
+            await removeStoredImage(supabase, BUCKET, pendingImagesRef.current[field])
+            pendingImagesRef.current[field] = publicUrl
             setConfig((prev: any) => ({ ...prev, [field]: publicUrl }))
             toast.success('Image uploaded successfully')
         } catch (error) {

@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { useRouter } from 'next/navigation'
 import { createClient } from '@/lib/supabase/client'
 import { Button } from '@/components/ui/button'
@@ -31,6 +31,9 @@ import { useAdminI18n } from '@/lib/admin-i18n/context'
 import { getBusinessSettingsByGrupo, saveBusinessSettings, DEFAULT_SETTINGS } from '@/lib/business-config'
 import { revalidateLandingPage } from '@/lib/actions/revalidate'
 import { ConfigLinkCard } from '@/components/admin/config-link-card'
+import { imageExtFromMime, removeStoredImage } from '@/lib/storage-upload'
+
+const BUCKET = 'company-assets'
 
 export default function EmpresaConfigPage() {
     const { t } = useAdminI18n()
@@ -43,6 +46,9 @@ export default function EmpresaConfigPage() {
     const [config, setConfig] = useState<any>(DEFAULT_SETTINGS)
 
     const supabase = createClient()
+    // logo URL stored in the database, and the file uploaded in this edit that is not saved yet
+    const savedLogoRef = useRef('')
+    const pendingLogoRef = useRef('')
     const inputClasses = "bg-white border-gray-200 shadow-sm focus:border-brandy-rose-400 focus:ring-brandy-rose-400"
 
     const loadConfig = useCallback(async () => {
@@ -50,6 +56,7 @@ export default function EmpresaConfigPage() {
         try {
             const data = await getBusinessSettingsByGrupo('empresa')
             setConfig((prev: any) => ({ ...prev, ...data }))
+            savedLogoRef.current = data.business_logo ?? ''
             setLoadFailed(false)
         } catch (error) {
             console.error('Error loading settings:', error)
@@ -64,10 +71,22 @@ export default function EmpresaConfigPage() {
         loadConfig()
     }, [loadConfig])
 
+    // leaving the page without saving: drop the file uploaded in this edit
+    useEffect(() => () => {
+        void removeStoredImage(supabase, BUCKET, pendingLogoRef.current)
+    }, [])
+
     const handleSave = async () => {
         setIsSaving(true)
         try {
             await saveBusinessSettings(config, 'empresa')
+            // saved: the previous logo (and an upload that was replaced or removed again) is no longer used
+            const previous = savedLogoRef.current
+            const pending = pendingLogoRef.current
+            savedLogoRef.current = config.business_logo ?? ''
+            pendingLogoRef.current = ''
+            if (previous !== savedLogoRef.current) await removeStoredImage(supabase, BUCKET, previous)
+            if (pending && pending !== savedLogoRef.current) await removeStoredImage(supabase, BUCKET, pending)
             await revalidateLandingPage()
             toast.success(settingsT.saved)
         } catch (error) {
@@ -82,24 +101,32 @@ export default function EmpresaConfigPage() {
         const file = e.target.files?.[0]
         if (!file) return
 
+        const fileExt = imageExtFromMime(file.type)
+        if (!fileExt) {
+            toast.error('Error uploading logo')
+            e.target.value = ''
+            return
+        }
+
         setIsUploading(true)
         try {
-            const fileExt = file.name.split('.').pop()
-            const fileName = `logo-${Math.random()}.${fileExt}`
-            const filePath = `logos/${fileName}`
+            const filePath = `logos/logo-${Date.now()}.${fileExt}`
 
             const { error: uploadError } = await supabase.storage
-                .from('company-assets')
-                .upload(filePath, file)
+                .from(BUCKET)
+                .upload(filePath, file, { upsert: false, contentType: file.type })
 
             if (uploadError) throw uploadError
 
             const { data: { publicUrl } } = supabase.storage
-                .from('company-assets')
+                .from(BUCKET)
                 .getPublicUrl(filePath)
 
+            // a second pick in the same edit: the first upload will never be saved
+            await removeStoredImage(supabase, BUCKET, pendingLogoRef.current)
+            pendingLogoRef.current = publicUrl
             setConfig((prev: any) => ({ ...prev, business_logo: publicUrl }))
-            toast.success('Logo uploaded successfuly')
+            toast.success('Logo uploaded successfully')
         } catch (error) {
             console.error('Error uploading logo:', error)
             toast.error('Error uploading logo')
