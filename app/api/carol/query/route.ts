@@ -4,6 +4,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { timingSafeEqual } from 'crypto'
 import { logger } from '@/lib/logger'
 import { CarolQuerySchema, parseJson } from '@/lib/validation/schemas'
+import { CarolServices } from '@/lib/services/carol-services'
 
 function escapeLikePattern(value: string): string {
     return value.replace(/[%_\\]/g, '\\$&');
@@ -103,9 +104,12 @@ async function queryClientInfo(supabase: SupabaseClient, params: ClientInfoParam
     if (client_id) {
         query = query.eq('id', client_id)
     } else if (phone) {
-        // lookups skip archived customers; a read by id does not
-        query = query.eq('telefone', phone).is('deleted_at', null)
+        // the same phone lookup the chat uses: digits only, newest row that is not archived
+        const found = await new CarolServices().findCustomerByPhone(String(phone))
+        if (!found.client_id) return null
+        query = query.eq('id', found.client_id)
     } else if (email) {
+        // lookups skip archived customers; a read by id does not
         query = query.eq('email', email).is('deleted_at', null)
     } else {
         return null
@@ -123,17 +127,8 @@ async function queryClientHistory(supabase: SupabaseClient, params: ClientHistor
 
     let clientId = client_id
 
-    // Se passou telefone, buscar client_id
-    if (!clientId && phone) {
-        const { data: client } = await supabase
-            .from('clientes')
-            .select('id')
-            .eq('telefone', phone)
-            .is('deleted_at', null)
-            .single()
-
-        clientId = client?.id
-    }
+    // No client_id: the same phone lookup the chat uses (digits only, newest row that is not archived)
+    if (!clientId && phone) clientId = (await new CarolServices().findCustomerByPhone(String(phone))).client_id
 
     if (!clientId) return { appointments: [], total_spent: 0 }
 

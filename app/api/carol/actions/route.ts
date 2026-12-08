@@ -64,11 +64,11 @@ export async function POST(request: NextRequest) {
                 break
 
             case 'update_lead':
-                result = await actionUpdateLead(supabase, services, params as UpdateLeadInput)
+                result = await actionUpdateLead(services, params as UpdateLeadInput)
                 break
 
             case 'create_appointment':
-                result = await actionCreateAppointment(supabase, services, session_id, params as CreateAppointmentInput)
+                result = await actionCreateAppointment(services, session_id, params as CreateAppointmentInput)
                 break
 
             case 'confirm_appointment':
@@ -160,23 +160,14 @@ async function actionCreateLead(services: CarolServices, sessionId: string, para
 }
 
 // Atualizar lead
-async function actionUpdateLead(supabase: SupabaseClient, services: CarolServices, params: UpdateLeadInput) {
+async function actionUpdateLead(services: CarolServices, params: UpdateLeadInput) {
     try {
         const { client_id, phone, updates } = params
 
         let clientId = client_id
 
-        // Se não tem client_id, buscar pelo telefone
-        if (!clientId && phone) {
-            const { data } = await supabase
-                .from('clientes')
-                .select('id')
-                .eq('telefone', phone)
-                .is('deleted_at', null)
-                .single()
-
-            clientId = data?.id
-        }
+        // No client_id: the same phone lookup the chat uses (digits only, newest row that is not archived)
+        if (!clientId && phone) clientId = (await services.findCustomerByPhone(String(phone))).client_id
 
         if (!clientId) {
             return { status: 'not_found', message: 'Client not found' }
@@ -190,7 +181,7 @@ async function actionUpdateLead(supabase: SupabaseClient, services: CarolService
 }
 
 // Criar agendamento
-async function actionCreateAppointment(supabase: SupabaseClient, services: CarolServices, sessionId: string, params: CreateAppointmentInput) {
+async function actionCreateAppointment(services: CarolServices, sessionId: string, params: CreateAppointmentInput) {
     try {
         const {
             client_id,
@@ -204,17 +195,8 @@ async function actionCreateAppointment(supabase: SupabaseClient, services: Carol
 
         let clientId = client_id
 
-        // Buscar cliente pelo telefone se necessário
-        if (!clientId && phone) {
-            const { data } = await supabase
-                .from('clientes')
-                .select('id')
-                .eq('telefone', phone)
-                .is('deleted_at', null)
-                .single()
-
-            clientId = data?.id
-        }
+        // No client_id: the same phone lookup the chat uses (digits only, newest row that is not archived)
+        if (!clientId && phone) clientId = (await services.findCustomerByPhone(String(phone))).client_id
 
         if (!clientId) {
             return { status: 'error', message: 'Client not found. Create lead first.' }
