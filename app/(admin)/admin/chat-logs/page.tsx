@@ -18,8 +18,15 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { RefreshCw, Trash2 } from 'lucide-react'
+import { toast } from 'sonner'
 import { SessionList } from './components/SessionList'
 import { SessionSummary } from '@/lib/services/chat-logger'
+
+// Calendar day in the company timezone, N days back (YYYY-MM-DD).
+function dayInNY(daysAgo: number) {
+  const d = new Date(Date.now() - daysAgo * 86_400_000)
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(d)
+}
 
 export default function ChatLogsPage() {
   const router = useRouter()
@@ -37,18 +44,20 @@ export default function ChatLogsPage() {
   const [hasErrors, setHasErrors] = useState(false)
   const [dateRange, setDateRange] = useState('7')
 
+  // The same interval feeds the list and the delete, so the count shown is what gets deleted.
+  const periodFrom = dayInNY(parseInt(dateRange))
+  const periodTo = dayInNY(0)
+
   const fetchSessions = async (page = 1) => {
     setIsLoading(true)
     setError(null)
 
     try {
-      const from = new Date()
-      from.setDate(from.getDate() - parseInt(dateRange))
-
       const params = new URLSearchParams({
         page: String(page),
         page_size: '20',
-        from: from.toISOString(),
+        from: periodFrom,
+        to: `${periodTo}T23:59:59.999Z`,
         has_errors: String(hasErrors),
       })
 
@@ -85,21 +94,20 @@ export default function ChatLogsPage() {
     setError(null)
 
     try {
-      const res = await fetch('/api/admin/chat-logs/delete-all', {
+      const qs = new URLSearchParams({ from: periodFrom, to: periodTo })
+      const res = await fetch(`/api/admin/chat-logs/delete-all?${qs}`, {
         method: 'DELETE',
       })
 
       if (!res.ok) {
-        const data = await res.json()
+        const data = await res.json().catch(() => ({}))
         throw new Error(data.error || 'Failed to delete logs')
       }
-
-      const data = await res.json()
 
       setShowDeleteDialog(false)
       fetchSessions(1)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erro ao excluir logs')
+      toast.error(err instanceof Error ? err.message : 'Erro ao excluir logs')
     } finally {
       setIsDeleting(false)
     }
@@ -119,10 +127,11 @@ export default function ChatLogsPage() {
             variant="destructive"
             size="sm"
             onClick={() => setShowDeleteDialog(true)}
-            disabled={isLoading || pagination.total_count === 0}
+            disabled={isLoading || hasErrors || pagination.total_count === 0}
+            title={hasErrors ? 'Desmarque "Apenas com erros" para excluir o periodo' : undefined}
           >
             <Trash2 className="w-4 h-4 mr-2" />
-            Excluir Todos
+            Excluir periodo
           </Button>
           <Button variant="outline" onClick={() => fetchSessions(pagination.page)}>
             <RefreshCw className="w-4 h-4 mr-2" />
@@ -218,9 +227,9 @@ export default function ChatLogsPage() {
       <AlertDialog open={showDeleteDialog} onOpenChange={setShowDeleteDialog}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Excluir todos os logs?</AlertDialogTitle>
+            <AlertDialogTitle>Excluir os logs do periodo?</AlertDialogTitle>
             <AlertDialogDescription>
-              Esta ação não pode ser desfeita. Isso irá excluir permanentemente todos os {pagination.total_count} logs de conversa.
+              Esta ação não pode ser desfeita. Isso irá excluir permanentemente os logs de {pagination.total_count} sessões de {periodFrom} a {periodTo}. Logs fora desse período não são afetados.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -230,7 +239,7 @@ export default function ChatLogsPage() {
               disabled={isDeleting}
               className="bg-red-600 hover:bg-red-700 focus:ring-red-600"
             >
-              {isDeleting ? 'Excluindo...' : 'Excluir Todos'}
+              {isDeleting ? 'Excluindo...' : 'Excluir periodo'}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

@@ -27,7 +27,6 @@ import {
     DollarSign,
     Settings,
     Menu,
-    MessageSquare,
     BarChart3,
     UserPlus,
     Users2,
@@ -74,8 +73,7 @@ const navigation: NavigationItem[] = [
     { key: 'finance',    href: '/admin/financeiro', icon: DollarSign },
 
     // Communication
-    { key: 'messages',   href: '/admin/mensagens',  icon: MessageSquare, dividerBefore: true },
-    { key: 'chatLogs',   href: '/admin/chat-logs',  icon: Bot },
+    { key: 'chatLogs',   href: '/admin/chat-logs',  icon: Bot, dividerBefore: true },
     { key: 'trackingEvents', href: '/admin/tracking/events', icon: BarChart3 },
 
     // Team & Analytics

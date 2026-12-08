@@ -25,9 +25,9 @@ export async function GET(req: NextRequest) {
 
   const supabase = createAdminClient()
 
-  // Delete logs older than 30 days
+  // Delete logs older than 90 days
   const cutoff = new Date()
-  cutoff.setDate(cutoff.getDate() - 30)
+  cutoff.setDate(cutoff.getDate() - 90)
 
   const { data, error } = await supabase
     .from('chat_logs')

@@ -96,6 +96,25 @@ export function SessionDetail({ sessionId, session, messages }: Props) {
                     <LlmCallsPanel calls={msg.llm_calls} />
                   )}
 
+                  {/* Tool calls (absent on older rows) */}
+                  {msg.tool_calls && msg.tool_calls.length > 0 && (
+                    <div className="border rounded-lg p-3 space-y-2">
+                      <div className="font-medium text-sm">Ferramentas ({msg.tool_calls.length})</div>
+                      {msg.tool_calls.map((tc, i) => (
+                        <div key={i} className="text-xs space-y-1">
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono bg-muted px-1 rounded">{tc.tool}</span>
+                            {tc.success === false && <span className="text-red-600">falhou</span>}
+                            {tc.duration_ms > 0 && <span className="text-muted-foreground">{tc.duration_ms}ms</span>}
+                          </div>
+                          <pre className="bg-muted p-2 rounded overflow-x-auto whitespace-pre-wrap">
+                            {JSON.stringify(tc.args ?? {}, null, 2)}
+                          </pre>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
                   {/* Extracted Data */}
                   {msg.extracted_data && Object.keys(msg.extracted_data).length > 0 && (
                     <ContextViewer data={msg.extracted_data} title="Dados Extraidos" />
