@@ -2,13 +2,14 @@
 -- never audited) and never executed (no Postgres on the machine that wrote it): dry-run it first.
 --
 -- What this file does
--- Deletes the row configuracoes.chave = 'booking_buffer_minutes' (created by migration 04, group 'agendamento',
--- default '30'). It is an orphan: the app's setting booking_buffer_minutes is stored under the chave
+-- Deletes the row configuracoes.chave = 'booking_buffer_minutes' (created by migration 04, categoria 'agendamento',
+-- grupo 'sistema', default '30'). It is an orphan: the app's setting booking_buffer_minutes is stored under the chave
 -- 'buffer_deslocamento' (KEY_MAP in lib/business-config.ts), and that is the row the Sistema screen saves and
 -- the availability SQL function (migrations 14 / schema.sql) reads. Nothing in the code reads the chave
 -- 'booking_buffer_minutes' on purpose. It only does harm by accident: when the settings are loaded, a row with
 -- that chave also becomes the app key booking_buffer_minutes (it is not in REVERSE_KEY_MAP), so it can
--- overwrite the real value on screen depending on row order.
+-- overwrite the real value on screen depending on row order. (The app now skips that row when it loads the
+-- settings, isOrphanRow in lib/business-config.ts, so with that code deployed this delete is only cleanup.)
 --
 -- LOOK AT BOTH VALUES FIRST. The delete throws away the orphan's value by design; if the two disagree,
 -- the owner must decide which one is right BEFORE applying (the real one, 'buffer_deslocamento', stays):

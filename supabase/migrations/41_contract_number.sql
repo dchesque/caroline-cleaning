@@ -14,7 +14,8 @@
 --    reading MAX, so a second simultaneous insert waits for the first to commit and then sees its number.
 --    Smallest correct fix: numero is already UNIQUE, which alone would only turn the race into an error
 --    for the caller to retry. The lock is released by commit/rollback.
--- 4. contratos.enviado_em is in schema.sql but may be missing live: ADD COLUMN IF NOT EXISTS.
+-- 4. contratos.enviado_em is written by the app (the "send contract" action) but no SQL file in this repo
+--    creates it on contratos (schema.sql has that column name only on notificacoes): ADD COLUMN IF NOT EXISTS.
 -- 5. Self-check: inserts a throw-away client and three contracts, ASSERTs the numbers are distinct and
 --    increasing, then raises 'rollback-ok' (caught) so every test row is undone. Any other error,
 --    including a failed ASSERT, aborts the migration. It needs clientes to accept (nome, telefone) only;

@@ -81,7 +81,7 @@ export function SignForm({ id, body }: { id: string; body: string }) {
                         )}
 
                         <div className="max-w-xl mx-auto">
-                            <SignaturePad disabled={saving} onSave={(sig) => setPendingSignature(sig)} />
+                            <SignaturePad disabled={saving} onSave={(sig) => setPendingSignature(sig)} onClear={() => setPendingSignature(null)} />
                         </div>
 
                         <div className="flex justify-center mt-6">
