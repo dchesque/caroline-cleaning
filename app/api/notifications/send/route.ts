@@ -96,13 +96,12 @@ export async function POST(request: NextRequest) {
                 .from('notificacoes')
                 .update({
                     status: 'error',
-                    erro: result.error?.toString() || 'Failed to send'
+                    erro: 'Failed to send' // the provider's text can quote the phone number; sendSMS passes no code
                 })
                 .eq('id', notification.id)
 
             logger.error('[notifications/send] Notification send failed', {
                 notificationId: notification.id,
-                error: result.error?.toString(),
             })
 
             return NextResponse.json({
