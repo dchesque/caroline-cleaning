@@ -20,15 +20,17 @@ type ViewType = 'month' | 'week' | 'day'
 
 interface CalendarViewProps {
     appointments: AgendaAppointment[]
+    /** The day on screen. The page owns it: it loads the visits of that period. */
+    currentDate: Date
+    onDateChange: (date: Date) => void
     onRefresh: () => void
 }
 
-export function CalendarView({ appointments, onRefresh }: CalendarViewProps) {
+export function CalendarView({ appointments, currentDate, onDateChange, onRefresh }: CalendarViewProps) {
     const { t, locale } = useAdminI18n()
     const agendaT = t('agenda')
     const dateLocale = locale === 'pt-BR' ? ptBR : enUS
 
-    const [currentDate, setCurrentDate] = useState(new Date())
     const [view, setView] = useState<ViewType>('month')
     const [isModalOpen, setIsModalOpen] = useState(false)
     const [isDetailModalOpen, setIsDetailModalOpen] = useState(false)
@@ -40,11 +42,11 @@ export function CalendarView({ appointments, onRefresh }: CalendarViewProps) {
 
     const navigate = (direction: 'prev' | 'next') => {
         if (view === 'month') {
-            setCurrentDate(prev => direction === 'next' ? addMonths(prev, 1) : subMonths(prev, 1))
+            onDateChange(direction === 'next' ? addMonths(currentDate, 1) : subMonths(currentDate, 1))
         } else if (view === 'week') {
-            setCurrentDate(prev => direction === 'next' ? addWeeks(prev, 1) : subWeeks(prev, 1))
+            onDateChange(direction === 'next' ? addWeeks(currentDate, 1) : subWeeks(currentDate, 1))
         } else {
-            setCurrentDate(prev => direction === 'next' ? addDays(prev, 1) : subDays(prev, 1))
+            onDateChange(direction === 'next' ? addDays(currentDate, 1) : subDays(currentDate, 1))
         }
     }
 
@@ -101,7 +103,7 @@ export function CalendarView({ appointments, onRefresh }: CalendarViewProps) {
                     <Button variant="outline" size="icon" onClick={() => navigate('next')}>
                         <ChevronRight className="h-4 w-4" />
                     </Button>
-                    <Button variant="ghost" onClick={() => setCurrentDate(new Date())} className="hidden sm:inline-flex">
+                    <Button variant="ghost" onClick={() => onDateChange(new Date())} className="hidden sm:inline-flex">
                         {agendaT.actions?.today}
                     </Button>
                 </div>
