@@ -103,6 +103,8 @@ export function EditClientModal({ open, onOpenChange, clientId, onSuccess }: Edi
     const [activeTab, setActiveTab] = useState('info')
     // The active recurrence as loaded (newest, if there are several); null when the customer has none.
     const [loadedRecurrence, setLoadedRecurrence] = useState<{ id: string; form: RecurrenceForm } | null>(null)
+    // The five recurrence fields as the form opened, recurrence or not: tells whether the admin touched them.
+    const [initialRecurrence, setInitialRecurrence] = useState<RecurrenceForm | null>(null)
 
     const [formData, setFormData] = useState({
         // Info
@@ -174,6 +176,15 @@ export function EditClientModal({ open, onOpenChange, clientId, onSuccess }: Edi
                 setLoadedRecurrence(recurrence && loaded ? { id: recurrence.id, form: loaded } : null)
 
                 if (client) {
+                    // With a recurrence these come from it, not from the customer row or defaults.
+                    const recurrenceFields: RecurrenceForm = loaded ?? {
+                        frequencia: client.frequencia || 'biweekly',
+                        horario: '',
+                        valor: '',
+                        diasServicos: client.tipo_servico_padrao ? [{ dia: client.dia_preferido || 'monday', servico: client.tipo_servico_padrao }] : [],
+                        addonsSelecionados: [],
+                    }
+                    setInitialRecurrence(recurrenceFields)
                     setFormData({
                         nome: client.nome || '',
                         telefone: client.telefone || '',
@@ -186,12 +197,7 @@ export function EditClientModal({ open, onOpenChange, clientId, onSuccess }: Edi
                         bedrooms: client.bedrooms?.toString() || '3',
                         bathrooms: client.bathrooms?.toString() || '2',
                         square_feet: client.square_feet?.toString() || '',
-                        // With a recurrence everything below comes from it, not from the customer row or defaults.
-                        frequencia: loaded?.frequencia ?? (client.frequencia || 'biweekly'),
-                        horario: loaded?.horario ?? '',
-                        valor: loaded?.valor ?? '',
-                        diasServicos: loaded?.diasServicos ?? (client.tipo_servico_padrao ? [{ dia: client.dia_preferido || 'monday', servico: client.tipo_servico_padrao }] : []),
-                        addonsSelecionados: loaded?.addonsSelecionados ?? [],
+                        ...recurrenceFields,
                         acesso_tipo: client.acesso_tipo || 'client_home',
                         acesso_codigo: client.acesso_codigo || '',
                         acesso_instrucoes: client.acesso_instrucoes || '',
@@ -281,7 +287,10 @@ export function EditClientModal({ open, onOpenChange, clientId, onSuccess }: Edi
             toast.error(clientsT.modal.validation.phoneInvalid)
             return
         }
-        {
+        // No recurrence and the recurrence fields left as they opened (a customer made by Carol or a lead form, whose
+        // frequency is not one-time): nothing to validate or write there, so the rest of the customer can be edited.
+        const untouched = !loadedRecurrence && !!initialRecurrence && recurrenceChange(initialRecurrence, formData) === null
+        if (!untouched) {
             const inputError = recurrenceInputError(loadedRecurrence?.form ?? null, formData)
             if (inputError) {
                 setActiveTab('service')
@@ -289,6 +298,8 @@ export function EditClientModal({ open, onOpenChange, clientId, onSuccess }: Edi
                 return
             }
         }
+        // The recurrence write: only what changed; null means no write; one-time deactivates the stored row.
+        const change = untouched ? null : recurrenceChange(loadedRecurrence?.form ?? null, formData)
         setIsSaving(true)
         try {
             // Read first: a failed read or a recurrence that changed since the modal opened stops everything, so no second active row is made.
@@ -303,6 +314,22 @@ export function EditClientModal({ open, onOpenChange, clientId, onSuccess }: Edi
             if ((current?.[0]?.id ?? null) !== (loadedRecurrence?.id ?? null)) {
                 toast.error('A recorrência deste cliente mudou. Feche e abra o cliente de novo.')
                 return
+            }
+
+            // A new recurrence for a customer who had one before (switched to one-time earlier): the newest old row is
+            // turned back on instead of inserting, so it keeps its ultimo_agendamento and data_inicio and the visits it
+            // already generated are not created a second time beside them.
+            let inactiveId: string | null = null
+            if (change && !loadedRecurrence && formData.frequencia !== 'one_time') {
+                const { data: inactive, error: inactiveError } = await supabase
+                    .from('recorrencias')
+                    .select('id')
+                    .eq('cliente_id', clientId)
+                    .eq('ativo', false)
+                    .order('created_at', { ascending: false })
+                    .limit(1)
+                if (inactiveError) throw inactiveError
+                inactiveId = inactive?.[0]?.id ?? null
             }
 
             const servicoPrincipal = formData.diasServicos[0]?.servico || 'regular'
@@ -339,15 +366,18 @@ export function EditClientModal({ open, onOpenChange, clientId, onSuccess }: Edi
 
             if (updateError) throw updateError
 
-            // 2. Recurrence: only what changed; untouched means no write; one-time deactivates the stored row.
-            const change = recurrenceChange(loadedRecurrence?.form ?? null, formData)
+            // 2. Recurrence
             if (change) {
+                // data_inicio belongs to a new row only: a row turned back on keeps its own.
+                const { data_inicio: _newRowOnly, ...reactivate } = change
                 // Switching to one-time turns off EVERY active row of the customer, not only the one loaded.
                 const { error: recurrenceError } = formData.frequencia === 'one_time'
                     ? await supabase.from('recorrencias').update(change).eq('cliente_id', clientId).eq('ativo', true)
                     : loadedRecurrence
                         ? await supabase.from('recorrencias').update(change).eq('id', loadedRecurrence.id)
-                        : await supabase.from('recorrencias').insert([{ cliente_id: clientId, ...change }])
+                        : inactiveId
+                            ? await supabase.from('recorrencias').update(reactivate).eq('id', inactiveId)
+                            : await supabase.from('recorrencias').insert([{ cliente_id: clientId, ...change }])
                 if (recurrenceError) {
                     // The customer is already saved: say so, refresh the page behind and keep the modal open to retry.
                     console.error('Error saving recurrence:', recurrenceError)
@@ -359,7 +389,7 @@ export function EditClientModal({ open, onOpenChange, clientId, onSuccess }: Edi
                 if (formData.frequencia !== 'one_time') {
                     // The customer and recurrence are saved: a failure here only delays the visits to the nightly job.
                     const generated = await runRecurrencesNow()
-                    if ('error' in generated) toast.warning('Cliente salvo. Os agendamentos serão gerados pela rotina noturna.')
+                    if ('error' in generated) toast.warning(clientsT.modal.visitsDeferred)
                 }
             }
 

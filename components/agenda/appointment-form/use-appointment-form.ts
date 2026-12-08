@@ -291,9 +291,31 @@ export function useAppointmentForm({
             return
         }
 
+        const startsRecurrence = !appointmentId && !!formData.frequencia && formData.frequencia !== 'one_time'
+        // recorrencias.valor is NOT NULL and is the price of every generated visit
+        if (startsRecurrence && !(calculatedValues.valorBase > 0)) {
+            toast.error(t('clients').modal.validation.recurrenceValueInvalid)
+            return
+        }
+
         setIsSaving(true)
 
         try {
+            if (startsRecurrence) {
+                // One active recurrence per customer: a second one would double the series. Read before anything is written.
+                const { data: active, error: activeError } = await supabase
+                    .from('recorrencias')
+                    .select('id')
+                    .eq('cliente_id', selectedClient.id)
+                    .eq('ativo', true)
+                    .limit(1)
+                if (activeError) throw activeError
+                if (active?.length) {
+                    toast.error(agendaT.recurrenceExists)
+                    return
+                }
+            }
+
             const horarioFim = calculateEndTime(formData.horario_inicio, duracaoTotal)
 
             const payload = {
@@ -363,6 +385,7 @@ export function useAppointmentForm({
                             dia_preferido: diaPreferido,
                             horario: formData.horario_inicio,
                             tipo_servico: formData.tipo,
+                            duracao_minutos: duracaoTotal,
                             valor: calculatedValues.valorBase || null,
                             data_inicio: formData.data,
                             ultimo_agendamento: formData.data, // Já geramos o de hoje acima

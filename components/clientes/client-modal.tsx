@@ -24,6 +24,7 @@ import { useAdminI18n } from '@/lib/admin-i18n/context'
 import { formatCurrencyInput } from '@/lib/formatters'
 import { HORARIOS } from '@/components/agenda/appointment-form/constants'
 import { recurrenceChange, recurrenceInputError } from '@/lib/recurrence-form'
+import { runRecurrencesNow } from '@/lib/actions/recurrences'
 
 interface ClientModalProps {
     open: boolean
@@ -307,7 +308,8 @@ export function ClientModal({ open, onOpenChange, onSuccess }: ClientModalProps)
                     tipo_servico_padrao: servicoPrincipal,
                     frequencia: formData.frequencia,
                     dia_preferido: diaPrincipal,
-                    status: 'lead',
+                    // a recurring customer is already a customer (after migration 42 nothing else promotes a lead)
+                    status: formData.frequencia !== 'one_time' ? 'ativo' : 'lead',
                     // Acesso
                     acesso_tipo: formData.acesso_tipo,
                     acesso_codigo: formData.acesso_codigo.trim() || null,
@@ -342,6 +344,10 @@ export function ClientModal({ open, onOpenChange, onSuccess }: ClientModalProps)
                     resetForm()
                     return
                 }
+
+                // The customer and recurrence are saved: a failure here only delays the visits to the nightly job.
+                const generated = await runRecurrencesNow()
+                if ('error' in generated) toast.warning(clientsT.modal.visitsDeferred)
             }
 
             toast.success(clientsT.modal.success)

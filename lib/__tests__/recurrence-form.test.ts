@@ -28,10 +28,19 @@ describe('recurrenceChange', () => {
       servicos_por_dia: days,
     })
   })
-  it('sends every column for a new row', () => {
-    expect(recurrenceChange(null, { ...base, horario: '09:00', valor: '80.5' })).toMatchObject({
-      horario: '09:00:00', valor: 80.5, dia_preferido: 'monday', dias_semana: ['monday'], ativo: true,
+  it('sends every column for a new row, with the company day as data_inicio', () => {
+    expect(recurrenceChange(null, { ...base, horario: '09:00', valor: '80.5' }, '2026-12-07')).toMatchObject({
+      horario: '09:00:00', valor: 80.5, dia_preferido: 'monday', dias_semana: ['monday'], ativo: true, data_inicio: '2026-12-07',
     })
+  })
+  it('never sends data_inicio for a stored row', () => {
+    const all = { frequencia: 'monthly', horario: '10:00', valor: '1', diasServicos: [{ dia: 'friday', servico: 'deep' }], addonsSelecionados: ['x'] }
+    expect(recurrenceChange(base, all, '2026-12-07')).not.toHaveProperty('data_inicio')
+  })
+  it('no stored row and the fields as the modal loaded them (empty time and value): nothing changed', () => {
+    const opened: RecurrenceForm = { frequencia: 'biweekly', horario: '', valor: '', diasServicos: [], addonsSelecionados: [] }
+    expect(recurrenceChange(opened, { ...opened })).toBeNull()
+    expect(recurrenceChange(opened, { ...opened, horario: '09:00' })).not.toBeNull()
   })
   it('deactivates the stored row when switched to one-time, and writes nothing without one', () => {
     expect(recurrenceChange(base, { ...base, frequencia: 'one_time' })).toEqual({ ativo: false })

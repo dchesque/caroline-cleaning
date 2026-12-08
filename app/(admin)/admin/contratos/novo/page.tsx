@@ -230,7 +230,15 @@ Property Address: ${selectedCliente ? (selectedCliente.endereco_completo || '___
             }
 
             if (formData.frequencia !== 'one_time') {
-                const { error: recurrenceError } = await supabase.from('recorrencias').insert({
+                // One active recurrence per customer: a second one doubles every visit and reminder. An existing one is kept as it is.
+                const { data: active, error: activeError } = await supabase
+                    .from('recorrencias')
+                    .select('id')
+                    .eq('cliente_id', selectedCliente.id)
+                    .eq('ativo', true)
+                    .limit(1)
+                const hasActive = !activeError && !!active?.length
+                const { error: recurrenceError } = activeError || hasActive ? { error: activeError } : await supabase.from('recorrencias').insert({
                     cliente_id: selectedCliente.id,
                     frequencia: formData.frequencia,
                     dia_preferido: formData.dia_preferido,
@@ -247,8 +255,12 @@ Property Address: ${selectedCliente ? (selectedCliente.endereco_completo || '___
                     return
                 }
 
-                const generated = await runRecurrencesNow()
-                if ('error' in generated) toast.warning('Recorrência salva. Os agendamentos serão gerados pela rotina noturna.')
+                if (hasActive) {
+                    toast.warning('Cliente já tem uma recorrência ativa; o contrato não criou outra. Confira dia, horário e valor no cadastro do cliente.')
+                } else {
+                    const generated = await runRecurrencesNow()
+                    if ('error' in generated) toast.warning('Recorrência salva. Os agendamentos serão gerados pela rotina noturna.')
+                }
             }
 
             toast.success(enviar ? 'Contrato criado e enviado!' : 'Contrato salvo como rascunho!')

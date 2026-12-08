@@ -1,4 +1,5 @@
 import { parseCurrency } from '@/lib/formatters'
+import { todayNY } from '@/lib/utils'
 
 export interface DayService {
   dia: string
@@ -69,11 +70,12 @@ const daysKey = (days: DayService[]) => JSON.stringify(days.map((d) => [d.dia, d
 
 /**
  * The `recorrencias` columns to write, or null for no write at all.
- * - no stored row and a recurrence wanted: every column (a new row);
+ * - no stored row and a recurrence wanted: every column (a new row), with `data_inicio` = the company's day
+ *   (the column default is CURRENT_DATE, which is UTC);
  * - stored row and one-time: `{ ativo: false }` (visits already generated stay);
  * - stored row and a recurrence: only the columns whose form value differs from what was loaded; null when none.
  */
-export function recurrenceChange(stored: RecurrenceForm | null, form: RecurrenceForm): Record<string, unknown> | null {
+export function recurrenceChange(stored: RecurrenceForm | null, form: RecurrenceForm, today: string = todayNY()): Record<string, unknown> | null {
   if (form.frequencia === 'one_time') return stored ? { ativo: false } : null
 
   const dayColumns = {
@@ -85,7 +87,7 @@ export function recurrenceChange(stored: RecurrenceForm | null, form: Recurrence
   const horario = `${form.horario}:00`
   const valor = parseCurrency(form.valor)
   if (!stored) {
-    return { frequencia: form.frequencia, horario, valor, ...dayColumns, addons_selecionados: form.addonsSelecionados, ativo: true }
+    return { frequencia: form.frequencia, horario, valor, ...dayColumns, addons_selecionados: form.addonsSelecionados, ativo: true, data_inicio: today }
   }
 
   const out: Record<string, unknown> = {}
