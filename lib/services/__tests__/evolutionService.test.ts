@@ -122,12 +122,16 @@ describe('an alert that did not reach someone leaves a trace the dashboard count
     expect(written).toEqual([FAILED])
   })
 
-  it('Evolution is set up and there is nobody to send to: recorded too', async () => {
+  // Nothing was tried and nobody is owed the alert: a "failed to send" on the dashboard would blame what the admin chose
+  it('nobody to send to because every admin turned the alert off (and there is no main number): not a failure', async () => {
     delete process.env.EVOLUTION_ADMIN_PHONE
-    setup()
+    setup([
+      { phone: '(704) 555-0111', sms_notifications: false, notification_types: { newLead: true } },
+      { phone: '(704) 555-0112', sms_notifications: true, notification_types: { newLead: false } },
+    ])
     await lead()
     expect(sent()).toHaveLength(0)
-    expect(written).toEqual([FAILED])
+    expect(written).toEqual([])
   })
 
   it('every recipient reached: nothing is written', async () => {

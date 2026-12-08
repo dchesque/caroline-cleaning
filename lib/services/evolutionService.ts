@@ -193,7 +193,8 @@ async function getEligiblePhones(eventType: EvolutionEventType): Promise<string[
  * + notification_types[key] = true + a US phone on the profile.
  * EVOLUTION_ADMIN_PHONE (if set) is always included as a catch-all regardless of profile prefs.
  *
- * An alert that does not reach every recipient is recorded in `notificacoes` (status 'error').
+ * An alert that was sent and did not reach every recipient is recorded in `notificacoes` (status 'error').
+ * Nobody to send to (every admin turned it off and there is no main number) is not a failure: nothing is recorded.
  *
  * Fire-and-forget safe: call without await or with await — never throws, never blocks callers.
  */
@@ -214,7 +215,6 @@ export async function notifyAdmins(
 
         if (phones.length === 0) {
             logger.info('[Evolution] no eligible recipients', { eventType })
-            await recordFailure(eventType, 'No recipient for this alert')
             return
         }
 
