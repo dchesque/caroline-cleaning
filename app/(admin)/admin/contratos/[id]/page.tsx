@@ -15,7 +15,7 @@ import {
     FileText,
     Send
 } from 'lucide-react'
-import { formatCurrency, formatDate } from '@/lib/utils'
+import { formatCurrency, formatDate, todayNY } from '@/lib/utils'
 import { SERVICE_TYPES, FREQUENCIES, WEEKDAYS } from '@/lib/constants'
 import { SendContractButton } from './SendContractButton'
 import { formatPhoneUS } from '@/lib/formatters'
@@ -27,6 +27,11 @@ const STATUS_CONTRACT = {
     assinado: { label: 'Assinado', variant: 'success' },
     cancelado: { label: 'Cancelado', variant: 'destructive' },
 } as const
+
+// This page is rendered on the server (UTC in the container): instants are shown on the company's clock.
+const dayNY = (iso: string) => formatDate(todayNY(new Date(iso)))
+const dayTimeNY = (iso: string) =>
+    `${dayNY(iso)} às ${new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' }).format(new Date(iso))}`
 
 interface PageProps {
     params: Promise<{ id: string }>
@@ -68,6 +73,9 @@ export default async function ContratoDetalhePage({ params }: PageProps) {
     const statusConfig = STATUS_CONTRACT[contract.status as keyof typeof STATUS_CONTRACT]
     const getLabel = (array: { value: string; label: string }[], value: string) => array.find(i => i.value === value)?.label || value
     const recurrence = recurrences[0]
+    // What the customer signed and what the recurrence charges: the agreed value after the discount (same rounding as contratos/novo).
+    const discount = Number(contract.desconto_percentual) || 0
+    const finalValue = Math.round(Number(contract.valor_acordado) * (1 - discount / 100) * 100) / 100
 
     return (
         <div className="space-y-6">
@@ -89,13 +97,13 @@ export default async function ContratoDetalhePage({ params }: PageProps) {
                             </Badge>
                         </div>
                         <p className="text-body text-muted-foreground">
-                            Criado em {formatDate(contract.created_at)}
+                            Criado em {dayNY(contract.created_at)}
                         </p>
                     </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                    {contract.status === 'pendente' && (
-                        <SendContractButton contractId={contract.id} />
+                    {(contract.status === 'pendente' || contract.status === 'enviado') && (
+                        <SendContractButton contractId={contract.id} resend={contract.status === 'enviado'} />
                     )}
                     
                     {/* Button for iPad or local signature */}
@@ -204,7 +212,7 @@ export default async function ContratoDetalhePage({ params }: PageProps) {
                                         <div className="mt-4 space-y-1">
                                             {contract.data_assinatura && (
                                                 <p className="text-xs text-muted-foreground">
-                                                    Assinado em: {formatDate(contract.data_assinatura)} às {new Date(contract.data_assinatura).toLocaleTimeString()}
+                                                    Assinado em: {dayTimeNY(contract.data_assinatura)}
                                                 </p>
                                             )}
                                             {contract.ip_assinatura && (
@@ -233,7 +241,7 @@ export default async function ContratoDetalhePage({ params }: PageProps) {
                                     <div>
                                         <p className="text-body-sm font-medium">Contrato criado</p>
                                         <p className="text-caption text-muted-foreground">
-                                            {formatDate(contract.created_at)} às {new Date(contract.created_at).toLocaleTimeString()}
+                                            {dayTimeNY(contract.created_at)}
                                         </p>
                                     </div>
                                 </div>
@@ -245,7 +253,7 @@ export default async function ContratoDetalhePage({ params }: PageProps) {
                                         <div>
                                             <p className="text-body-sm font-medium">Enviado para o cliente</p>
                                             <p className="text-caption text-muted-foreground">
-                                                {formatDate(contract.enviado_em)}
+                                                {dayTimeNY(contract.enviado_em)}
                                             </p>
                                         </div>
                                     </div>
@@ -258,7 +266,7 @@ export default async function ContratoDetalhePage({ params }: PageProps) {
                                         <div>
                                             <p className="text-body-sm font-medium">Assinado pelo cliente</p>
                                             <p className="text-caption text-muted-foreground">
-                                                {formatDate(contract.data_assinatura)}
+                                                {dayTimeNY(contract.data_assinatura)}
                                             </p>
                                         </div>
                                     </div>
@@ -282,14 +290,19 @@ export default async function ContratoDetalhePage({ params }: PageProps) {
                             <div>
                                 <p className="text-caption text-muted-foreground">Valor por Serviço</p>
                                 <p className="text-h3 font-semibold text-brandy-rose-600">
-                                    {formatCurrency(contract.valor_acordado)}
+                                    {formatCurrency(finalValue)}
                                 </p>
+                                {discount > 0 && (
+                                    <p className="text-caption text-muted-foreground">
+                                        {formatCurrency(contract.valor_acordado)} com {discount}% de desconto
+                                    </p>
+                                )}
                             </div>
                             <div className="pt-4 border-t border-pampas">
                                 <p className="text-caption text-muted-foreground">Estimativa Mensal</p>
                                 <p className="text-h4 font-semibold">
                                     {formatCurrency(
-                                        contract.valor_acordado *
+                                        finalValue *
                                         (contract.frequencia === 'weekly' ? 4 :
                                             contract.frequencia === 'biweekly' ? 2 : 1)
                                     )}

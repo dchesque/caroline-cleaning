@@ -339,6 +339,7 @@ export const translations = {
         clients: {
             title: 'Clientes',
             subtitle: 'Gerencie seus clientes e leads',
+            loadFailed: 'Erro ao carregar os clientes. A lista abaixo pode estar incompleta: isto não quer dizer que o cliente não existe. Recarregue a página.',
             newClient: 'Novo Cliente',
             filters: {
                 search: 'Buscar clientes por nome ou telefone...',
@@ -378,6 +379,20 @@ export const translations = {
                 monthly: 'Mensal',
                 oneTime: 'Avulso',
                 regular: 'Regular',
+            },
+            statusChange: {
+                failed: 'Não foi possível alterar o status. Nada foi alterado.',
+                failedAfterRecurrences: (recurrences: number) => `O status NÃO foi alterado${recurrences > 0 ? `, mas ${recurrences} recorrência(s) do cliente já foram desativadas` : ''}. Tente novamente.`,
+                // 'pausado' e 'cancelado': o que parou e o que o admin ainda precisa fazer à mão
+                stopped: (recurrences: number, futureVisits: number | null) =>
+                    (recurrences > 0
+                        ? `${recurrences} recorrência(s) desativada(s): nenhuma visita nova será criada. Para retomar depois, configure a recorrência de novo no cadastro do cliente. `
+                        : 'O cliente não tinha recorrência ativa. ') +
+                    (futureVisits === null
+                        ? 'Não foi possível contar as visitas futuras: confira a Agenda e cancele as que ainda estiverem marcadas.'
+                        : futureVisits > 0
+                            ? `${futureVisits} visita(s) de hoje em diante CONTINUAM na Agenda e o lembrete por SMS ainda sai para elas: cancele-as manualmente.`
+                            : 'Não há visitas futuras na Agenda.'),
             },
             deleteDialog: {
                 title: 'Arquivar cliente',
@@ -426,6 +441,7 @@ export const translations = {
                     noDays: 'Nenhum dia configurado.',
                     addDay: 'Adicionar Dia',
                     addons: 'Add-ons',
+                    addonsNote: 'Só anotação: aparecem na ficha do cliente, mas NÃO entram no valor nem nas visitas geradas pela recorrência. Some o preço no valor base e marque o add-on em cada visita, pela Agenda.',
                     accessType: 'Tipo de Acesso',
                     accessTypes: {
                         clientHome: 'Cliente em casa',
@@ -456,10 +472,19 @@ export const translations = {
                     recurrenceDaysInvalid: 'Escolha pelo menos um dia da semana para a recorrência',
                 },
                 success: 'Cliente cadastrado com sucesso!',
+                duplicatePhone: (name: string) => `Já existe um cliente com este telefone: ${name}. Nada foi salvo. Abra o cadastro dele, ou clique em Finalizar de novo para cadastrar mesmo assim (ficarão dois clientes com o mesmo telefone).`,
+                duplicateOpen: 'Abrir cadastro',
                 error: 'Erro ao salvar cliente',
                 recurrenceNotSaved: 'Cliente salvo, mas a recorrência não foi salva. Abra o cliente e configure a recorrência.',
+                serviceTypeRefused: 'O banco de dados ainda não aceita o tipo de serviço escolhido (um tipo criado na tela Serviços precisa ser liberado no banco). Escolha outro tipo ou peça ao desenvolvedor.',
                 visitsDeferred: 'Cliente salvo. Os agendamentos serão gerados pela rotina noturna.',
                 recurrenceReused: 'A recorrência anterior deste cliente foi reativada. As visitas que já estavam na Agenda foram mantidas; o novo dia, horário e valor valem depois da última delas.',
+                recurrenceVisitsKept: (visits: number | null) => visits === null
+                    ? 'Recorrência salva. Não foi possível contar as visitas já geradas: elas continuam na Agenda com o dia, horário e valor ANTIGOS. Confira a Agenda.'
+                    : `Recorrência salva, mas ${visits} visita(s) já gerada(s) continuam na Agenda com o dia, horário e valor ANTIGOS. A mudança só vale para as visitas criadas depois da última delas. Corrija ou cancele essas visitas na Agenda.`,
+                oneTimeVisitsKept: (visits: number | null) => visits === null
+                    ? 'Recorrência desativada. Não foi possível contar as visitas já geradas: confira a Agenda e cancele as que não devem acontecer.'
+                    : `Recorrência desativada, mas ${visits} visita(s) já gerada(s) CONTINUAM na Agenda e o lembrete por SMS ainda sai para elas. Cancele manualmente as que não devem acontecer.`,
                 loadFailed: 'Não foi possível carregar os dados deste cliente. Nada pode ser salvo: feche e abra o cliente de novo.',
             }
         },
@@ -581,6 +606,7 @@ export const translations = {
         contracts: {
             title: 'Contratos',
             subtitle: 'Gerencie os contratos dos seus clientes',
+            loadFailed: 'Erro ao carregar os contratos. A lista e os totais abaixo podem estar incompletos. Recarregue a página.',
             newContract: 'Novo Contrato',
             stats: {
                 total: 'Total',
@@ -715,10 +741,12 @@ export const translations = {
                 validation: {
                     required: 'Código e Nome são obrigatórios',
                     codeFormat: 'Código deve conter apenas letras minúsculas e underscore',
+                    durationAndMultiplier: 'Informe o multiplicador de preço e a duração em minutos (os dois maiores que zero)',
                     addonRequired: 'Código, Nome e Preço são obrigatórios',
                 },
                 confirmDelete: 'Tem certeza que deseja excluir?',
                 successCreate: 'Criado com sucesso!',
+                newCodeWarning: 'Atenção: este código de serviço é novo e o banco de dados ainda não o aceita em visitas, recorrências, contratos nem no cadastro do cliente. Salvar com este tipo vai dar erro até o banco ser atualizado (peça ao desenvolvedor).',
                 successUpdate: 'Atualizado com sucesso!',
                 successDelete: 'Excluído com sucesso!',
                 successStatusUpdate: 'Status atualizado!',
@@ -1790,6 +1818,7 @@ export const translations = {
         clients: {
             title: 'Clients',
             subtitle: 'Manage your clients and leads',
+            loadFailed: 'Could not load the clients. The list below may be incomplete: this does not mean the client does not exist. Reload the page.',
             newClient: 'New Client',
             filters: {
                 search: 'Search clients by name or phone...',
@@ -1829,6 +1858,19 @@ export const translations = {
                 monthly: 'Monthly',
                 oneTime: 'One Time',
                 regular: 'Regular',
+            },
+            statusChange: {
+                failed: 'Could not change the status. Nothing was changed.',
+                failedAfterRecurrences: (recurrences: number) => `The status was NOT changed${recurrences > 0 ? `, but ${recurrences} recurrence(s) of this client were already turned off` : ''}. Try again.`,
+                stopped: (recurrences: number, futureVisits: number | null) =>
+                    (recurrences > 0
+                        ? `${recurrences} recurrence(s) turned off: no new visit will be created. To resume later, set the recurrence up again in the client record. `
+                        : 'The client had no active recurrence. ') +
+                    (futureVisits === null
+                        ? 'Could not count the future visits: check the Agenda and cancel the ones still booked.'
+                        : futureVisits > 0
+                            ? `${futureVisits} visit(s) from today on are STILL in the Agenda and the SMS reminder still goes out for them: cancel them manually.`
+                            : 'There are no future visits in the Agenda.'),
             },
             deleteDialog: {
                 title: 'Archive client',
@@ -1877,6 +1919,7 @@ export const translations = {
                     noDays: 'No days configured.',
                     addDay: 'Add Day',
                     addons: 'Add-ons',
+                    addonsNote: 'A note only: they show in the client record, but are NOT added to the price or to the visits the recurrence generates. Add their price to the base value and tick the add-on on each visit, in the Agenda.',
                     accessType: 'Access Type',
                     accessTypes: {
                         clientHome: 'Client at home',
@@ -1907,10 +1950,19 @@ export const translations = {
                     recurrenceDaysInvalid: 'Choose at least one weekday for the recurrence',
                 },
                 success: 'Client registered successfully!',
+                duplicatePhone: (name: string) => `A client with this phone already exists: ${name}. Nothing was saved. Open that record, or click Finish again to register anyway (there will be two clients with the same phone).`,
+                duplicateOpen: 'Open record',
                 error: 'Error saving client',
                 recurrenceNotSaved: 'Client saved, but the recurrence was not. Open the client and set the recurrence there.',
+                serviceTypeRefused: 'The database does not accept the chosen service type yet (a type created on the Services screen has to be allowed in the database). Choose another type or ask the developer.',
                 visitsDeferred: 'Client saved. The visits will be generated by the nightly job.',
                 recurrenceReused: "This client's previous recurrence was turned back on. The visits already in the Agenda were kept; the new day, time and price apply after the last of them.",
+                recurrenceVisitsKept: (visits: number | null) => visits === null
+                    ? 'Recurrence saved. Could not count the visits already generated: they stay in the Agenda with the OLD weekday, time and price. Check the Agenda.'
+                    : `Recurrence saved, but ${visits} visit(s) already generated stay in the Agenda with the OLD weekday, time and price. The change only applies to visits created after the last of them. Fix or cancel those visits in the Agenda.`,
+                oneTimeVisitsKept: (visits: number | null) => visits === null
+                    ? 'Recurrence turned off. Could not count the visits already generated: check the Agenda and cancel the ones that should not happen.'
+                    : `Recurrence turned off, but ${visits} visit(s) already generated are STILL in the Agenda and the SMS reminder still goes out for them. Cancel manually the ones that should not happen.`,
                 loadFailed: "Could not load this client's data. Nothing can be saved: close and open the client again.",
             }
         },
@@ -2033,6 +2085,7 @@ export const translations = {
             title: 'Contracts',
             subtitle: 'Manage your clients\' contracts',
             newContract: 'New Contract',
+            loadFailed: 'Could not load the contracts. The list and the totals below may be incomplete. Reload the page.',
             stats: {
                 total: 'Total',
                 signed: 'Signed',
@@ -2166,10 +2219,12 @@ export const translations = {
                 validation: {
                     required: 'Code and Name are required',
                     codeFormat: 'Code must contain only lowercase letters and underscore',
+                    durationAndMultiplier: 'Enter the price multiplier and the duration in minutes (both greater than zero)',
                     addonRequired: 'Code, Name and Price are required',
                 },
                 confirmDelete: 'Are you sure you want to delete?',
                 successCreate: 'Created successfully!',
+                newCodeWarning: 'Warning: this service code is new and the database does not accept it yet in visits, recurrences, contracts or the client record. Saving with this type will fail until the database is updated (ask the developer).',
                 successUpdate: 'Updated successfully!',
                 successDelete: 'Deleted successfully!',
                 successStatusUpdate: 'Status updated!',

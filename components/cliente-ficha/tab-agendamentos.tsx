@@ -41,7 +41,8 @@ import {
     TrendingUp,
     Ban
 } from 'lucide-react'
-import { format, startOfMonth, endOfMonth, parseISO } from 'date-fns'
+import { format, endOfMonth, parseISO } from 'date-fns'
+import { todayNY } from '@/lib/utils'
 import { toast } from 'sonner'
 import { AppointmentModal } from '@/components/agenda/appointment-modal'
 
@@ -76,7 +77,6 @@ const TIPO_LABELS: Record<string, string> = {
 
 interface TabAgendamentosProps {
     clientId: string
-    clientName?: string
 }
 
 // valor_final is a generated column; fall back to the form's formula for rows that lack it
@@ -95,10 +95,10 @@ export function TabAgendamentos({ clientId }: TabAgendamentosProps) {
     const supabase = createClient()
 
     // Calcular métricas
-    const now = new Date()
-    const monthStart = format(startOfMonth(now), 'yyyy-MM-dd')
-    const monthEnd = format(endOfMonth(now), 'yyyy-MM-dd')
-    const today = format(now, 'yyyy-MM-dd')
+    // The company's day (New York), not the day on the admin's computer.
+    const today = todayNY()
+    const monthStart = `${today.slice(0, 8)}01`
+    const monthEnd = format(endOfMonth(parseISO(today)), 'yyyy-MM-dd')
 
     // Separar próximos e histórico
     const upcoming = appointments.filter(a => a.data >= today && !['cancelado', 'concluido'].includes(a.status))
@@ -453,7 +453,7 @@ export function TabAgendamentos({ clientId }: TabAgendamentosProps) {
                                     </TableRow>
                                 </TableHeader>
                                 <TableBody>
-                                    {history.slice(0, 10).map((app) => (
+                                    {history.map((app) => (
                                         <TableRow key={app.id}>
                                             <TableCell>{format(parseISO(app.data), "dd/MM/yyyy")}</TableCell>
                                             <TableCell>{TIPO_LABELS[app.tipo] || app.tipo}</TableCell>

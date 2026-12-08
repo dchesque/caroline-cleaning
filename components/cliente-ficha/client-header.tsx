@@ -42,7 +42,7 @@ import { toast } from 'sonner'
 import { cn } from '@/lib/utils'
 import { AppointmentModal } from '@/components/agenda/appointment-modal'
 import { formatPhoneUS, normalizePhone } from '@/lib/formatters'
-import { archiveClient } from '@/lib/archive-client'
+import { archiveClient, setClientStatus } from '@/lib/archive-client'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
 
 interface ClientHeaderProps {
@@ -61,7 +61,9 @@ export function ClientHeader({ client }: ClientHeaderProps) {
     const router = useRouter()
     const searchParams = useSearchParams()
     const supabase = createClient()
-    const archiveT = useAdminI18n().t('clients').deleteDialog
+    const clientsT = useAdminI18n().t('clients')
+    const archiveT = clientsT.deleteDialog
+    const statusT = clientsT.statusChange
     // tel:/sms:/WhatsApp links exist only for a phone that normalises to 10 digits
     const phone = normalizePhone(client.telefone || '')
     const [isDeleting, setIsDeleting] = useState(false)
@@ -82,18 +84,26 @@ export function ClientHeader({ client }: ClientHeaderProps) {
     // Função para alterar status
     const handleStatusChange = async (newStatus: string) => {
         try {
-            const { error } = await supabase
-                .from('clientes')
-                .update({ status: newStatus })
-                .eq('id', client.id)
-
-            if (error) throw error
+            // 'pausado' and 'cancelado' also turn the recurrences off (setClientStatus)
+            const outcome = await setClientStatus(supabase, client.id, newStatus)
+            if (outcome.result !== 'ok') {
+                toast.error(outcome.result === 'status_failed' ? statusT.failedAfterRecurrences(outcome.recurrences) : statusT.failed)
+                if (outcome.result === 'status_failed') router.refresh()
+                return
+            }
 
             setCurrentStatus(newStatus)
-            toast.success(`Status alterado para ${STATUS_CONFIG[newStatus as keyof typeof STATUS_CONFIG]?.label}`)
+            const done = `Status alterado para ${STATUS_CONFIG[newStatus as keyof typeof STATUS_CONFIG]?.label}`
+            if (outcome.stopped) {
+                // stays on screen until dismissed: it tells the admin what is still left to do by hand
+                toast.warning(done, { description: statusT.stopped(outcome.stopped.recurrences, outcome.stopped.futureVisits), duration: Infinity, closeButton: true })
+                router.refresh() // the tabs show the recurrence, now off
+            } else {
+                toast.success(done)
+            }
         } catch (error) {
-            console.error('Error updating status:', error)
-            toast.error('Erro ao alterar status')
+            console.error('Error updating status:', error instanceof Error ? error.name : 'unknown')
+            toast.error(statusT.failed)
         }
     }
 

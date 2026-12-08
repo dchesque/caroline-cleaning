@@ -3,6 +3,8 @@
 // shortcut: the contract UUID is the signing capability; add an expiring token if links start being forwarded
 import { createAdminClient } from '@/lib/supabase/server'
 import { logger } from '@/lib/logger'
+import { headers } from 'next/headers'
+import { getClientIp } from '@/lib/rate-limit'
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const PNG_DATA_URL_RE = /^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/
@@ -24,6 +26,8 @@ export async function signContract(id: string, signature: string): Promise<SignC
   }
 
   const supabase = createAdminClient()
+  // Where the signature came from; null when no trusted proxy header says (see getClientIp). The column is VARCHAR(45).
+  const ip = getClientIp({ headers: await headers() } as Request)
 
   // Conditional update: a second submit matches zero rows, so the first signature is never overwritten.
   const { data, error } = await supabase
@@ -32,6 +36,7 @@ export async function signContract(id: string, signature: string): Promise<SignC
       assinatura_cliente: signature,
       data_assinatura: new Date().toISOString(),
       status: 'assinado',
+      ip_assinatura: ip === 'unknown' ? null : ip.slice(0, 45),
     })
     .eq('id', id)
     .in('status', SIGNABLE)

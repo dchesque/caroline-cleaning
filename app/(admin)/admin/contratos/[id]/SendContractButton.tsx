@@ -6,7 +6,7 @@ import { Send, Loader2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { requestContractSignature } from './actions'
 
-export function SendContractButton({ contractId }: { contractId: string }) {
+export function SendContractButton({ contractId, resend = false }: { contractId: string; resend?: boolean }) {
     const [loading, setLoading] = useState(false)
 
     const handleSend = async () => {
@@ -26,9 +26,9 @@ export function SendContractButton({ contractId }: { contractId: string }) {
     }
 
     return (
-        <Button className="gap-2" onClick={handleSend} disabled={loading}>
+        <Button className="gap-2" variant={resend ? 'outline' : 'default'} onClick={handleSend} disabled={loading}>
             {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
-            Enviar para Cliente
+            {resend ? 'Reenviar SMS' : 'Enviar para Cliente'}
         </Button>
     )
 }

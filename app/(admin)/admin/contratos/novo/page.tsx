@@ -1,7 +1,7 @@
 // app/(admin)/admin/contratos/novo/page.tsx
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { createClient } from '@/lib/supabase/client'
@@ -25,6 +25,7 @@ import { runRecurrencesNow } from '@/lib/actions/recurrences'
 import { readInactiveRecurrences, recurrenceActivation } from '@/lib/recurrence-form'
 import type { PostgrestError } from '@supabase/supabase-js'
 import { logger } from '@/lib/logger'
+import { baselineOnTextEdit, textIsBehindForm } from './manual-text'
 
 const TIPOS_SERVICO = [
     { value: 'regular', label: 'Regular Cleaning' },
@@ -74,6 +75,18 @@ export default function NovoContratoPage() {
     // State do texto do contrato editável
     const [contractBody, setContractBody] = useState('')
     const [isCustomText, setIsCustomText] = useState(false)
+    // The form the text was last built from (see manual-text.ts): a later change is not in the text.
+    const formAtManualEdit = useRef('')
+
+    // The text carries the customer's name, address, phone and e-mail, and the customer reads it on the signing
+    // page: with another customer chosen, a hand-edited text is never kept (it would show one customer's data to another).
+    const changeCliente = (cliente: ClienteOption | null) => {
+        if (isCustomText) {
+            setIsCustomText(false)
+            toast.warning('Ao trocar de cliente, o texto do contrato é refeito com os dados do cliente escolhido. Os ajustes feitos à mão no texto foram descartados: refaça-os se precisar.')
+        }
+        setSelectedCliente(cliente)
+    }
 
     const supabase = createClient()
 
@@ -182,7 +195,7 @@ Property Address: ${selectedCliente ? (selectedCliente.endereco_completo || '___
         }
     }, [searchTerm, supabase])
 
-    const handleSave = async (enviar: boolean = false) => {
+    const handleSave = async () => {
         if (!selectedCliente) {
             toast.error('Selecione um cliente')
             return
@@ -206,6 +219,13 @@ Property Address: ${selectedCliente ? (selectedCliente.endereco_completo || '___
             }
         }
 
+        // A hand-edited text is not rewritten by the form: what the customer signs could differ from what is recorded.
+        if (textIsBehindForm(isCustomText, formAtManualEdit.current, formData) && !window.confirm(
+            'O texto do contrato foi editado à mão e, depois disso, o formulário mudou (serviço, frequência, valor, desconto, datas ou horário). O texto NÃO foi atualizado: o cliente vai assinar o texto como está na tela.\n\nConfira o texto. Salvar mesmo assim?'
+        )) {
+            return
+        }
+
         setIsSaving(true)
 
         try {
@@ -220,7 +240,7 @@ Property Address: ${selectedCliente ? (selectedCliente.endereco_completo || '___
                     data_inicio: formData.data_inicio,
                     data_fim: formData.data_fim || null,
                     renovacao_automatica: formData.renovacao_automatica,
-                    status: enviar ? 'enviado' : 'pendente',
+                    status: 'pendente',
                     documento_corpo: contractBody, // Salva o texto do contrato
                 })
                 .select()
@@ -298,7 +318,7 @@ Property Address: ${selectedCliente ? (selectedCliente.endereco_completo || '___
                 }
             }
 
-            toast.success(enviar ? 'Contrato criado e enviado!' : 'Contrato salvo como rascunho!')
+            toast.success('Contrato salvo como rascunho!')
             router.push(`/admin/contratos/${contrato.id}`)
 
         } catch (error) {
@@ -359,7 +379,7 @@ Property Address: ${selectedCliente ? (selectedCliente.endereco_completo || '___
                                             key={cliente.id}
                                             className="p-3 hover:bg-pampas cursor-pointer transition-colors"
                                             onClick={() => {
-                                                setSelectedCliente(cliente)
+                                                changeCliente(cliente)
                                                 setSearchTerm('')
                                             }}
                                         >
@@ -387,7 +407,7 @@ Property Address: ${selectedCliente ? (selectedCliente.endereco_completo || '___
                                         <Button
                                             variant="ghost"
                                             size="sm"
-                                            onClick={() => setSelectedCliente(null)}
+                                            onClick={() => changeCliente(null)}
                                         >
                                             Alterar
                                         </Button>
@@ -539,12 +559,13 @@ Property Address: ${selectedCliente ? (selectedCliente.endereco_completo || '___
                                 value={contractBody}
                                 onChange={(e) => {
                                     setContractBody(e.target.value)
+                                    formAtManualEdit.current = baselineOnTextEdit(isCustomText, formAtManualEdit.current, formData)
                                     setIsCustomText(true)
                                 }}
                             />
                             {isCustomText && (
                                 <p className="text-xs text-muted-foreground mt-2">
-                                    O texto foi editado manualmente. Alterar o formulário não irá mais sobrescrever o texto.
+                                    O texto foi editado manualmente. Alterar o formulário não irá mais sobrescrever o texto (só trocar de cliente refaz o texto).
                                     <button 
                                         className="text-brandy-rose-600 ml-2 underline" 
                                         onClick={() => setIsCustomText(false)}
@@ -595,7 +616,7 @@ Property Address: ${selectedCliente ? (selectedCliente.endereco_completo || '___
                     <div className="space-y-4 pt-4 border-t">
                         <Button
                             className="w-full gap-2 h-12 text-base"
-                            onClick={() => handleSave(false)}
+                            onClick={() => handleSave()}
                             disabled={isSaving || !selectedCliente}
                         >
                             {isSaving ? <Loader2 className="w-5 h-5 mr-2 animate-spin" /> : <Save className="w-5 h-5 mr-2" />}

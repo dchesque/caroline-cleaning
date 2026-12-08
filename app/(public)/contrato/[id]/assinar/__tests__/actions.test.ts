@@ -6,6 +6,8 @@ const update = jest.fn()
 const from = jest.fn()
 
 jest.mock('@/lib/supabase/server', () => ({ createAdminClient: () => ({ from }) }))
+const headerMap = new Map<string, string>()
+jest.mock('next/headers', () => ({ headers: async () => ({ get: (k: string) => headerMap.get(k) ?? null }) }))
 jest.mock('@/lib/logger', () => ({ logger: { error: jest.fn(), warn: jest.fn(), info: jest.fn() } }))
 
 import { signContract } from '../actions'
@@ -50,9 +52,25 @@ describe('signContract', () => {
       assinatura_cliente: PNG,
       data_assinatura: expect.any(String),
       status: 'assinado',
+      ip_assinatura: null,
     })
     expect(eqUpdate).toHaveBeenCalledWith('id', ID)
     expect(inFn).toHaveBeenCalledWith('status', ['pendente', 'enviado'])
+  })
+
+  it('records the IP our proxy reports, and nothing a client could forge', async () => {
+    select.mockResolvedValue({ data: [{ id: ID }], error: null })
+    headerMap.set('x-forwarded-for', '6.6.6.6, 203.0.113.7')
+    await signContract(ID, PNG)
+    expect(update).toHaveBeenLastCalledWith(expect.objectContaining({ ip_assinatura: null }))
+    process.env.TRUST_PROXY = '1'
+    try {
+      await signContract(ID, PNG)
+      expect(update).toHaveBeenLastCalledWith(expect.objectContaining({ ip_assinatura: '203.0.113.7' }))
+    } finally {
+      delete process.env.TRUST_PROXY
+      headerMap.clear()
+    }
   })
 
   it('returns already_signed on the second submit and does not overwrite', async () => {

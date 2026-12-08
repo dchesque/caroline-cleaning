@@ -40,6 +40,7 @@ import { toast } from 'sonner'
 import { todayNY } from '@/lib/utils'
 import { TransactionForm } from '@/components/financeiro/transaction-form'
 import type { FinanceTransaction } from '@/components/financeiro/types'
+import { alertsPaymentReceived } from './payment-alert'
 
 const STATUS_COLORS: Record<string, string> = {
     pendente: 'bg-yellow-100 text-yellow-700',
@@ -79,7 +80,7 @@ export function TabFinanceiro({ clientId }: TabFinanceiroProps) {
         setIsLoading(true)
         const { data, error } = await supabase
             .from('financeiro')
-            .select('*')
+            .select('*, clientes(nome)')
             .eq('cliente_id', clientId)
             .order('data', { ascending: false })
 
@@ -105,12 +106,29 @@ export function TabFinanceiro({ clientId }: TabFinanceiroProps) {
             updates.data_pagamento = null
         }
 
-        const { error } = await supabase
-            .from('financeiro')
-            .update(updates)
-            .eq('id', id)
+        // To 'pago': only a row that is not paid yet is written, so `data` tells whether this click is what paid it.
+        const write = supabase.from('financeiro').update(updates).eq('id', id)
+        const { data, error } = await (newStatus === 'pago' ? write.neq('status', 'pago') : write).select('id')
 
         if (!error) {
+            const paid = transactions.find((t) => t.id === id)
+            if (alertsPaymentReceived(newStatus, data?.length ?? 0, paid?.tipo)) {
+                // WhatsApp alert to the owners, the same one the Receitas screen sends (income only). Fire-and-forget: it never fails the save.
+                fetch('/api/notify', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        event: 'paymentReceived',
+                        data: {
+                            name: paid?.clientes?.nome || 'Avulso',
+                            amount: Number(paid?.valor),
+                            method: paid?.forma_pagamento,
+                            description: paid?.descricao,
+                            date: paid?.data,
+                        },
+                    }),
+                }).catch(() => {})
+            }
             toast.success(`Fatura atualizada para ${newStatus}!`)
             fetchTransactions()
         } else {

@@ -12,7 +12,8 @@ export async function requestContractSignature(contractId: string): Promise<{ su
 
     const { data: contract, error: fetchError } = await supabase
         .from('contratos')
-        .select('id, status, clientes(nome, telefone)')
+        // '*': `enviado_em` only exists after migration 41; naming it would make this read fail before it.
+        .select('*, clientes(nome, telefone)')
         .eq('id', contractId)
         .single()
 
@@ -31,22 +32,31 @@ export async function requestContractSignature(contractId: string): Promise<{ su
     const first = (cliente.nome ?? '').trim().split(/\s+/)[0] || 'there'
     const body = `Hi ${first}, your Chesque Premium Cleaning service agreement is ready to sign: ${appUrl}/contrato/${contractId}/assinar`
 
-    const sms = await sendSMS(cliente.telefone, body)
-    if (!sms.success) {
-        logger.error('[CONTRACT] signature SMS not sent', { contractId })
-        return { success: false, error: `SMS não enviado: ${sms.error ?? 'falha desconhecida'}` }
-    }
-
-    // The SMS cannot be undone, so it runs first; the conditional update then records it.
+    const sentAt = new Date().toISOString()
+    // The row is written first: with the SMS first, a write that failed left the button on screen and every click sent another SMS.
     const { data: updated, error: updateError } = await supabase
         .from('contratos')
-        .update({ status: 'enviado', enviado_em: new Date().toISOString() })
+        .update({ status: 'enviado', enviado_em: sentAt })
         .eq('id', contractId)
         .in('status', ['pendente', 'enviado'])
         .select('id')
     if (updateError || !updated || updated.length === 0) {
-        logger.error('[CONTRACT] status update failed after SMS', { contractId, code: updateError?.code, rows: updated?.length ?? 0 })
-        return { success: false, error: 'SMS enviado, mas o status do contrato não foi atualizado (o contrato pode ter sido assinado ou alterado). Atualize a página.' }
+        logger.error('[CONTRACT] status update failed, SMS not sent', { contractId, code: updateError?.code, rows: updated?.length ?? 0 })
+        return { success: false, error: 'O contrato não pôde ser marcado como enviado (pode ter sido assinado ou alterado, ou o banco recusou a gravação). O SMS não foi enviado. Atualize a página.' }
+    }
+
+    const sms = await sendSMS(cliente.telefone, body)
+    if (!sms.success) {
+        // Back to what it was, but only this call's own send: not a signature, nor another send that did go out in the meantime.
+        const { error: restoreError } = await supabase
+            .from('contratos')
+            .update({ status: contract.status, enviado_em: contract.enviado_em ?? null })
+            .eq('id', contractId)
+            .eq('status', 'enviado')
+            .eq('enviado_em', sentAt)
+        logger.error('[CONTRACT] signature SMS not sent', { contractId, restoreCode: restoreError?.code })
+        revalidatePath(`/admin/contratos/${contractId}`)
+        return { success: false, error: `SMS não enviado: ${sms.error ?? 'falha desconhecida'}` }
     }
 
     revalidatePath(`/admin/contratos/${contractId}`)

@@ -17,6 +17,7 @@ import {
 import { format } from 'date-fns'
 import { ptBR } from 'date-fns/locale'
 import { formatPhoneUS } from '@/lib/formatters'
+import { formatDate, todayNY } from '@/lib/utils'
 
 const FREQUENCIA_LABELS: Record<string, string> = {
     weekly: 'Semanal',
@@ -165,7 +166,8 @@ export async function TabInfo({ client }: TabInfoProps) {
                         <div className="flex items-center justify-between">
                             <span className="text-sm text-muted-foreground">Cliente desde</span>
                             <span className="text-sm font-medium">
-                                {format(new Date(client.created_at), "dd/MM/yyyy")}
+                                {/* server-rendered: the day on the company's clock, not the container's */}
+                                {formatDate(todayNY(new Date(client.created_at)))}
                             </span>
                         </div>
                         {client.origem && (
@@ -385,11 +387,15 @@ export async function TabInfo({ client }: TabInfoProps) {
                                 <div className="mt-4">
                                     <p className="text-sm font-medium mb-2">Serviços Adicionais:</p>
                                     <div className="flex flex-wrap gap-2">
-                                        {addonsSelecionados.map((codigo: string) => (
-                                            <Badge key={codigo} className="bg-[#C48B7F]">
-                                                {addonsMap[codigo] || codigo}
-                                            </Badge>
-                                        ))}
+                                        {/* a quantity of 2 is stored as the same code twice: one badge with its count */}
+                                        {[...new Set<string>(addonsSelecionados)].map((codigo) => {
+                                            const quantity = addonsSelecionados.filter((c: string) => c === codigo).length
+                                            return (
+                                                <Badge key={codigo} className="bg-[#C48B7F]">
+                                                    {addonsMap[codigo] || codigo}{quantity > 1 ? ` ×${quantity}` : ''}
+                                                </Badge>
+                                            )
+                                        })}
                                     </div>
                                 </div>
                             )}

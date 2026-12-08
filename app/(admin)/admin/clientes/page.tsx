@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/button'
 import { Plus } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
-import { phoneSearchTerm } from '@/lib/formatters'
+import { clientSearchFilter } from '@/components/clientes/search-filter'
 
 export default function ClientesPage() {
     const { t } = useAdminI18n()
@@ -17,6 +17,7 @@ export default function ClientesPage() {
     const [isModalOpen, setIsModalOpen] = useState(false)
     const [clients, setClients] = useState<Client[]>([])
     const [isLoading, setIsLoading] = useState(true)
+    const [loadFailed, setLoadFailed] = useState(false)
     const [filters, setFilters] = useState({
         search: '',
         status: 'all',
@@ -27,18 +28,31 @@ export default function ClientesPage() {
 
     const fetchClients = useCallback(async () => {
         setIsLoading(true)
-        let query = supabase.from('clientes').select('*').is('deleted_at', null)
+        // Supabase returns at most 1000 rows per request: read page after page, or the customers past the first 1000 vanish from the list.
+        const PAGE = 1000
+        const searchFilter = clientSearchFilter(filters.search)
+        const rows: Client[] = []
+        let failed = false
+        for (let from = 0; ; from += PAGE) {
+            let query = supabase.from('clientes').select('*').is('deleted_at', null)
+            if (searchFilter) query = query.or(searchFilter)
+            if (filters.status !== 'all') query = query.eq('status', filters.status)
 
-        if (filters.search) {
-            query = query.or(`nome.ilike.%${filters.search}%,telefone.ilike.%${phoneSearchTerm(filters.search)}%`)
+            const { data, error } = await query
+                .order(filters.sortBy, { ascending: filters.sortOrder === 'asc' })
+                .order('id') // a fixed order between pages
+                .range(from, from + PAGE - 1)
+            if (error) {
+                // A failed read is not "no customers": the admin would register the customer again.
+                console.error('Error loading clients:', error.code)
+                failed = true
+                break
+            }
+            rows.push(...(data ?? []))
+            if (!data || data.length < PAGE) break
         }
-        if (filters.status !== 'all') {
-            query = query.eq('status', filters.status)
-        }
-        query = query.order(filters.sortBy, { ascending: filters.sortOrder === 'asc' })
-
-        const { data } = await query
-        setClients(data || [])
+        setLoadFailed(failed)
+        setClients(rows)
         setIsLoading(false)
     }, [supabase, filters])
 
@@ -60,6 +74,11 @@ export default function ClientesPage() {
             </div>
 
             <ClientsFilters filters={filters} onChange={setFilters} />
+            {loadFailed && (
+                <p role="alert" className="rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">
+                    {clientsT.loadFailed}
+                </p>
+            )}
             <ClientsTable
                 clients={clients}
                 isLoading={isLoading}

@@ -27,8 +27,10 @@ import {
 import { useAdminI18n } from '@/lib/admin-i18n/context'
 import { formatCurrencyInput } from '@/lib/formatters'
 import { HORARIOS } from '@/components/agenda/appointment-form/constants'
-import { readInactiveRecurrences, recurrenceActivation, recurrenceChange, recurrenceFormFromRow, recurrenceInputError, type RecurrenceForm, type RecurrenceWrite } from '@/lib/recurrence-form'
+import { isServiceTypeRefused, readInactiveRecurrences, recurrenceActivation, recurrenceChange, recurrenceFormFromRow, recurrenceInputError, type RecurrenceForm, type RecurrenceWrite } from '@/lib/recurrence-form'
 import { runRecurrencesNow } from '@/lib/actions/recurrences'
+import { todayNY } from '@/lib/utils'
+import { editedClientColumns } from './client-columns'
 
 interface EditClientModalProps {
     open: boolean
@@ -42,6 +44,7 @@ interface ServicoTipo {
     codigo: string
     nome: string
     ativo: boolean
+    duracao_base_minutos: number | null
 }
 
 interface Addon {
@@ -148,7 +151,7 @@ export function EditClientModal({ open, onOpenChange, clientId, onSuccess }: Edi
             try {
                 // 1. Load Metadata
                 const [servicosRes, addonsRes] = await Promise.all([
-                    supabase.from('servicos_tipos').select('id, codigo, nome, ativo').eq('ativo', true).order('ordem'),
+                    supabase.from('servicos_tipos').select('id, codigo, nome, ativo, duracao_base_minutos').eq('ativo', true).order('ordem'),
                     supabase.from('addons').select('id, codigo, nome, preco, ativo').eq('ativo', true).order('ordem')
                 ])
 
@@ -179,6 +182,7 @@ export function EditClientModal({ open, onOpenChange, clientId, onSuccess }: Edi
                 setLoadedRecurrence(recurrence && loaded ? { id: recurrence.id, form: loaded } : null)
 
                 if (client) {
+                    // What is empty in the database opens empty: a default shown here would be saved as if the customer had said it.
                     // With a recurrence these come from it, not from the customer row or defaults.
                     const recurrenceFields: RecurrenceForm = loaded ?? {
                         frequencia: client.frequencia || 'biweekly',
@@ -194,14 +198,14 @@ export function EditClientModal({ open, onOpenChange, clientId, onSuccess }: Edi
                         email: client.email || '',
                         endereco_completo: client.endereco_completo || '',
                         cidade: client.cidade || '',
-                        estado: client.estado || 'FL',
+                        estado: client.estado || '',
                         zip_code: client.zip_code || '',
-                        tipo_residencia: client.tipo_residencia || 'house',
-                        bedrooms: client.bedrooms?.toString() || '3',
-                        bathrooms: client.bathrooms?.toString() || '2',
+                        tipo_residencia: client.tipo_residencia || '',
+                        bedrooms: client.bedrooms?.toString() || '',
+                        bathrooms: client.bathrooms?.toString() || '',
                         square_feet: client.square_feet?.toString() || '',
                         ...recurrenceFields,
-                        acesso_tipo: client.acesso_tipo || 'client_home',
+                        acesso_tipo: client.acesso_tipo || '',
                         acesso_codigo: client.acesso_codigo || '',
                         acesso_instrucoes: client.acesso_instrucoes || '',
                         tem_pets: client.tem_pets || false,
@@ -308,7 +312,7 @@ export function EditClientModal({ open, onOpenChange, clientId, onSuccess }: Edi
             }
         }
         // The recurrence write: only what changed; null means no write; one-time deactivates the stored row.
-        const change = untouched ? null : recurrenceChange(loadedRecurrence?.form ?? null, formData)
+        const change = untouched ? null : recurrenceChange(loadedRecurrence?.form ?? null, formData, undefined, Object.fromEntries(servicosDisponiveis.map((s) => [s.codigo, s.duracao_base_minutos ?? 0])))
         setIsSaving(true)
         try {
             // Read first: a failed read or a recurrence that changed since the modal opened stops everything, so no second active row is made.
@@ -334,31 +338,8 @@ export function EditClientModal({ open, onOpenChange, clientId, onSuccess }: Edi
                 activation = recurrenceActivation(read.inactive, read.liveAhead, change)
             }
 
-            const servicoPrincipal = formData.diasServicos[0]?.servico || 'regular'
-            const diaPrincipal = formData.diasServicos[0]?.dia || 'monday'
-
-            const clientData = {
-                nome: formData.nome.trim(),
-                telefone,
-                email: formData.email.trim() || null,
-                endereco_completo: formData.endereco_completo.trim(),
-                cidade: formData.cidade.trim() || null,
-                estado: formData.estado,
-                zip_code: formData.zip_code.trim() || null,
-                tipo_residencia: formData.tipo_residencia,
-                bedrooms: parseInt(formData.bedrooms) || null,
-                bathrooms: parseFloat(formData.bathrooms) || null,
-                square_feet: parseInt(formData.square_feet) || null,
-                tipo_servico_padrao: servicoPrincipal,
-                frequencia: formData.frequencia,
-                dia_preferido: diaPrincipal,
-                acesso_tipo: formData.acesso_tipo,
-                acesso_codigo: formData.acesso_codigo.trim() || null,
-                acesso_instrucoes: formData.acesso_instrucoes.trim() || null,
-                tem_pets: formData.tem_pets,
-                pets_detalhes: formData.pets_detalhes.trim() || null,
-                notas_internas: formData.notas_internas.trim() || null,
-            }
+            // Empty fields go as NULL; the service columns only when the service section was used (editedClientColumns).
+            const clientData = editedClientColumns(formData, telefone, !untouched)
 
             // 1. Update Client
             const { error: updateError } = await supabase
@@ -380,10 +361,33 @@ export function EditClientModal({ open, onOpenChange, clientId, onSuccess }: Edi
                             : await supabase.from('recorrencias').insert([{ cliente_id: clientId, ...change }])
                 if (recurrenceError) {
                     // The customer is already saved: say so, refresh the page behind and keep the modal open to retry.
-                    console.error('Error saving recurrence:', recurrenceError)
-                    toast.error(clientsT.modal.recurrenceNotSaved)
+                    console.error('Error saving recurrence:', recurrenceError.code)
+                    toast.error(isServiceTypeRefused(recurrenceError) ? `${clientsT.modal.recurrenceNotSaved} ${clientsT.modal.serviceTypeRefused}` : clientsT.modal.recurrenceNotSaved)
                     onSuccess?.()
                     return
+                }
+
+                // Visits already generated are never rewritten: they keep the old weekday, time and price (or stay
+                // booked after a switch to one-time). Count them and say so, or "saved" reads as "the Agenda changed".
+                // Only for what the visits carry: a ticked add-on is a note and changes no visit.
+                const oneTime = formData.frequencia === 'one_time'
+                if (loadedRecurrence && (oneTime || Object.keys(change).some((column) => column !== 'addons_selecionados'))) {
+                    const live = supabase
+                        .from('agendamentos')
+                        .select('id', { count: 'exact', head: true })
+                        .gte('data', todayNY())
+                        .not('status', 'in', '(cancelado,reagendado,concluido,no_show)')
+                    // One-time turned off every active row of the customer; otherwise only the edited recurrence counts.
+                    const { count, error: countError } = oneTime
+                        ? await live.eq('cliente_id', clientId).not('recorrencia_id', 'is', null)
+                        : await live.eq('recorrencia_id', loadedRecurrence.id)
+                    const kept = countError ? null : count ?? 0
+                    if (kept !== 0) {
+                        toast.warning(
+                            oneTime ? clientsT.modal.oneTimeVisitsKept(kept) : clientsT.modal.recurrenceVisitsKept(kept),
+                            { duration: Infinity, closeButton: true }, // stays until dismissed: it is work left for the admin
+                        )
+                    }
                 }
 
                 if (formData.frequencia !== 'one_time') {
@@ -400,8 +404,10 @@ export function EditClientModal({ open, onOpenChange, clientId, onSuccess }: Edi
             onSuccess?.()
             onOpenChange(false)
         } catch (error) {
-            console.error('Error updating client:', error)
-            toast.error(`Erro ao atualizar cliente: ${(error as { message?: string })?.message}`)
+            console.error('Error updating client:', (error as { code?: string })?.code)
+            toast.error(isServiceTypeRefused(error as { code?: string; message?: string })
+                ? `${clientsT.modal.error}. ${clientsT.modal.serviceTypeRefused}`
+                : `Erro ao atualizar cliente: ${(error as { message?: string })?.message}`)
         } finally {
             setIsSaving(false)
         }
@@ -674,6 +680,7 @@ export function EditClientModal({ open, onOpenChange, clientId, onSuccess }: Edi
 
                                 <div className="space-y-2">
                                     <Label>Add-ons</Label>
+                                    <p className="text-xs text-muted-foreground">{clientsT.modal.fields.addonsNote}</p>
                                     <div className="grid grid-cols-2 gap-2">
                                         {addonsDisponiveis.map(addon => (
                                             <div
@@ -682,7 +689,7 @@ export function EditClientModal({ open, onOpenChange, clientId, onSuccess }: Edi
                                                 className={`p-2 border rounded cursor-pointer flex items-center gap-2 ${formData.addonsSelecionados.includes(addon.codigo) ? 'bg-[#FDF8F6] border-[#C48B7F]' : 'hover:bg-gray-50'}`}
                                             >
                                                 <Checkbox checked={formData.addonsSelecionados.includes(addon.codigo)} />
-                                                <span className="text-sm">{addon.nome} (+${addon.preco})</span>
+                                                <span className="text-sm">{addon.nome}</span>
                                             </div>
                                         ))}
                                     </div>
