@@ -98,6 +98,13 @@ function LeadDetailModalBody({ lead, open, onOpenChange, onLeadUpdated, onConver
   }
 
   const handleStatusChange = async (newStatus: string) => {
+    // "Convertido" is not a plain status: it goes through the conversion, which creates the
+    // client and checks for a duplicate phone.
+    if (newStatus === 'convertido') {
+      onConvert?.(lead)
+      return
+    }
+
     setIsSaving(true)
 
     try {
@@ -113,10 +120,8 @@ function LeadDetailModalBody({ lead, open, onOpenChange, onLeadUpdated, onConver
         return
       }
 
-      // clientes has no 'novo'/'convertido' status: chat leads use 'lead'/'ativo'
-      if (lead.source === 'chat') {
-        updateData.status = newStatus === 'novo' ? 'lead' : newStatus === 'convertido' ? 'ativo' : newStatus
-      }
+      // clientes has no 'novo' status: chat leads use 'lead'
+      if (lead.source === 'chat' && newStatus === 'novo') updateData.status = 'lead'
 
       mustHit(await supabase
         .from(lead.source === 'chat' ? 'clientes' : 'contact_leads')
