@@ -44,6 +44,7 @@ import { toast } from 'sonner'
 import { SettingsLoadError } from '@/components/admin/settings-load-error'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
 import { getBusinessSettingsByGrupo, saveBusinessSettings, DEFAULT_SETTINGS } from '@/lib/business-config'
+import { revalidateLandingPage } from '@/lib/actions/revalidate'
 import { ConfigLinkCard } from '@/components/admin/config-link-card'
 
 type SectionStatus = 'ready' | 'incomplete' | 'disabled'
@@ -171,6 +172,8 @@ export default function TrackeamentoPage() {
             // Drop the in-process CAPI settings cache so the next event uses
             // the values we just persisted, not the (up to 60s) stale ones.
             void fetch('/api/tracking/cache-invalidate', { method: 'POST' }).catch(() => {})
+            // the landing renders the pixel snippets on the server: refresh it, but a failure here is not a failed save
+            try { await revalidateLandingPage() } catch (e) { console.error('Landing revalidation failed:', e) }
             toast.success(settingsT.saved)
         } catch (error) {
             console.error('Error saving tracking config:', error)

@@ -89,7 +89,9 @@ export default function PaginaInicialConfigPage() {
     const handleSave = async () => {
         setIsSaving(true)
         try {
-            await saveBusinessSettings(config, 'pagina_inicial')
+            // removed fields keep their stored values: leave them out of what is saved
+            const { ai_avatar, testimonials_subtitle, ...toSave } = config
+            await saveBusinessSettings(toSave, 'pagina_inicial')
             await revalidateLandingPage()
             toast.success(settingsT.saved)
         } catch (error) {
@@ -277,14 +279,6 @@ export default function PaginaInicialConfigPage() {
                                         <Input
                                             value={config.hero_cta_text}
                                             onChange={(e) => setConfig({ ...config, hero_cta_text: e.target.value })}
-                                            className={inputClasses}
-                                        />
-                                    </div>
-                                    <div className="space-y-2">
-                                        <Label>Secondary CTA Text</Label>
-                                        <Input
-                                            value={config.hero_cta_secondary}
-                                            onChange={(e) => setConfig({ ...config, hero_cta_secondary: e.target.value })}
                                             className={inputClasses}
                                         />
                                     </div>
@@ -664,14 +658,6 @@ export default function PaginaInicialConfigPage() {
                                             className={inputClasses}
                                         />
                                     </div>
-                                    <div className="space-y-2">
-                                        <Label>Section Subtitle</Label>
-                                        <Input
-                                            value={config.testimonials_subtitle}
-                                            onChange={(e) => setConfig({ ...config, testimonials_subtitle: e.target.value })}
-                                            className={inputClasses}
-                                        />
-                                    </div>
                                 </div>
                             </div>
                         </AccordionContent>
@@ -1000,14 +986,6 @@ export default function PaginaInicialConfigPage() {
                                             value={config.ai_name}
                                             onChange={(e) => setConfig({ ...config, ai_name: e.target.value })}
                                             placeholder="Carol"
-                                            className={inputClasses}
-                                        />
-                                    </div>
-                                    <div className="space-y-2">
-                                        <Label>Avatar URL</Label>
-                                        <Input
-                                            value={config.ai_avatar}
-                                            onChange={(e) => setConfig({ ...config, ai_avatar: e.target.value })}
                                             className={inputClasses}
                                         />
                                     </div>

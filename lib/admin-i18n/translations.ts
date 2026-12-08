@@ -100,6 +100,7 @@ export const translations = {
             settingsPricing: 'Precificação',
             settingsSystem: 'Sistema',
             settingsTracking: 'Trackeamento',
+            settingsWebhooks: 'Webhooks',
             account: 'Minha Conta',
             menu: 'Menu de Navegação',
             beforeAfter: 'Antes e Depois',
@@ -844,6 +845,10 @@ export const translations = {
                 trackingCard: {
                     title: 'Trackeamento',
                     description: 'Pixels, tags e scripts de rastreamento',
+                },
+                webhooksCard: {
+                    title: 'Webhooks',
+                    description: 'Documentação técnica e integração com n8n',
                 },
             },
 
@@ -2283,6 +2288,78 @@ export const translations = {
                 editAddon: 'Edit Add-on',
                 newAddon: 'New Add-on',
                 addonDescription: 'Configure additional service details',
+                addons: {
+                    title: 'Add-on Services',
+                    subtitle: 'Set up the extras (add-ons) available for booking',
+                    newAddon: 'New Add-on',
+                    errorLoading: 'Error loading add-ons',
+                    successCreate: 'Add-on created!',
+                    successUpdate: 'Add-on updated!',
+                    successDelete: 'Add-on deleted!',
+                    successStatusUpdate: 'Add-on status updated!',
+                    confirmDelete: 'Are you sure you want to delete',
+                    noDescription: 'No description set',
+                    billingTypes: {
+                        fixed: 'Fixed Price',
+                        perUnit: 'Per Unit',
+                        perHour: 'Per Hour',
+                        hourShort: 'hour',
+                        unitShort: 'unit'
+                    },
+                    fields: {
+                        name: 'Name',
+                        code: 'Code (Slug)',
+                        description: 'Description',
+                        price: 'Price ($)',
+                        billingType: 'Billing Type',
+                        unitName: 'Unit Name',
+                        additionalTime: 'Additional Time (minutes)',
+                        additionalTimeHelp: 'Extra time added to the total service duration',
+                        active: 'Active',
+                        activeHelp: 'Available for selection'
+                    },
+                    validation: {
+                        addonRequired: 'Code and Name are required',
+                        codeFormat: 'Code must contain only lowercase letters and underscore'
+                    }
+                },
+                pricing: {
+                    title: 'Pricing Setup',
+                    subtitle: 'Manage the price ranges shown on the website',
+                    howItWorks: {
+                        title: 'How it works:',
+                        description: 'The prices set here appear in the "Pricing" section of the landing page. The final price is always set in the chat, based on the size of the home.'
+                    },
+                    table: {
+                        title: 'Services and Prices',
+                        description: 'Click edit to change the values',
+                        order: 'Order',
+                        service: 'Service',
+                        minPrice: 'Min Price',
+                        maxPrice: 'Max Price',
+                        badge: 'Badge',
+                        active: 'Active'
+                    },
+                    fields: {
+                        serviceName: 'Service Name',
+                        description: 'Description',
+                        minPrice: 'Minimum Price ($)',
+                        maxPrice: 'Maximum Price ($)',
+                        badge: 'Badge (optional)',
+                        badgePlaceholder: 'E.g. Most Popular, Best Value',
+                        displayOrder: 'Display Order',
+                        internalNotes: 'Internal Notes',
+                        notesPlaceholder: 'Notes visible to admins only...',
+                        activeOnSite: 'Active on site'
+                    },
+                    messages: {
+                        errorLoading: 'Error loading prices',
+                        errorSaving: 'Error saving',
+                        successUpdate: 'Price updated successfully!',
+                        statusActivated: 'Service activated',
+                        statusDeactivated: 'Service deactivated'
+                    }
+                },
                 fields: {
                     code: 'Code',
                     codeHelp: 'Lowercase letters and underscore only',
@@ -2318,6 +2395,43 @@ export const translations = {
                 successUpdate: 'Updated successfully!',
                 successDelete: 'Deleted successfully!',
                 successStatusUpdate: 'Status updated!',
+            }
+        },
+        pricing: {
+            title: 'Pricing Setup',
+            subtitle: 'Manage the price ranges shown on the website',
+            howItWorks: {
+                title: 'How it works:',
+                description: 'The prices set here appear in the "Pricing" section of the landing page. The final price is always set in the chat, based on the size of the home.'
+            },
+            table: {
+                title: 'Services and Prices',
+                description: 'Click edit to change the values',
+                order: 'Order',
+                service: 'Service',
+                minPrice: 'Min Price',
+                maxPrice: 'Max Price',
+                badge: 'Badge',
+                active: 'Active'
+            },
+            fields: {
+                serviceName: 'Service Name',
+                description: 'Description',
+                minPrice: 'Minimum Price ($)',
+                maxPrice: 'Maximum Price ($)',
+                badge: 'Badge (optional)',
+                badgePlaceholder: 'E.g. Most Popular, Best Value',
+                displayOrder: 'Display Order',
+                internalNotes: 'Internal Notes',
+                notesPlaceholder: 'Notes visible to admins only...',
+                activeOnSite: 'Active on site'
+            },
+            messages: {
+                errorLoading: 'Error loading prices',
+                errorSaving: 'Error saving',
+                successUpdate: 'Price updated successfully!',
+                statusActivated: 'Service activated',
+                statusDeactivated: 'Service deactivated'
             }
         },
         messages: {
@@ -3194,3 +3308,8 @@ export const translations = {
 };
 
 export type TranslationKeys = typeof translations['pt-BR'];
+
+// A key in one language and not in the other fails type-check (assignment checks missing keys both ways).
+type WidenStrings<T> = T extends string ? string : { [K in keyof T]: WidenStrings<T[K]> };
+export const enHasEveryPtKey: WidenStrings<typeof translations['pt-BR']> = translations['en-US'];
+export const ptHasEveryEnKey: WidenStrings<typeof translations['en-US']> = translations['pt-BR'];
