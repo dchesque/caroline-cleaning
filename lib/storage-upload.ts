@@ -4,13 +4,24 @@ const EXT_BY_MIME: Record<string, string> = {
     'image/png': 'png',
     'image/jpeg': 'jpg',
     'image/webp': 'webp',
-    'image/gif': 'gif',
-    'image/svg+xml': 'svg',
 }
 
-/** Extension for an uploaded file, taken from its MIME type (never from the file name). null = not allowed. */
-export function imageExtFromMime(mime: string): string | null {
+/**
+ * Extension for an uploaded file, taken from its MIME type (never from the file name). null = not allowed.
+ * SVG only when asked (it can carry script): the company logo, whose hint promises SVG.
+ */
+export function imageExtFromMime(mime: string, opts: { svg?: boolean } = {}): string | null {
+    if (opts.svg && mime === 'image/svg+xml') return 'svg'
     return EXT_BY_MIME[mime] ?? null
+}
+
+/**
+ * Uploaded-in-this-edit files that may be removed right now. Nothing while a save is in flight (it is about to
+ * reference them), and never a URL that is being saved (`keep`).
+ */
+export function pendingToRemove(pending: Array<string | null | undefined>, keep: Array<string | null | undefined>, saving: boolean): string[] {
+    if (saving) return []
+    return pending.filter((u): u is string => !!u && !keep.includes(u))
 }
 
 /**

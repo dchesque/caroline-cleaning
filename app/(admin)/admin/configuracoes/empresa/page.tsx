@@ -31,7 +31,7 @@ import { useAdminI18n } from '@/lib/admin-i18n/context'
 import { getBusinessSettingsByGrupo, saveBusinessSettings, DEFAULT_SETTINGS } from '@/lib/business-config'
 import { revalidateLandingPage } from '@/lib/actions/revalidate'
 import { ConfigLinkCard } from '@/components/admin/config-link-card'
-import { imageExtFromMime, removeStoredImage } from '@/lib/storage-upload'
+import { imageExtFromMime, pendingToRemove, removeStoredImage } from '@/lib/storage-upload'
 
 const BUCKET = 'company-assets'
 
@@ -49,6 +49,8 @@ export default function EmpresaConfigPage() {
     // logo URL stored in the database, and the file uploaded in this edit that is not saved yet
     const savedLogoRef = useRef('')
     const pendingLogoRef = useRef('')
+    const savingRef = useRef(false) // a save in flight is about to reference the pending file
+    const mountedRef = useRef(true)
     const inputClasses = "bg-white border-gray-200 shadow-sm focus:border-brandy-rose-400 focus:ring-brandy-rose-400"
 
     const loadConfig = useCallback(async () => {
@@ -72,12 +74,18 @@ export default function EmpresaConfigPage() {
     }, [loadConfig])
 
     // leaving the page without saving: drop the file uploaded in this edit
-    useEffect(() => () => {
-        void removeStoredImage(supabase, BUCKET, pendingLogoRef.current)
+    // (a save still in flight keeps its file; if that save fails the file stays as a harmless orphan)
+    useEffect(() => {
+        mountedRef.current = true
+        return () => {
+            mountedRef.current = false
+            for (const url of pendingToRemove([pendingLogoRef.current], [], savingRef.current)) void removeStoredImage(supabase, BUCKET, url)
+        }
     }, [])
 
     const handleSave = async () => {
         setIsSaving(true)
+        savingRef.current = true
         try {
             await saveBusinessSettings(config, 'empresa')
             // saved: the previous logo (and an upload that was replaced or removed again) is no longer used
@@ -93,6 +101,7 @@ export default function EmpresaConfigPage() {
             console.error('Error saving company config:', error)
             toast.error(settingsT.error)
         } finally {
+            savingRef.current = false
             setIsSaving(false)
         }
     }
@@ -101,7 +110,7 @@ export default function EmpresaConfigPage() {
         const file = e.target.files?.[0]
         if (!file) return
 
-        const fileExt = imageExtFromMime(file.type)
+        const fileExt = imageExtFromMime(file.type, { svg: true })
         if (!fileExt) {
             toast.error('Error uploading logo')
             e.target.value = ''
@@ -122,9 +131,18 @@ export default function EmpresaConfigPage() {
                 .from(BUCKET)
                 .getPublicUrl(filePath)
 
+            // the page was left while uploading: nobody will save this file
+            if (!mountedRef.current) {
+                await removeStoredImage(supabase, BUCKET, publicUrl)
+                return
+            }
+
             // a second pick in the same edit: the first upload will never be saved
-            await removeStoredImage(supabase, BUCKET, pendingLogoRef.current)
+            const previous = pendingLogoRef.current
             pendingLogoRef.current = publicUrl
+            for (const url of pendingToRemove([previous], [publicUrl], savingRef.current)) {
+                await removeStoredImage(supabase, BUCKET, url)
+            }
             setConfig((prev: any) => ({ ...prev, business_logo: publicUrl }))
             toast.success('Logo uploaded successfully')
         } catch (error) {
@@ -242,7 +260,7 @@ export default function EmpresaConfigPage() {
                                         className="hidden"
                                         accept="image/*"
                                         onChange={handleLogoUpload}
-                                        disabled={isUploading}
+                                        disabled={isUploading || isSaving}
                                     />
                                     <Button
                                         asChild

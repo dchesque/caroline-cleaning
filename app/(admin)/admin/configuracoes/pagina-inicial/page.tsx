@@ -42,7 +42,7 @@ import { cn } from '@/lib/utils'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
 import { getBusinessSettingsByGrupo, saveBusinessSettings, DEFAULT_SETTINGS } from '@/lib/business-config'
 import { revalidateLandingPage } from '@/lib/actions/revalidate'
-import { imageExtFromMime, removeStoredImage } from '@/lib/storage-upload'
+import { imageExtFromMime, pendingToRemove, removeStoredImage } from '@/lib/storage-upload'
 
 const BUCKET = 'company-assets'
 const IMAGE_FIELDS = ['about_image'] as const
@@ -61,6 +61,8 @@ export default function PaginaInicialConfigPage() {
     // image URLs stored in the database, and files uploaded in this edit that are not saved yet
     const savedImagesRef = useRef<Record<string, string>>({})
     const pendingImagesRef = useRef<Record<string, string>>({})
+    const savingRef = useRef(false) // a save in flight is about to reference the pending files
+    const mountedRef = useRef(true)
     const inputClasses = "bg-white border-gray-200 shadow-sm focus:border-brandy-rose-400 focus:ring-brandy-rose-400"
 
     const loadConfig = useCallback(async () => {
@@ -96,12 +98,18 @@ export default function PaginaInicialConfigPage() {
     }, [loadConfig])
 
     // leaving the page without saving: drop the files uploaded in this edit
-    useEffect(() => () => {
-        for (const url of Object.values(pendingImagesRef.current)) void removeStoredImage(supabase, BUCKET, url)
+    // (a save still in flight keeps its files; if that save fails they stay as harmless orphans)
+    useEffect(() => {
+        mountedRef.current = true
+        return () => {
+            mountedRef.current = false
+            for (const url of pendingToRemove(Object.values(pendingImagesRef.current), [], savingRef.current)) void removeStoredImage(supabase, BUCKET, url)
+        }
     }, [])
 
     const handleSave = async () => {
         setIsSaving(true)
+        savingRef.current = true
         try {
             // removed fields keep their stored values: leave them out of what is saved
             const { ai_avatar, testimonials_subtitle, ...toSave } = config
@@ -122,6 +130,7 @@ export default function PaginaInicialConfigPage() {
             console.error('Error saving landing config:', error)
             toast.error(settingsT.error)
         } finally {
+            savingRef.current = false
             setIsSaving(false)
         }
     }
@@ -151,9 +160,18 @@ export default function PaginaInicialConfigPage() {
                 .from(BUCKET)
                 .getPublicUrl(filePath)
 
+            // the page was left while uploading: nobody will save this file
+            if (!mountedRef.current) {
+                await removeStoredImage(supabase, BUCKET, publicUrl)
+                return
+            }
+
             // a second pick in the same edit: the first upload will never be saved
-            await removeStoredImage(supabase, BUCKET, pendingImagesRef.current[field])
+            const previous = pendingImagesRef.current[field]
             pendingImagesRef.current[field] = publicUrl
+            for (const url of pendingToRemove([previous], [publicUrl], savingRef.current)) {
+                await removeStoredImage(supabase, BUCKET, url)
+            }
             setConfig((prev: any) => ({ ...prev, [field]: publicUrl }))
             toast.success('Image uploaded successfully')
         } catch (error) {
@@ -855,6 +873,7 @@ export default function PaginaInicialConfigPage() {
                                                             type="file"
                                                             accept="image/*"
                                                             className="hidden"
+                                                            disabled={isSaving}
                                                             onChange={(e) => handleFileUpload(e, 'about_image')}
                                                         />
                                                     </label>
