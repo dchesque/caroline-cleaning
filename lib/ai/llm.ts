@@ -3,7 +3,9 @@ import { openrouter } from './openrouter'
 import { env } from '@/lib/env'
 import { logger } from '@/lib/logger'
 import { z } from 'zod'
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { REPLIES, FAQ_FALLBACK, type ReplyKey } from './replies'
+import type { ChatCompletionCreateParamsNonStreaming } from 'openai/resources/chat/completions'
 import type { BusinessFacts } from '@/lib/services/carol-services'
 
 export { FAQ_FALLBACK }
@@ -14,14 +16,17 @@ import { SERVICE_TYPES } from './state-machine/parsers'
 export interface LLMCallRecord {
   type: 'extract' | 'classify' | 'generate' | 'faq'
   model: string
-  /** Full system prompt sent to the LLM */
-  prompt_content: string
-  /** Raw LLM response text (before any sanitization) */
-  response_content: string
+  duration_ms: number
   tokens_used?: number
   prompt_tokens?: number
   completion_tokens?: number
-  duration_ms: number
+  /** Absent on old rows and on the lead chat. */
+  success?: boolean
+  /** Error class name of a failed call; never an error message (it may quote user text). */
+  error_code?: string
+  // Only the lead chat (a different agent) still fills these; CarolLLM never stores prompts or replies.
+  prompt_content?: string
+  response_content?: string
 }
 
 export type ExtractionType =
@@ -180,9 +185,43 @@ function sanitizeInput(input: string, maxLength = 2000): string {
 
 export class CarolLLM {
   private model: string
+  // One CarolLLM serves many sessions at once: calls are collected per turn (see runTurn), not on the object.
+  private turn = new AsyncLocalStorage<LLMCallRecord[]>()
 
   constructor(model?: string) {
     this.model = model || env.defaultModel
+  }
+
+  /** Runs one chat turn; `drainCalls()` inside `fn` returns only the calls made by this turn. */
+  runTurn<T>(fn: () => Promise<T>): Promise<T> {
+    return this.turn.run([], fn)
+  }
+
+  /** The calls recorded so far in the current turn (then forgotten); [] outside a turn. */
+  drainCalls(): LLMCallRecord[] {
+    const calls = this.turn.getStore()
+    return calls ? calls.splice(0) : []
+  }
+
+  /** One real model call, recorded (also when it fails, which is rethrown). A retry inside the SDK is one record. */
+  private async call(type: LLMCallRecord['type'], params: Omit<ChatCompletionCreateParamsNonStreaming, 'model'>) {
+    const start = Date.now()
+    const record: LLMCallRecord = { type, model: this.model, duration_ms: 0 }
+    try {
+      const response = await openrouter.chat.completions.create({ model: this.model, ...params })
+      record.success = true
+      record.tokens_used = response.usage?.total_tokens ?? undefined
+      record.prompt_tokens = response.usage?.prompt_tokens ?? undefined
+      record.completion_tokens = response.usage?.completion_tokens ?? undefined
+      return response
+    } catch (error) {
+      record.success = false
+      record.error_code = error instanceof Error ? error.constructor.name : 'unknown'
+      throw error
+    } finally {
+      record.duration_ms = Date.now() - start
+      this.turn.getStore()?.push(record)
+    }
   }
 
   // ═══ EXTRACTION ═══
@@ -192,84 +231,35 @@ export class CarolLLM {
     message: string,
     extraContext?: any
   ): Promise<any | null> {
-    const { data } = await this._extractRaw(type, message, extraContext)
-    return data
-  }
-
-  /** Internal: returns parsed data + raw usage + raw response text from the API response */
-  private async _extractRaw(
-    type: ExtractionType,
-    message: string,
-    extraContext?: any
-  ): Promise<{ data: any | null; rawResponse: string; usage?: { total_tokens?: number; prompt_tokens?: number; completion_tokens?: number } }> {
-    const sanitizedMessage = sanitizeInput(message)
-    const systemPrompt = getExtractionPrompt(type, extraContext)
-
     let response
     try {
-      response = await openrouter.chat.completions.create({
-        model: this.model,
+      response = await this.call('extract', {
         temperature: 0.1,
         max_tokens: 200,
         response_format: { type: 'json_object' },
         messages: [
-          { role: 'system', content: systemPrompt },
-          { role: 'user', content: sanitizedMessage },
+          { role: 'system', content: getExtractionPrompt(type, extraContext) },
+          { role: 'user', content: sanitizeInput(message) },
         ],
       })
     } catch (error) {
       logger.error(`[CarolLLM] extract(${type}) API error:`, { error: error instanceof Error ? error.message : String(error) })
-      return { data: null, rawResponse: '' }
+      return null
     }
-
-    const usage = response.usage
-      ? {
-          total_tokens: response.usage.total_tokens ?? undefined,
-          prompt_tokens: response.usage.prompt_tokens ?? undefined,
-          completion_tokens: response.usage.completion_tokens ?? undefined,
-        }
-      : undefined
 
     const content = response.choices[0]?.message?.content || '{}'
     try {
       const parsed = JSON.parse(content)
-      if (parsed._error) return { data: null, rawResponse: content, usage }
+      if (parsed._error) return null
       const checked = EXTRACTION_SCHEMAS[type].safeParse(parsed)
       if (!checked.success) {
         logger.warn(`[CarolLLM] extract(${type}): reply does not fit the schema`, { content })
-        return { data: null, rawResponse: content, usage }
+        return null
       }
-      return { data: checked.data, rawResponse: content, usage }
+      return checked.data
     } catch (error) {
       logger.error(`[CarolLLM] JSON parse error in extract(${type}):`, { content, error: error instanceof Error ? error.message : String(error) })
-      return { data: null, rawResponse: content, usage }
-    }
-  }
-
-  // ═══ EXTRACTION WITH METRICS (for logging) ═══
-
-  async extractWithMetrics(
-    type: ExtractionType,
-    message: string,
-    extraContext?: any
-  ): Promise<{ data: any; metrics: LLMCallRecord }> {
-    const startTime = Date.now()
-    const systemPrompt = getExtractionPrompt(type, extraContext)
-
-    const { data, rawResponse, usage } = await this._extractRaw(type, message, extraContext)
-
-    return {
-      data,
-      metrics: {
-        type: 'extract',
-        model: this.model,
-        prompt_content: systemPrompt,
-        response_content: rawResponse,
-        tokens_used: usage?.total_tokens,
-        prompt_tokens: usage?.prompt_tokens,
-        completion_tokens: usage?.completion_tokens,
-        duration_ms: Date.now() - startTime,
-      }
+      return null
     }
   }
 
@@ -292,8 +282,7 @@ export class CarolLLM {
     const systemPrompt = `Classify the user message into ONE of these categories: ${options.join(', ')}. Return ONLY the category name, nothing else.`
 
     try {
-      const response = await openrouter.chat.completions.create({
-        model: this.model,
+      const response = await this.call('classify', {
         temperature: 0.1,
         max_tokens: 50,
         messages: [
@@ -370,8 +359,7 @@ FACTS:
 ${JSON.stringify(shown)}`
 
     try {
-      const response = await openrouter.chat.completions.create({
-        model: this.model,
+      const response = await this.call('faq', {
         temperature: 0.2,
         max_tokens: 300,
         messages: [
