@@ -375,6 +375,57 @@ describe('processLeadMessage when the forced save_lead returns no tool call', ()
   })
 })
 
+// The context is browser-supplied: one POST with a phone in it is enough to add a lead and alert the owners.
+describe('lead writes per IP', () => {
+  const goodbye: MockChoice = { finish_reason: 'stop', message: { content: 'Our team will call you soon!' } }
+  const post = (phone: string, clientIp: string) => {
+    mockDb.llm = [goodbye]
+    return processLeadMessage({
+      message: 'hello?',
+      sessionId: 's1',
+      history: [],
+      context: { ...defaultLeadContext(), phone, offTopicCount: 3 },
+      browserContext: { clientIp },
+    })
+  }
+
+  it('the 4th lead in an hour from one IP writes nothing and alerts nobody', async () => {
+    for (const phone of ['7045550001', '7045550002', '7045550003']) await post(phone, '203.0.113.7')
+    expect(mockDb.inserts).toHaveLength(3)
+    expect(notifyAdmins).toHaveBeenCalledTimes(3)
+
+    const fourth = await post('7045550004', '203.0.113.7')
+    expect(mockDb.inserts).toHaveLength(3)
+    expect(notifyAdmins).toHaveBeenCalledTimes(3)
+    expect(fourth.context.leadSaved).toBe(false)
+
+    // another visitor is not affected
+    await post('7045550005', '203.0.113.8')
+    expect(mockDb.inserts).toHaveLength(4)
+  })
+
+  it('a phone already on file does not alert again past the limit', async () => {
+    mockDb.existing = { id: 'old-1', status: 'lead' }
+    for (let i = 0; i < 5; i++) await post('7045550009', '203.0.113.9')
+    expect(notifyAdmins).toHaveBeenCalledTimes(3)
+  })
+
+  it('the full save is refused past the limit too', async () => {
+    for (const phone of ['7045550011', '7045550012', '7045550013']) await post(phone, '203.0.113.10')
+    const result = await saveLeadForTest(complete({ phone: '7045550014' }), 's1', { clientIp: '203.0.113.10' })
+    expect(result).toBeNull()
+    expect(mockDb.inserts).toHaveLength(3)
+  })
+
+  it('completing the row of the same conversation does not count', async () => {
+    for (const phone of ['7045550021', '7045550022', '7045550023']) await post(phone, '203.0.113.11')
+    mockDb.existing = { id: 'new-1', status: 'lead_incomplete' }
+    const result = await saveLeadForTest(complete({ phone: '7045550023', leadId: 'new-1' }), 's1', { clientIp: '203.0.113.11' })
+    expect(result).toMatchObject({ id: 'new-1', isNew: true })
+    expect(mockDb.updates).toHaveLength(1)
+  })
+})
+
 describe('processLeadMessage when the ZIP check itself fails', () => {
   it('asks to try again and counts no rejection (the area was not refused)', async () => {
     mockDb.zipError = { message: 'db down' }

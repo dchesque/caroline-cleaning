@@ -16,6 +16,7 @@ import type { ToolCallRecord } from '@/lib/services/chat-logger'
 import { fireServerConversion, type ServerConversionResult } from '@/lib/tracking/server'
 import type { BrowserContext } from '@/lib/tracking/browser-context'
 import { getServiceAreaCities, formatCoverageForPrompt, type CoverageCities } from '@/lib/ai/coverage'
+import { checkRateLimit, type RateLimitConfig } from '@/lib/rate-limit'
 
 export type { LeadContext }
 export { defaultLeadContext }
@@ -516,6 +517,17 @@ const TECHNICAL_ERROR_MESSAGES = [
 
 // ─── Lead persistence ─────────────────────────────────────────────────────────
 
+// The context comes from the browser, so a single POST can add a lead row and message the owners.
+// New rows and alerts are capped at 3 per hour per IP, like RATE_LIMITS.booking.
+const LEAD_WRITE_LIMIT: RateLimitConfig = { prefix: 'lead-write', limit: 3, windowMs: 60 * 60_000 }
+
+/** An unknown IP is not limited: it would be one bucket for every visitor of the site. */
+function leadWriteAllowed(ip?: string): boolean {
+  if (!ip || ip === 'unknown' || checkRateLimit(ip, LEAD_WRITE_LIMIT)) return true
+  logger.warn('[lead-chat] lead write limit reached for this IP, nothing saved')
+  return false
+}
+
 interface SaveLeadResult {
   id: string
   isNew: boolean
@@ -565,11 +577,14 @@ async function saveLead(context: LeadContext, sessionId: string, browserContext?
       return null
     }
 
+    // This conversation already put the row on file and told the admins (saveIncompleteLead):
+    // no second alert, and completing it is not a new lead write.
+    const announced = !!existing && context.leadId === (existing as { id: string }).id
+    if (!announced && !leadWriteAllowed(browserContext?.clientIp)) return null
+
     if (existing) {
       const existingId = (existing as { id: string; status: string | null }).id
       const existingStatus = (existing as { id: string; status: string | null }).status
-      // This conversation already put the row on file and told the admins (saveIncompleteLead): no second alert.
-      const announced = context.leadId === existingId
       if (existingStatus === 'lead_incomplete') {
         const { error: updateError } = await supabase
           .from('clientes')
@@ -680,6 +695,7 @@ async function saveLead(context: LeadContext, sessionId: string, browserContext?
 
 async function saveIncompleteLead(
   context: LeadContext,
+  clientIp?: string,
 ): Promise<{ id: string } | null> {
   if (!context.phone) return null
   try {
@@ -704,6 +720,7 @@ async function saveIncompleteLead(
       logger.error('[lead-chat] phone lookup failed, incomplete lead not saved', { error: lookupError.message })
       return null
     }
+    if (!leadWriteAllowed(clientIp)) return null
 
     if (existing) {
       if (existing.status !== 'ativo') {
@@ -918,7 +935,7 @@ export async function processLeadMessage(req: LeadChatRequest): Promise<LeadChat
   // shortcut: a phone corrected later gets its own row and alert and the first row stays behind as
   // an incomplete lead; move the row by id if those show up in the leads list.
   if (updatedContext.phone && (extracted.phone || !updatedContext.leadId)) {
-    updatedContext.leadId = (await saveIncompleteLead(updatedContext))?.id ?? null
+    updatedContext.leadId = (await saveIncompleteLead(updatedContext, req.browserContext?.clientIp))?.id ?? null
   }
 
   // The ZIP could not be checked (database error): ask to try again, count no rejection.
