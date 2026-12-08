@@ -6,6 +6,7 @@ import { totalDuration, deriveOpenState } from './duration'
 import { parseCurrency, phoneSearchTerm } from '@/lib/formatters'
 import { ServicoTipo, Addon, AddonSelecionado, AppointmentFormData } from '../types'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
+import { runRecurrencesNow } from '@/lib/actions/recurrences'
 
 interface UseAppointmentFormProps {
     open: boolean
@@ -386,8 +387,9 @@ export function useAppointmentForm({
                         throw linkError
                     }
 
-                    // Gatilho do cron
-                    fetch('/api/cron/recurrences').catch(console.error)
+                    // Saved already: a failure here only delays the visits to the nightly job.
+                    const generated = await runRecurrencesNow()
+                    if ('error' in generated) toast.warning(agendaT.recurrenceVisitsDeferred)
                 }
 
                 // Notify admins via Evolution API (fire-and-forget)
