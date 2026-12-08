@@ -7,8 +7,6 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { REPLIES, FAQ_FALLBACK, type ReplyKey } from './replies'
 import type { ChatCompletionCreateParamsNonStreaming } from 'openai/resources/chat/completions'
 import type { BusinessFacts } from '@/lib/services/carol-services'
-
-export { FAQ_FALLBACK }
 import { SERVICE_TYPES } from './state-machine/parsers'
 
 // ═══ TYPES ═══
@@ -381,8 +379,9 @@ const FAQ_MAX_QUESTION = 500
 const FAQ_MAX_ITEMS = 30
 const FAQ_MAX_CITIES = 40
 
-// A money value: "$" then a digit; or a number followed by dollars/usd/per hour/an hour//hr
-const MONEY = /\$\s*\d|\d\s*(?:dollars?|usd|bucks)\b|\d\s*(?:per hour|an hour|\/\s*(?:hr|hour))/i
+// A money value: $/€/£ next to a digit ("$180", "180$"); "USD 180"; a number then dollars/euros/usd/bucks ("50-dollar");
+// or a number then per hour/an hour//hr
+const MONEY = /[$€£]\s*\d|\d\s*[$€£]|\busd\s*\d|\d[\s-]*(?:dollars?|euros?|usd|bucks)\b|\d\s*(?:per hour|an hour|\/\s*(?:hr|hour))/i
 const PHONE = /(?:\+?1[\s.-]?)?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}/g
 const EMAIL = /[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/gi
 

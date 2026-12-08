@@ -9,7 +9,7 @@ import { checkRateLimit, RATE_LIMITS } from '@/lib/rate-limit'
 import { normalizeClock } from '@/lib/ai/state-machine/parsers'
 import { getServiceAreaCities } from '@/lib/ai/coverage'
 import { formatTime12 } from '@/lib/ai/replies'
-import { formatPhoneUS } from '@/lib/formatters'
+import { formatPhoneUS, normalizePhone } from '@/lib/formatters'
 import type { CarolState } from '@/lib/ai/state-machine/types'
 
 /** A customer with this many visits ahead (not cancelled) books the next one with a person, not in chat. */
@@ -89,13 +89,6 @@ export interface ZipCoverageResult {
     covered: boolean
     area_name: string | null
     additional_fee: number
-}
-
-export interface ServiceInfo {
-    code: string
-    name: string
-    duration_minutes: number
-    price_multiplier: number
 }
 
 /** What the admin stored about the business. A value that is not stored is '' or [] — never a made-up default. */
@@ -222,6 +215,8 @@ export interface SessionContext {
     intent_flow: 'cancel' | 'reschedule' | null
     intent_retry_count: number
     faq_question: string | null
+    /** The last reply asked "Would you like a call back?"; the next message answers it */
+    callback_offered?: boolean
     update_request: string | null
     // Internal counters (prefixed _ to distinguish from user-facing fields)
     _callback_retries: number
@@ -563,7 +558,7 @@ export class CarolServices {
         const { data, error } = await this.supabase
             .from('configuracoes')
             .select('chave, valor')
-            .in('chave', ['empresa_nome', 'empresa_telefone', 'empresa_email', 'horario_inicio', 'horario_fim', 'faq_items'])
+            .in('chave', ['empresa_nome', 'empresa_telefone', 'empresa_email', 'horario_inicio', 'horario_fim', 'operating_days', 'faq_items'])
         if (error) throw new Error(`getBusinessInfo: ${error.message}`)
 
         const raw: Record<string, unknown> = {}
@@ -586,12 +581,20 @@ export class CarolServices {
         const end = formatTime12(text(raw.horario_fim))
         const cities = await getServiceAreaCities()
         const phone = text(raw.empresa_telefone)
+        // Same shape business-config stores: ['monday', ...]; a row that is missing or unreadable adds nothing
+        let days: unknown = raw.operating_days
+        if (typeof days === 'string') { try { days = JSON.parse(days) } catch { days = [] } }
+        const dayNames = (Array.isArray(days) ? days : [])
+            .filter((d): d is string => typeof d === 'string' && d.trim() !== '')
+            .map(d => d.trim().charAt(0).toUpperCase() + d.trim().slice(1))
+        const times = start && end ? `${start} to ${end}` : ''
 
         return {
             name: text(raw.empresa_nome),
-            phone: formatPhoneUS(phone).length === 14 ? formatPhoneUS(phone) : phone,
+            // Only a plain 10-digit US number is reformatted; anything else is shown as stored
+            phone: normalizePhone(phone) ? formatPhoneUS(phone) : phone,
             email: text(raw.empresa_email),
-            hours: start && end ? `${start} to ${end}` : '',
+            hours: dayNames.length && times ? `${dayNames.join(', ')}: ${times}` : times,
             cities: [...cities.nc.map(c => `${c} NC`), ...cities.sc.map(c => `${c} SC`)],
             faq,
         }

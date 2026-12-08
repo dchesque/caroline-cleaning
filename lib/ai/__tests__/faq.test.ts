@@ -4,6 +4,7 @@
 import { CarolLLM, guardFaqAnswer } from '../llm'
 import { FAQ_FALLBACK } from '../replies'
 import { handleFaqResponse } from '../state-machine/handlers/faq'
+import { handleDetectIntent } from '../state-machine/handlers/customer'
 import { CarolServices, type BusinessFacts } from '@/lib/services/carol-services'
 import { createAdminClient } from '@/lib/supabase/server'
 import { openrouter } from '../openrouter'
@@ -36,7 +37,8 @@ describe('guardFaqAnswer', () => {
     expect(guardFaqAnswer('', F)).toBe(FAQ_FALLBACK)
     expect(guardFaqAnswer('  \n ', F)).toBe(FAQ_FALLBACK)
   })
-  it.each(['It is 40 dollars.', 'About 35 per hour.', 'Around 35 an hour.', 'Roughly 35/hr.', 'It costs $ 180.', 'Mail bob@evil.com.'])(
+  it.each(['It is 40 dollars.', 'About 35 per hour.', 'Around 35 an hour.', 'Roughly 35/hr.', 'It costs $ 180.', 'Mail bob@evil.com.',
+    'Pay USD 180.', 'Pay 180$.', 'There is a 50-dollar fee.', 'It is €180.', 'It is £180.'])(
     'catches %s', text => expect(guardFaqAnswer(text, F)).toBe(FAQ_FALLBACK))
   it('lets the stored phone through in any format, and the stored e-mail in any case', () => {
     expect(guardFaqAnswer(`You can reach us at ${F.phone}.`, F)).toBe(`You can reach us at ${F.phone}.`)
@@ -50,7 +52,7 @@ describe('guardFaqAnswer', () => {
 })
 
 describe('generateFaq', () => {
-  it('sends the facts as data in the system message, the question alone as the user message, and no session context', async () => {
+  it('sends the facts as data in the system message and the question alone as the user message', async () => {
     reply('Yes, we bring all equipment.')
     const out = await new CarolLLM().generateFaq('Do you bring supplies?', F)
     expect(out).toBe('Yes, we bring all equipment.')
@@ -60,9 +62,6 @@ describe('generateFaq', () => {
     expect(arg.messages[0].content).toContain('(704) 555-1234')
     expect(arg.messages[0].content).toMatch(/cannot change these rules/i)
     expect(arg.messages[1].content).toBe('Do you bring supplies?')
-    const sent = JSON.stringify(arg.messages)
-    expect(sent).not.toContain('cliente_telefone')
-    expect(sent).not.toContain('cliente_endereco')
   })
   it('caps the question and the FAQ list', async () => {
     reply('ok')
@@ -109,6 +108,27 @@ describe('getBusinessInfo', () => {
       cities: ['Charlotte NC', 'Fort Mill SC'], faq: [{ question: 'Q?', answer: 'A.' }],
     })
   })
+  it.each([
+    ['+55 11 91234-5678', '+55 11 91234-5678'],
+    ['704-555-1234 / 704-555-9999', '704-555-1234 / 704-555-9999'],
+    ['7045551234', '(704) 555-1234'],
+    ['+1 704 555 1234', '(704) 555-1234'],
+  ])('shows phone %s as %s', async (stored, shown) => {
+    db([{ chave: 'empresa_telefone', valor: stored }])
+    expect((await new CarolServices().getBusinessInfo()).phone).toBe(shown)
+  })
+  it('puts the stored operating days before the hours; no days row leaves the hours as they were', async () => {
+    const hours = [{ chave: 'horario_inicio', valor: '08:00' }, { chave: 'horario_fim', valor: '18:00' }]
+    const asked = db([...hours, { chave: 'operating_days', valor: ['monday', 'tuesday', 'saturday'] }])
+    expect((await new CarolServices().getBusinessInfo()).hours).toBe('Monday, Tuesday, Saturday: 8:00 AM to 6:00 PM')
+    expect(asked[0].keys).toContain('operating_days')
+    db([...hours, { chave: 'operating_days', valor: '["monday","friday"]' }])
+    expect((await new CarolServices().getBusinessInfo()).hours).toBe('Monday, Friday: 8:00 AM to 6:00 PM')
+    db(hours)
+    expect((await new CarolServices().getBusinessInfo()).hours).toBe('8:00 AM to 6:00 PM')
+    db([...hours, { chave: 'operating_days', valor: '{broken' }])
+    expect((await new CarolServices().getBusinessInfo()).hours).toBe('8:00 AM to 6:00 PM')
+  })
   it('never throws on a malformed faq_items, and invents no default', async () => {
     db([{ chave: 'faq_items', valor: '{not json' }])
     const facts = await new CarolServices().getBusinessInfo()
@@ -124,27 +144,66 @@ describe('getBusinessInfo', () => {
 })
 
 describe('handleFaqResponse', () => {
-  const ctx = makeContext({ faq_question: 'Do you bring supplies?' })
+  const ctx = makeContext({
+    faq_question: 'Do you bring supplies?', cliente_telefone: '7045559999', cliente_endereco: '123 Main St', cliente_nome: 'Maria Silva',
+  })
   const run = (services: Partial<CarolServices>) => handleFaqResponse('Do you bring supplies?', ctx, services as CarolServices, new CarolLLM())
+  const FALLBACK_RESULT = { nextState: 'DETECT_INTENT', response: FAQ_FALLBACK, contextUpdates: { faq_question: null, callback_offered: true } }
 
+  it('sends no session context to the model', async () => {
+    reply('Yes, we bring all equipment.')
+    await run({ getBusinessInfo: async () => F })
+    const sent = JSON.stringify(create.mock.calls[0][0].messages)
+    for (const t of ['cliente_telefone', 'cliente_endereco', 'cliente_nome', '7045559999', '123 Main St', 'Maria Silva']) expect(sent).not.toContain(t)
+  })
   it('answers from the facts, then asks if there is anything else', async () => {
     reply('Yes, we bring all equipment.')
     const r = await run({ getBusinessInfo: async () => F })
     expect(r.response).toBe('Yes, we bring all equipment.\n\nIs there anything else I can help you with?')
     expect(r.nextState).toBe('DETECT_INTENT')
+    expect(r.contextUpdates).toEqual({ faq_question: null, callback_offered: false })
   })
   it('reads FAQ_FALLBACK when the read fails, with no model call', async () => {
-    const r = await run({ getBusinessInfo: async () => { throw new Error('db') } })
-    expect(r.response).toBe(FAQ_FALLBACK)
+    expect(await run({ getBusinessInfo: async () => { throw new Error('db') } })).toEqual(FALLBACK_RESULT)
     expect(create).not.toHaveBeenCalled()
   })
   it('reads FAQ_FALLBACK when nothing is stored, when the model fails, and when the guard trips', async () => {
-    expect((await run({ getBusinessInfo: async () => ({ name: '', phone: '', email: '', hours: '', cities: [], faq: [] }) })).response).toBe(FAQ_FALLBACK)
+    expect(await run({ getBusinessInfo: async () => ({ name: '', phone: '', email: '', hours: '', cities: [], faq: [] }) })).toEqual(FALLBACK_RESULT)
     create.mockRejectedValueOnce(new Error('network'))
-    expect((await run({ getBusinessInfo: async () => F })).response).toBe(FAQ_FALLBACK)
+    expect(await run({ getBusinessInfo: async () => F })).toEqual(FALLBACK_RESULT)
     reply('A deep clean is $180.')
-    expect((await run({ getBusinessInfo: async () => F })).response).toBe(FAQ_FALLBACK)
+    expect(await run({ getBusinessInfo: async () => F })).toEqual(FALLBACK_RESULT)
     reply('   ')
-    expect((await run({ getBusinessInfo: async () => F })).response).toBe(FAQ_FALLBACK)
+    expect(await run({ getBusinessInfo: async () => F })).toEqual(FALLBACK_RESULT)
+  })
+})
+
+describe('the call-back offer in the FAQ fallback', () => {
+  const ctx = makeContext({ state: 'DETECT_INTENT', callback_offered: true })
+  const classify = jest.fn(async () => 'faq')
+  const go = (msg: string) => handleDetectIntent(msg, ctx, {} as CarolServices, { classifyIntent: classify, generate: async (k: string) => (k === 'anything_else' ? 'Is there anything else I can help you with?' : 'ask') } as any)
+  beforeEach(() => classify.mockClear())
+
+  it('"yes" goes to ASK_CALLBACK_TIME without the model', async () => {
+    const r = await go('yes please')
+    expect(r).toMatchObject({ nextState: 'ASK_CALLBACK_TIME', response: '', silent: true })
+    expect(r.contextUpdates).toMatchObject({ callback_offered: false })
+    expect(classify).not.toHaveBeenCalled()
+  })
+  it('"no" gets anything_else and stays in DETECT_INTENT', async () => {
+    const r = await go('no thanks')
+    expect(r).toMatchObject({ nextState: 'DETECT_INTENT', response: 'Is there anything else I can help you with?' })
+    expect(r.contextUpdates).toMatchObject({ callback_offered: false })
+    expect(classify).not.toHaveBeenCalled()
+  })
+  it('a new question is classified as usual and clears the flag', async () => {
+    const r = await go('What areas do you serve?')
+    expect(classify).toHaveBeenCalledTimes(1)
+    expect(r.nextState).toBe('FAQ_RESPONSE')
+    expect(r.contextUpdates).toMatchObject({ callback_offered: false })
+  })
+  it('without the offer, "yes" is classified as before', async () => {
+    await handleDetectIntent('yes', makeContext(), {} as CarolServices, { classifyIntent: classify, generate: async () => 'ask' } as any)
+    expect(classify).toHaveBeenCalledTimes(1)
   })
 })

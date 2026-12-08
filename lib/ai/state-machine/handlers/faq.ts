@@ -45,6 +45,7 @@ export const handleFaqResponse: StateHandler = async (message, context, services
     response: answer === FAQ_FALLBACK ? answer : `${answer}\n\n${await llm.generate('anything_else', {})}`,
     contextUpdates: {
       faq_question: null,
+      callback_offered: answer === FAQ_FALLBACK,
     },
   }
 }
