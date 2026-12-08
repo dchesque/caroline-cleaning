@@ -6,7 +6,7 @@
 
 import { createAdminClient } from '@/lib/supabase/server'
 import { createHash } from 'crypto'
-import { normalizePhone } from '@/lib/tracking/utils'
+import { normalizeCity, normalizePhone } from '@/lib/tracking/utils'
 import { EVENT_MAPPING, type UserData, type CustomData, type TrackingEventName } from '@/lib/tracking/types'
 import { logger } from '@/lib/logger'
 
@@ -117,7 +117,8 @@ function buildHashedUserData(userData: UserData | undefined, clientIp: string, u
     if (userData?.phone) hashed.ph = [hashData(normalizePhone(userData.phone))]
     if (userData?.first_name) hashed.fn = [hashData(userData.first_name)]
     if (userData?.last_name) hashed.ln = [hashData(userData.last_name)]
-    if (userData?.city) hashed.ct = [hashData(userData.city)]
+    const city = normalizeCity(userData?.city ?? '')
+    if (city) hashed.ct = [hashData(city)]
     if (userData?.state) hashed.st = [hashData(userData.state)]
     if (userData?.zip_code) hashed.zp = [hashData(userData.zip_code)]
     if (userData?.country) hashed.country = [hashData(userData.country)]

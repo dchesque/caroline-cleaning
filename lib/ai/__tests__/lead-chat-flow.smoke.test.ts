@@ -86,6 +86,7 @@ jest.mock('@/lib/supabase/server', () => ({
 
 import { processLeadMessage } from '../lead-chat-agent'
 import { notifyAdmins } from '@/lib/services/evolutionService'
+import { fireServerConversion } from '@/lib/tracking/server'
 import { LeadContextSchema } from '@/lib/validation/schemas'
 
 const text = (content: string): MockChoice => ({ finish_reason: 'stop', message: { content } })
@@ -198,6 +199,10 @@ describe('whole conversation', () => {
       patch: { nome: 'Maria Silva', zip_code: '29708', endereco_completo: '12 Oak St, Fort Mill', status: 'lead' },
     })
     expect(saved.conversion).toMatchObject({ eventName: 'Lead' })
+    // Meta matches fn against the first name alone
+    expect(fireServerConversion).toHaveBeenCalledWith(
+      expect.objectContaining({ userData: expect.objectContaining({ first_name: 'Maria', phone: '7045551234' }) }),
+    )
     expect(notifyAdmins).toHaveBeenCalledTimes(1)
 
     // 9. After the save, a question gets the closing question; nothing is saved again.

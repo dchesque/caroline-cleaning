@@ -642,7 +642,7 @@ async function saveLead(context: LeadContext, sessionId: string, browserContext?
           eventName: 'Lead',
           userData: {
             phone: context.phone ?? undefined,
-            first_name: context.name ?? undefined,
+            first_name: context.name.trim().split(/\s+/)[0], // Meta matches the first name alone
             zip_code: context.zip ?? undefined,
             country: 'us',
           },
@@ -692,7 +692,7 @@ async function saveLead(context: LeadContext, sessionId: string, browserContext?
       eventName: 'Lead',
       userData: {
         phone: context.phone ?? undefined,
-        first_name: context.name ?? undefined,
+        first_name: context.name.trim().split(/\s+/)[0], // Meta matches the first name alone
         zip_code: context.zip ?? undefined,
         country: 'us',
       },

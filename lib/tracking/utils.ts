@@ -39,6 +39,11 @@ export function normalizePhone(phone: string): string {
   return digits;
 }
 
+/** City as Meta matches it: letters only, without the state ("Fort Mill, SC" -> "fortmill"). */
+export function normalizeCity(city: string): string {
+  return city.split(',')[0].toLowerCase().replace(/[^\p{L}]/gu, '');
+}
+
 /**
  * Extrai cookies do Facebook (fbc, fbp)
  */
