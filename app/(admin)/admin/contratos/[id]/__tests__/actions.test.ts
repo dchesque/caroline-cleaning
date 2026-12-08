@@ -15,7 +15,7 @@ import { requestContractSignature } from '../actions'
 
 const ID = '123e4567-e89b-42d3-a456-426614174000'
 const row = (status: string) => ({
-  data: { id: ID, status, clientes: { nome: 'Ana Silva', telefone: '5551234567' } },
+  data: { id: ID, status, enviado_em: null, clientes: { nome: 'Ana Silva', telefone: '5551234567' } },
   error: null,
 })
 
@@ -23,7 +23,7 @@ describe('requestContractSignature', () => {
   beforeEach(() => {
     jest.clearAllMocks()
     updIn.mockReturnValue({ select: updSelect })
-    updEq.mockReturnValue({ in: updIn })
+    updEq.mockReturnValue({ in: updIn, eq: () => Promise.resolve({ error: null }) })
     update.mockReturnValue({ eq: updEq })
     const supabase = {
       from: () => ({ select: () => ({ eq: () => ({ single }) }), update }),
@@ -45,32 +45,37 @@ describe('requestContractSignature', () => {
     expect(update).not.toHaveBeenCalled()
   })
 
-  it('sends, then updates conditionally, and succeeds', async () => {
+  it('records the send first (conditional update), then sends the SMS', async () => {
     single.mockResolvedValue(row('pendente'))
     updSelect.mockResolvedValue({ data: [{ id: ID }], error: null })
     expect(await requestContractSignature(ID)).toEqual({ success: true })
     expect(sendSMS).toHaveBeenCalledWith('5551234567', expect.stringContaining('Hi Ana, your Chesque Premium Cleaning service agreement is ready to sign:'))
+    expect(update).toHaveBeenCalledTimes(1)
     expect(update).toHaveBeenCalledWith({ status: 'enviado', enviado_em: expect.any(String) })
     expect(updEq).toHaveBeenCalledWith('id', ID)
     expect(updIn).toHaveBeenCalledWith('status', ['pendente', 'enviado'])
+    expect(update.mock.invocationCallOrder[0]).toBeLessThan(sendSMS.mock.invocationCallOrder[0])
   })
 
-  it('fails when the SMS fails and does not update', async () => {
+  it('puts the contract back as it was when the SMS fails', async () => {
     single.mockResolvedValue(row('pendente'))
+    updSelect.mockResolvedValue({ data: [{ id: ID }], error: null })
     sendSMS.mockResolvedValue({ success: false, error: 'Twilio not configured' })
     expect((await requestContractSignature(ID)).success).toBe(false)
-    expect(update).not.toHaveBeenCalled()
+    expect(update).toHaveBeenLastCalledWith({ status: 'pendente', enviado_em: null })
   })
 
-  it('fails when the update returns zero rows (signed in between)', async () => {
+  it('sends no SMS when the update returns zero rows (signed in between)', async () => {
     single.mockResolvedValue(row('enviado'))
     updSelect.mockResolvedValue({ data: [], error: null })
     expect((await requestContractSignature(ID)).success).toBe(false)
+    expect(sendSMS).not.toHaveBeenCalled()
   })
 
-  it('fails when the update errors', async () => {
-    single.mockResolvedValue(row('enviado'))
-    updSelect.mockResolvedValue({ data: null, error: { code: 'XX000' } })
+  it('sends no SMS when the update errors (every click used to send another one)', async () => {
+    single.mockResolvedValue(row('pendente'))
+    updSelect.mockResolvedValue({ data: null, error: { code: 'PGRST204' } })
     expect((await requestContractSignature(ID)).success).toBe(false)
+    expect(sendSMS).not.toHaveBeenCalled()
   })
 })
