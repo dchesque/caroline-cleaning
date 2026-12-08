@@ -1,7 +1,7 @@
 // lib/services/__tests__/carol-services.test.ts
 // createAppointment with the Supabase client mocked: what is checked before the insert, and what is written.
 
-import { CarolServices } from '../carol-services'
+import { CarolServices, type AddonInfo } from '../carol-services'
 import { createAdminClient } from '@/lib/supabase/server'
 import { logger } from '@/lib/logger'
 import { sendSMS } from '@/lib/twilio'
@@ -14,7 +14,7 @@ jest.mock('@/lib/twilio', () => ({ sendSMS: jest.fn() })) // no SMS is ever sent
 
 type Row = Record<string, unknown>
 type Query = {
-  table: string; op: 'select' | 'insert' | 'update' | 'delete'; payload?: any; count?: boolean
+  table: string; op: 'select' | 'insert' | 'update' | 'delete'; payload: Row; count?: boolean
   cols: string[]; filters: ((row: Row) => boolean)[]
   eq: Row // the values of the eq filters, by column
   order: [col: string, ascending: boolean][]; limit?: number; one?: boolean
@@ -76,12 +76,13 @@ function db(o: Options = {}) {
     return q.count ? { count: found.length, error: null } : { data: found, error: null }
   }
   const from = (table: string) => {
-    const q: Query = { table, op: 'select', cols: [], filters: [], eq: {}, order: [] }
+    const q: Query = { table, op: 'select', payload: {}, cols: [], filters: [], eq: {}, order: [] }
     queries.push(q)
     const where = (col: string, test: (value: unknown) => boolean) => { q.cols.push(col); q.filters.push(row => test(row[col])) }
-    const builder: any = new Proxy({}, {
+    const builder: object = new Proxy({}, {
       get: (_target, prop: string) => {
-        if (prop === 'then') return (ok: any, fail: any) => Promise.resolve(answer(q)).then(ok, fail)
+        if (prop === 'then') return (ok: (value: unknown) => unknown, fail: (reason: unknown) => unknown) => Promise.resolve(answer(q)).then(ok, fail)
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- fake query builder: each method gets whatever the code under test passes it
         return (...a: any[]) => {
           if (prop === 'insert' || prop === 'update' || prop === 'delete') { q.op = prop; q.payload = a[0] }
           else if (prop === 'select') { if (a[1]?.count) q.count = true }
@@ -104,7 +105,7 @@ function db(o: Options = {}) {
     return builder
   }
   const slots = o.slots ?? ['10:00', '14:00', '16:00']
-  const rpc = jest.fn(async (_name: string, _args: unknown) => ({
+  const rpc = jest.fn(async () => ({
     data: slots.map(t => ({ slot_inicio: `${t}:00`, slot_fim: `${t}:00`, disponivel: true })), error: null,
   }))
   ;(createAdminClient as jest.Mock).mockReturnValue({ from, rpc })
@@ -124,7 +125,7 @@ const visit = (o: Row = {}): Row => ({
   id: `v${++rowId}`, cliente_id: 'c1', data: '2099-07-01', horario_inicio: '09:00:00', duracao_minutos: 120,
   status: 'agendado', recorrencia_id: null, ...o,
 })
-const book = (params: Partial<typeof PARAMS> & { client_ip?: string | null; reschedule_from_id?: string | null; addons?: any[]; notes?: string } = {}) =>
+const book = (params: Partial<typeof PARAMS> & { client_ip?: string | null; reschedule_from_id?: string | null; addons?: AddonInfo[]; notes?: string } = {}) =>
   new CarolServices().createAppointment({ ...PARAMS, ...params })
 
 const fetchSpy = jest.fn()
@@ -689,7 +690,7 @@ describe('appendLeadNote', () => {
 })
 
 describe('getAvailableSlots', () => {
-  const RPC_ERROR = { data: null, error: { code: 'PGRST202', message: 'Could not find the function' } } as any
+  const RPC_ERROR = { data: null, error: { code: 'PGRST202', message: 'Could not find the function' } }
 
   it('calls the one slots function with exactly its three named arguments and keeps the free starts', async () => {
     const { rpc } = db()

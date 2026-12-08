@@ -14,6 +14,7 @@ import { formatTime12 } from '@/lib/ai/replies'
 import { formatPhoneUS, normalizePhone } from '@/lib/formatters'
 import { todayNY } from '@/lib/utils'
 import type { CarolState } from '@/lib/ai/state-machine/types'
+import type { BrowserContext } from '@/lib/tracking/browser-context'
 
 /** A customer with this many visits ahead (not cancelled) books the next one with a person, not in chat. */
 const MAX_FUTURE_VISITS = 3
@@ -127,7 +128,7 @@ export interface LeadResult {
 }
 
 export interface UpdateLeadParams {
-    [key: string]: any
+    [key: string]: unknown
 }
 
 export interface UpdateResult {
@@ -282,14 +283,56 @@ export interface SessionContext {
         userData?: Record<string, unknown>
         customData?: Record<string, unknown>
     } | null
-    [key: string]: any
+    /** Request-side tracking context (fbc, fbp, IP, user agent), merged turn by turn by the engine. */
+    browser_context?: BrowserContext
+    [key: string]: unknown
+}
+
+/** The clientes columns findCustomerByPhone selects. */
+type CustomerRow = {
+    id: string
+    nome: string
+    telefone: string
+    email: string | null
+    status: string
+    endereco_completo: string | null
+    cidade: string | null
+    estado: string | null
+    zip_code: string | null
+    tem_pets: boolean | null
+    pets_detalhes: string | null
+    notas: string | null
+    canal_preferencia: string | null
+    data_primeiro_servico: string | null
+}
+
+/** The agendamentos columns findCustomerByPhone selects. */
+type UpcomingRow = {
+    id: string
+    data: string
+    horario_inicio: string | null
+    horario_fim_estimado: string | null
+    status: string
+    tipo: string
+}
+
+/** The agendamentos columns getClientHistory selects. */
+type HistoryRow = {
+    id: string
+    tipo: string
+    data: string
+    horario_inicio: string | null
+    status: string
+    valor: number | null
+    duracao_minutos: number | null
+    addons: unknown
 }
 
 // ═══════════════════════════════════════════
 // HELPERS
 // ═══════════════════════════════════════════
 
-function cleanValue(val: any): string | null {
+function cleanValue(val: unknown): string | null {
     if (val === null || val === undefined) return null
     const cleaned = String(val).trim()
     if (cleaned === '' || cleaned === '=') return null
@@ -347,7 +390,7 @@ export class CarolServices {
         let found = await byPhone(normalizedPhone)
         if (!found.error && !found.data?.[0] && normalizedPhone !== phone) found = await byPhone(phone)
         if (found.error) failed(found.error.code)
-        const data: any = found.data?.[0]
+        const data: CustomerRow | undefined = found.data?.[0]
         if (!data) {
             return { found: false }
         }
@@ -383,7 +426,7 @@ export class CarolServices {
                 preferred_channel: data.canal_preferencia,
                 has_completed_services: !!data.data_primeiro_servico,
             },
-            upcoming_appointments: (appointments || []).map((a: any) => ({
+            upcoming_appointments: (appointments || []).map((a: UpcomingRow) => ({
                 id: a.id,
                 date: a.data,
                 time: a.horario_inicio?.substring(0, 5) || '',
@@ -421,11 +464,11 @@ export class CarolServices {
             .eq('tipo', 'receita')
             .eq('status', 'pago')
 
-        const totalSpent = financial?.reduce((acc: number, f: any) => acc + (f.valor || 0), 0) || 0
+        const totalSpent = financial?.reduce((acc: number, f: { valor: number | null }) => acc + (f.valor || 0), 0) || 0
 
         return {
             client_id: clientId,
-            appointments: (appointments || []).map((a: any) => ({
+            appointments: (appointments || []).map((a: HistoryRow) => ({
                 id: a.id,
                 service_type: a.tipo,
                 date: a.data,
@@ -447,7 +490,7 @@ export class CarolServices {
             .select('codigo, nome, descricao, minutos_adicionais, preco')
             .eq('ativo', true)
             .order('ordem')
-        return (data || []).map((a: any) => ({
+        return (data || []).map((a: { codigo: string; nome: string; descricao?: string | null; minutos_adicionais?: number | null; preco: number }) => ({
             codigo: a.codigo,
             nome: a.nome,
             descricao: a.descricao ?? null,
@@ -472,7 +515,8 @@ export class CarolServices {
             throw new Error('getAvailableSlots failed')
         }
 
-        let availableSlots = (data || []).filter((s: any) => s.disponivel)
+        type SlotRow = { disponivel: boolean; slot_inicio: string; slot_fim: string }
+        let availableSlots: SlotRow[] = (data || []).filter((s: SlotRow) => s.disponivel)
 
         // Se for hoje, filtrar horários passados (+3h de antecedência)
         const todayStr = todayNY()
@@ -482,7 +526,7 @@ export class CarolServices {
             const minHour = minTime.getHours()
             const minMin = minTime.getMinutes()
 
-            availableSlots = availableSlots.filter((slot: any) => {
+            availableSlots = availableSlots.filter((slot) => {
                 const parts = slot.slot_inicio.split(':')
                 const h = parseInt(parts[0], 10)
                 const m = parseInt(parts[1], 10)
@@ -490,7 +534,7 @@ export class CarolServices {
             })
         }
 
-        const slots: SlotInfo[] = availableSlots.map((s: any) => ({
+        const slots: SlotInfo[] = availableSlots.map((s) => ({
             time: s.slot_inicio.substring(0, 5),
             end_time: s.slot_fim.substring(0, 5)
         }))
@@ -592,7 +636,7 @@ export class CarolServices {
             try { items = JSON.parse(items) } catch { items = [] }
         }
         const faq = (Array.isArray(items) ? items : [])
-            .map((i: any) => ({ question: text(i?.question), answer: text(i?.answer) }))
+            .map((i: { question?: unknown; answer?: unknown } | null) => ({ question: text(i?.question), answer: text(i?.answer) }))
             .filter(i => i.question && i.answer)
 
         const start = formatTime12(text(raw.horario_inicio))
@@ -652,7 +696,7 @@ export class CarolServices {
             }
         }
 
-        const insertData: Record<string, any> = {
+        const insertData: Record<string, string | null> = {
             nome: cleanValue(params.name) || 'New Lead',
             telefone: cleanValue(params.phone),
             status: 'lead',
@@ -698,7 +742,7 @@ export class CarolServices {
             'status', 'notas', 'canal_preferencia'
         ]
 
-        const filtered: Record<string, any> = {}
+        const filtered: Record<string, string | number | boolean> = {}
         for (const [key, value] of Object.entries(updates)) {
             if (allowedFields.includes(key)) {
                 const cleaned = cleanValue(value)
@@ -935,7 +979,7 @@ export class CarolServices {
             .not('status', 'in', '("cancelado","reagendado")')
             .neq('id', appointment.id)
 
-        const clash = sameDay?.some((apt: any) => {
+        const clash = sameDay?.some((apt: { horario_inicio: string; duracao_minutos: number | null }) => {
             const aptParts = apt.horario_inicio.split(':').map(Number)
             const aptStartMin = aptParts[0] * 60 + aptParts[1]
             const aptEndMin = aptStartMin + (apt.duracao_minutos || 180)

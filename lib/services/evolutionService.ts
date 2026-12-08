@@ -22,7 +22,7 @@ function isConfigured(): boolean {
 }
 
 // WhatsApp-formatted message templates (PT-BR)
-const TEMPLATES: Record<EvolutionEventType, (d: Record<string, any>) => string> = {
+const TEMPLATES: Record<EvolutionEventType, (d: Record<string, unknown>) => string> = {
     newLead: (d) =>
         `👤 *Novo Lead!*\n\n` +
         `*Nome:* ${d.name || 'N/A'}\n` +
@@ -102,6 +102,12 @@ async function sendText(to: string, text: string): Promise<void> {
     }
 }
 
+type ProfileRow = {
+    phone: string | null
+    notification_types: Record<string, boolean> | null
+    sms_notifications: boolean | null
+}
+
 async function getEligiblePhones(eventType: EvolutionEventType): Promise<string[]> {
     const prefKey = PREF_KEY[eventType]
     try {
@@ -111,8 +117,8 @@ async function getEligiblePhones(eventType: EvolutionEventType): Promise<string[
             .in('role', ['admin', 'manager'])
 
         return (data ?? [])
-            .filter((p: any) => p.phone && p.sms_notifications && p.notification_types?.[prefKey])
-            .map((p: any) => p.phone as string)
+            .filter((p: ProfileRow) => p.phone && p.sms_notifications && p.notification_types?.[prefKey])
+            .map((p: ProfileRow) => p.phone as string)
     } catch (err) {
         logger.warn('[Evolution] getEligiblePhones error (swallowed)', { err: String(err) })
         return []
@@ -129,7 +135,7 @@ async function getEligiblePhones(eventType: EvolutionEventType): Promise<string[
  */
 export async function notifyAdmins(
     eventType: EvolutionEventType,
-    data: Record<string, any>
+    data: Record<string, unknown>
 ): Promise<void> {
     if (!isConfigured()) return
     try {
