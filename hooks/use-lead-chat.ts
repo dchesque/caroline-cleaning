@@ -9,6 +9,7 @@ import { defaultLeadContext } from '@/types/lead-chat'
 import { useTracking } from '@/components/tracking/tracking-provider'
 import type { TrackingEventName, CustomData, UserData } from '@/lib/tracking/types'
 import { getClientBrowserContext } from '@/lib/tracking/browser-context'
+import { firstChatMessage } from '@/lib/formatters'
 import { useBusinessSettings } from '@/lib/context/business-settings-context'
 
 // Marker used to exclude synthetic (client-generated) messages from
@@ -112,7 +113,7 @@ export function useLeadChat() {
     const greeting: ChatMessage = {
       id: `${SYNTHETIC_ID_PREFIX}${nanoid()}`,
       role: 'assistant',
-      content: [ai_greeting, "Our service is fully personalized — a team member will reach out to schedule a free evaluation visit with a no-commitment quote. To get started, what's your name?"].filter(Boolean).join(' '),
+      content: firstChatMessage(ai_greeting, "Our service is fully personalized — a team member will reach out to schedule a free evaluation visit with a no-commitment quote. To get started, what's your name?"),
       timestamp: new Date().toISOString(),
       status: 'sent',
     }

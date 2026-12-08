@@ -46,9 +46,11 @@ export function TrustBadges() {
                             <h3 className="text-xl font-bold text-foreground mb-3 font-heading">
                                 {badge.title}
                             </h3>
-                            <p className="text-base text-muted-foreground max-w-[200px] leading-relaxed">
-                                {badge.description}
-                            </p>
+                            {badge.description && (
+                                <p className="text-base text-muted-foreground max-w-[200px] leading-relaxed">
+                                    {badge.description}
+                                </p>
+                            )}
                         </div>
                     ))}
                 </div>

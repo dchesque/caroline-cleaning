@@ -1,4 +1,22 @@
-import { normalizePhone, contactHref, formatPhoneUS, phoneSearchTerm, isValidPhoneUS, serviceAreaText } from '../formatters'
+import { normalizePhone, contactHref, formatPhoneUS, phoneSearchTerm, isValidPhoneUS, serviceAreaText, firstChatMessage } from '../formatters'
+import { DEFAULT_SETTINGS } from '../business-config'
+
+describe('firstChatMessage', () => {
+  const q = 'To get started, could you share your phone number with me?'
+  it('drops the closing question of the previous default greeting', () => {
+    expect(firstChatMessage("Hi! I'm Carol from Chesque Premium Cleaning. How can I help you today?", q))
+      .toBe(`Hi! I'm Carol from Chesque Premium Cleaning. ${q}`)
+    expect(firstChatMessage('Hello. HOW CAN I HELP YOU TODAY?  \n', q)).toBe(`Hello. ${q}`)
+  })
+  it('keeps the current default and custom greetings as they are', () => {
+    expect(firstChatMessage(DEFAULT_SETTINGS.ai_greeting, q)).toBe(`Hi there! I'm Carol from Chesque Premium Cleaning 😊 ${q}`)
+    expect(firstChatMessage('Welcome! How can I help you today? We are local.', q)).toBe(`Welcome! How can I help you today? We are local. ${q}`)
+  })
+  it('is only the question when the greeting is empty', () => {
+    expect(firstChatMessage('', q)).toBe(q)
+    expect(firstChatMessage(undefined, q)).toBe(q)
+  })
+})
 
 describe('serviceAreaText', () => {
   const areas = [

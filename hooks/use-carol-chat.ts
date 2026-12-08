@@ -7,6 +7,7 @@ import type { ChatMessage, ChatResponse } from '@/types/carol'
 import { useTracking } from '@/components/tracking/tracking-provider'
 import type { TrackingEventName, CustomData, UserData } from '@/lib/tracking/types'
 import { getClientBrowserContext } from '@/lib/tracking/browser-context'
+import { firstChatMessage } from '@/lib/formatters'
 import { useBusinessSettings } from '@/lib/context/business-settings-context'
 
 interface UseCarolChatReturn {
@@ -55,7 +56,7 @@ export function useCarolChat(): UseCarolChatReturn {
         const greeting: ChatMessage = {
             id: nanoid(),
             role: 'assistant',
-            content: [ai_greeting, 'To get started, could you share your phone number with me?'].filter(Boolean).join(' '),
+            content: firstChatMessage(ai_greeting, 'To get started, could you share your phone number with me?'),
             timestamp: new Date().toISOString(),
             status: 'sent'
         }

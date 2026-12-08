@@ -15,6 +15,9 @@ describe('cancellationPolicy', () => {
         expect(cancellationPolicy('[broken')).toBe('')
         expect(cancellationPolicy([null, { question: 'cancel' }])).toBe('')
     })
+    it('skips a matching item with an empty answer', () => {
+        expect(cancellationPolicy([{ question: 'Cancel?', answer: '  ' }, { question: 'Cancellation fee?', answer: 'None.' }])).toBe('None.')
+    })
 })
 
 describe('parseValue', () => {

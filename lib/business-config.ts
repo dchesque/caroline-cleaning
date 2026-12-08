@@ -565,8 +565,9 @@ const isOrphanRow = (chave: string) => !!KEY_MAP[chave] && KEY_MAP[chave] !== ch
 /** The cancellation answer of the admin FAQ ('' when the FAQ has none): the one place the policy is written. */
 export function cancellationPolicy(faqItems: unknown): string {
     if (!Array.isArray(faqItems)) return '';
-    const item = faqItems.find((i) => typeof i?.question === 'string' && /cancel/i.test(i.question));
-    return typeof item?.answer === 'string' ? item.answer.trim() : '';
+    const item = faqItems.find((i) => typeof i?.question === 'string' && /cancel/i.test(i.question)
+        && typeof i.answer === 'string' && i.answer.trim());
+    return item ? item.answer.trim() : '';
 }
 
 /** Converts a stored value to the type of its default; anything else comes back as it came. */

@@ -72,7 +72,7 @@ export async function Footer() {
                     )}
 
                     {/* Contact */}
-                    <div className="col-span-1">
+                    <div id="footer-contact" className="col-span-1">
                         <h3 className="text-white font-semibold mb-6">Contact</h3>
                         <ul className="space-y-4 text-sm">
                             <FooterContactLinks
