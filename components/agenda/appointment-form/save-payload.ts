@@ -65,6 +65,10 @@ export function visitPayload(clienteId: string, formData: AppointmentFormData, a
 /**
  * The `recorrencias` columns of a series started from the form (the `newRow` of `recurrenceActivation`).
  * The visit of `formData.data` is created by the form itself, so the series starts after it.
+ *
+ * `valor` is the FINAL price the admin saw (add-ons and discount inside), as the contract page stores it: the
+ * table has no column for a discount or an add-on total, and the generator copies `valor` to every visit.
+ * `addons_selecionados` is a list of codes, so a quantity is written as the code once per unit.
  */
 export function recurrenceRow(formData: AppointmentFormData, addons: AddonSelecionado[]) {
     const weekday = new Date(`${formData.data}T12:00:00.000Z`).getUTCDay()
@@ -74,7 +78,8 @@ export function recurrenceRow(formData: AppointmentFormData, addons: AddonSeleci
         horario: formData.horario_inicio,
         tipo_servico: formData.tipo,
         duracao_minutos: formDuration(formData, addons),
-        valor: formValues(formData, addons).valorBase || null,
+        valor: Math.round(formValues(formData, addons).valorFinal * 100) / 100,
+        addons_selecionados: addons.flatMap(a => Array<string>(a.quantidade).fill(a.codigo)),
         data_inicio: formData.data,
         ultimo_agendamento: formData.data,
         ativo: true

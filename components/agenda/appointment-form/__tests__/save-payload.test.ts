@@ -81,6 +81,18 @@ describe('recurrenceRow', () => {
             ativo: true,
         })
     })
+
+    it('recurring: the series keeps the final price the admin saw and the add-ons that were sold', () => {
+        // 200 + 2 x 30 + 30 = 290, 10% off = 261: every generated visit costs this
+        const row = recurrenceRow(form({ frequencia: 'weekly', desconto_percentual: '10' }), [{ ...oven, quantidade: 2 }, { ...oven, codigo: 'fridge' }])
+        expect(row.valor).toBe(261)
+        expect(row.addons_selecionados).toEqual(['oven', 'oven', 'fridge']) // one code per unit
+        expect(row.duracao_minutos).toBe(270)
+    })
+
+    it('recurring with no add-on and no discount: the base price, an empty list', () => {
+        expect(recurrenceRow(form({ frequencia: 'biweekly', valor: '199.99' }), [])).toMatchObject({ valor: 199.99, addons_selecionados: [] })
+    })
 })
 
 describe('endTime', () => {

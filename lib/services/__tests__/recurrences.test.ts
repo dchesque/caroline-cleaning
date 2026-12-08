@@ -137,13 +137,15 @@ type Row = Record<string, unknown>
 // pageSize: the most rows the server gives per request (PostgREST max-rows; 1000 unless the project lowered it)
 function fakeSupabase(recs: Row[], visits: Row[] = [], pageSize = 1000) {
   const PAGE = pageSize
-  const calls = { scans: 0, inserts: [] as Row[][], updates: [] as Row[] } // scans: passes over the existing visits
+  const calls = { scans: 0, addonReads: 0, inserts: [] as Row[][], updates: [] as Row[] } // scans: passes over the existing visits
   const insertErrors: (Row | null)[] = [] // answers to the next inserts, in order
   const state = {
     updateError: null as Row | null,
     beforeInsert: undefined as undefined | (() => void),
     reject: undefined as undefined | ((rows: Row[]) => Row | null), // a constraint: refuses any insert holding a bad row
     lostAnswer: null as Row | null, // the next insert is stored, but the caller gets this error (the answer never arrived)
+    addons: [] as Row[], // the add-on catalogue
+    addonsError: null as Row | null,
   }
 
   const run = (table: string, q: Row) => {
@@ -151,6 +153,10 @@ function fakeSupabase(recs: Row[], visits: Row[] = [], pageSize = 1000) {
       // .is('clientes.deleted_at', null) on the inner join: rows of an archived customer do not come back
       const live = (r: Row) => !(q.is?.[0] === 'clientes.deleted_at' && q.is[1] === null && r.clientes?.deleted_at)
       return { data: recs.filter((r) => r.ativo === true && live(r)), error: null }
+    }
+    if (table === 'addons' && q.op === 'select') {
+      calls.addonReads++
+      return state.addonsError ? { data: null, error: state.addonsError } : { data: state.addons, error: null }
     }
     if (table === 'agendamentos' && q.op === 'select') {
       if (q.range[0] === 0) calls.scans++
@@ -243,8 +249,10 @@ describe('generateRecurringAppointments', () => {
       horario_fim_estimado: '15:00',
       duracao_minutos: 120,
       valor: 150,
+      addons: [],
       status: 'agendado',
     })
+    expect(db.calls.addonReads).toBe(0) // no plan with add-ons: the catalogue is not read
     const thursday = rows.find((r) => r.recorrencia_id === 'rec-2' && r.data === '2026-12-10')
     expect(thursday).toMatchObject({ tipo: 'deep', duracao_minutos: 180, horario_fim_estimado: '16:00' })
     expect(rows.every((r) => r.data > TODAY && r.data <= '2027-02-05')).toBe(true)
@@ -399,6 +407,35 @@ describe('generateRecurringAppointments', () => {
     expect(db.calls.inserts[0].every((r) => r.recorrencia_id === 'rec-1')).toBe(true)
   })
 
+  it('every visit carries the add-ons of the plan, by name and quantity, and costs the plan value', async () => {
+    // recorrencias.valor is the final price of a visit (add-ons and discount inside): the add-ons are listed at 0
+    // so that the total stays the plan value. A code listed twice is quantity 2.
+    const db = fakeSupabase([rec({ valor: 207, addons_selecionados: ['oven', 'oven', 'gone'] }), rec({ id: 'rec-2', cliente_id: 'cli-2' })])
+    db.state.addons = [{ codigo: 'oven', nome: 'Inside oven' }, { codigo: 'fridge', nome: 'Inside fridge' }]
+    expect(await generateRecurringAppointments(db.client, TODAY)).toEqual({ created: 16 })
+    const rows = db.calls.inserts[0]
+    for (const row of rows.filter((r) => r.recorrencia_id === 'rec-1')) {
+      expect(row).toMatchObject({
+        valor: 207,
+        addons: [
+          { codigo: 'oven', nome: 'Inside oven', preco: 0, quantidade: 2 },
+          { codigo: 'gone', nome: 'gone', preco: 0, quantidade: 1 }, // no longer in the catalogue: the code is shown
+        ],
+      })
+      expect(row).not.toHaveProperty('valor_addons')
+    }
+    expect(rows.filter((r) => r.recorrencia_id === 'rec-2').every((r) => JSON.stringify(r.addons) === '[]')).toBe(true)
+    expect(db.calls.addonReads).toBe(1)
+  })
+
+  it('creates nothing when the add-on catalogue cannot be read (a visit is never created without its add-ons)', async () => {
+    const db = fakeSupabase([rec({ addons_selecionados: ['oven'] })])
+    db.state.addonsError = { code: '57014' }
+    expect(await generateRecurringAppointments(db.client, TODAY)).toEqual({ created: 0, error: 'read_failed' })
+    expect(db.calls.inserts).toHaveLength(0)
+    expect(db.calls.updates).toHaveLength(0)
+  })
+
   it('stops at data_fim and ignores an expired recurrence', async () => {
     const db = fakeSupabase([rec({ data_fim: '2026-12-22' }), rec({ id: 'rec-old', data_fim: '2026-11-30' })])
     expect(await generateRecurringAppointments(db.client, TODAY)).toEqual({ created: 2 })
@@ -507,7 +544,7 @@ describe('generateRecurringAppointments', () => {
   it('nothing wanted in the window: no read of visits and no update at all', async () => {
     const db = fakeSupabase([rec({ ultimo_agendamento: '2027-03-01' })])
     expect(await generateRecurringAppointments(db.client, TODAY)).toEqual({ created: 0 })
-    expect(db.calls).toEqual({ scans: 0, inserts: [], updates: [] })
+    expect(db.calls).toEqual({ scans: 0, addonReads: 0, inserts: [], updates: [] })
   })
 
   it.each(['23514', '22P02'])('one recurrence with a bad row (code %s) does not block the others, and the run still reports an error', async (code) => {

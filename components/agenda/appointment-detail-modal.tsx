@@ -180,8 +180,11 @@ export function AppointmentDetailModal({
                             <div className="pl-4 space-y-1">
                                 {appointment.addons.map((addon: AgendaAddon, idx: number) => (
                                     <div key={idx} className="flex justify-between text-xs text-muted-foreground">
-                                        <span>• {addon.nome} x{addon.quantidade}</span>
-                                        <span>+{formatCurrencyUSD((addon.preco || addon.preco_unitario || 0) * (addon.quantidade || 1))}</span>
+                                        <span>• {addon.nome} x{addon.quantidade || 1}</span>
+                                        {/* no price: an add-on of a recurring plan, already inside the visit value */}
+                                        {(addon.preco || addon.preco_unitario || 0) > 0 && (
+                                            <span>+{formatCurrencyUSD((addon.preco || addon.preco_unitario || 0) * (addon.quantidade || 1))}</span>
+                                        )}
                                     </div>
                                 ))}
                             </div>
