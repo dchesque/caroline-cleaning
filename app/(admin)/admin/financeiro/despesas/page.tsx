@@ -35,6 +35,7 @@ import {
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { getDateRange, type Period } from '@/lib/date-range'
+import { exportToExcel } from '@/lib/export-utils'
 import { sumExpenses, sumByCategory } from '@/components/financeiro/totals'
 import { fetchAll } from '@/lib/supabase/fetch-all'
 import Link from 'next/link'
@@ -155,24 +156,15 @@ export default function DespesasPage() {
     }
 
     const handleExportCSV = () => {
-        if (transactions.length === 0) return
-        const headers = ['Data', 'Descrição', 'Categoria', 'Valor', 'Status', 'Forma Pagamento']
-        const rows = transactions.map(t => [
-            t.data,
-            t.descricao || '',
-            t.categoria,
-            t.valor.toString(),
-            t.status,
-            t.forma_pagamento || ''
-        ])
-        const csv = [headers.join(','), ...rows.map(r => r.map(c => `"${c}"`).join(','))].join('\n')
-        const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' })
-        const url = URL.createObjectURL(blob)
-        const a = document.createElement('a')
-        a.href = url
-        a.download = `${expT.export.filename}_${period}.csv`
-        a.click()
-        URL.revokeObjectURL(url)
+        // exportToExcel escapes quotes and formula-leading cells; `valor` stays a number
+        exportToExcel(transactions.map(t => ({
+            'Data': t.data,
+            'Descrição': t.descricao || '',
+            'Categoria': t.categoria,
+            'Valor': t.valor,
+            'Status': t.status,
+            'Forma Pagamento': t.forma_pagamento || '',
+        })), `${expT.export.filename}_${period}`)
     }
 
     useEffect(() => {

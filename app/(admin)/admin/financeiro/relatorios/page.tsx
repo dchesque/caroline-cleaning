@@ -36,6 +36,7 @@ import {
 } from 'recharts'
 import { formatCurrency, todayNY } from '@/lib/utils'
 import { getDateRange, type Period } from '@/lib/date-range'
+import { exportToExcel } from '@/lib/export-utils'
 import { format, eachMonthOfInterval, parseISO } from 'date-fns'
 import { toast } from 'sonner'
 import { fetchAll } from '@/lib/supabase/fetch-all'
@@ -148,19 +149,15 @@ export default function RelatoriosPage() {
                         </SelectContent>
                     </Select>
                     <Button variant="outline" onClick={() => {
-                        if (!filteredTransactions.length) return
-                        const headers = ['Data', 'Tipo', 'Categoria', 'Descrição', 'Valor', 'Status']
-                        const rows = filteredTransactions.map(t => [
-                            t.data, t.tipo, t.categoria, t.descricao || '', t.valor.toString(), t.status || ''
-                        ])
-                        const csv = [headers.join(','), ...rows.map(r => r.map(c => `"${c}"`).join(','))].join('\n')
-                        const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' })
-                        const url = URL.createObjectURL(blob)
-                        const a = document.createElement('a')
-                        a.href = url
-                        a.download = `relatorio_financeiro_${period}.csv`
-                        a.click()
-                        URL.revokeObjectURL(url)
+                        // exportToExcel escapes quotes and formula-leading cells; `valor` stays a number
+                        exportToExcel(filteredTransactions.map(t => ({
+                            'Data': t.data,
+                            'Tipo': t.tipo ?? '',
+                            'Categoria': t.categoria,
+                            'Descrição': t.descricao || '',
+                            'Valor': t.valor,
+                            'Status': t.status || '',
+                        })), `relatorio_financeiro_${period}`)
                     }}>
                         <Download className="w-4 h-4 mr-2" />
                         {common.exportCSV || 'Exportar CSV'}
