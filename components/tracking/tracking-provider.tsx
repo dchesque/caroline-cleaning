@@ -1,6 +1,6 @@
 'use client';
 
-import React, { createContext, useContext, useEffect, useRef, useState, useCallback, ReactNode } from 'react';
+import React, { createContext, useContext, useEffect, useRef, useState, useCallback, ReactNode, Suspense } from 'react';
 import Script from 'next/script';
 import { usePathname, useSearchParams } from 'next/navigation';
 import {
@@ -78,6 +78,36 @@ function RawHtmlInjector({ html, target, id }: { html: string; target: 'head' | 
     return null;
 }
 
+/**
+ * Fires PageView on client-side route changes (path or query string).
+ * The first load is covered by each platform's inline snippet, so the first
+ * URL seen is only recorded. The last tracked URL is kept in a ref so React
+ * strict mode re-running the effect cannot fire it twice.
+ */
+function PageViewTracker() {
+    const { config, isLoaded, trackEvent } = useTracking();
+    const pathname = usePathname();
+    const searchParams = useSearchParams();
+    const url = `${pathname}?${searchParams.toString()}`;
+    const lastUrl = useRef<string | null>(null);
+
+    useEffect(() => {
+        if (!isLoaded || !config) return;
+        if (lastUrl.current === null) {
+            lastUrl.current = url;
+            return;
+        }
+        if (lastUrl.current === url) return;
+        const timer = setTimeout(() => {
+            lastUrl.current = url;
+            trackEvent('PageView', { content_name: document.title });
+        }, 100);
+        return () => clearTimeout(timer);
+    }, [url, isLoaded, config, trackEvent]);
+
+    return null;
+}
+
 interface TrackingProviderProps {
     children: ReactNode;
     /**
@@ -91,13 +121,6 @@ interface TrackingProviderProps {
 export function TrackingProvider({ children, initialConfig }: TrackingProviderProps) {
     const [config, setConfig] = useState<TrackingConfig | null>(initialConfig ?? null);
     const [isLoaded, setIsLoaded] = useState<boolean>(!!initialConfig);
-    const pathname = usePathname();
-    const searchParams = useSearchParams();
-    // Each platform's base snippet fires the initial PageView on its own.
-    // We skip the first effect-driven PageView to avoid duplicates and only
-    // emit PageView via trackEvent on subsequent SPA route changes.
-    const initialPageViewSkipped = useRef(false);
-
     // Carregar configurações apenas se não veio do SSR
     useEffect(() => {
         if (initialConfig) return;
@@ -217,20 +240,6 @@ export function TrackingProvider({ children, initialConfig }: TrackingProviderPr
 
     }, [config]);
 
-    // Disparar PageView em mudanças de rota (SPA). Pula a primeira invocação
-    // porque a snippet inline de cada pixel já disparou o PageView inicial.
-    useEffect(() => {
-        if (!isLoaded || !config) return;
-        if (!initialPageViewSkipped.current) {
-            initialPageViewSkipped.current = true;
-            return;
-        }
-        const timer = setTimeout(() => {
-            trackEvent('PageView', { content_name: document.title });
-        }, 100);
-        return () => clearTimeout(timer);
-    }, [pathname, searchParams, isLoaded, config, trackEvent]);
-
     return (
         <TrackingContext.Provider value={{ config, isLoaded, trackEvent }}>
             {/* Scripts de Tracking */}
@@ -251,6 +260,7 @@ n.queue=[];t=b.createElement(e);t.async=!0;
 t.src=v;s=b.getElementsByTagName(e)[0];
 s.parentNode.insertBefore(t,s)}(window, document,'script',
 'https://connect.facebook.net/en_US/fbevents.js');
+fbq.disablePushState = true;
 fbq('init', '${String(config.meta_pixel_id).replace(/'/g, "")}');
 fbq('track', 'PageView');`,
                             }}
@@ -353,6 +363,11 @@ ttq.page();
                     )}
                 </>
             )}
+
+            {/* useSearchParams lives only here, so only this leaf bails out of SSR */}
+            <Suspense fallback={null}>
+                <PageViewTracker />
+            </Suspense>
 
             {children}
 

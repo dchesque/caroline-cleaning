@@ -2,7 +2,6 @@ import { ChatWidget } from '@/components/chat/chat-widget'
 import { AnnouncementBar } from '@/components/landing/announcement-bar'
 import { Header } from '@/components/landing/header'
 import { TrackingProvider } from '@/components/tracking/tracking-provider'
-import { Suspense } from 'react'
 
 import { getBusinessSettingsServer } from '@/lib/business-config-server'
 import { BusinessSettingsProvider } from '@/lib/context/business-settings-context'
@@ -52,18 +51,16 @@ export default async function PublicLayout({
     }
 
     return (
-        <Suspense fallback={null}>
-            <TrackingProvider initialConfig={initialTrackingConfig}>
-                <BusinessSettingsProvider initialSettings={settings}>
-                    <div className="min-h-screen bg-desert-storm">
-                        <AnnouncementBar />
-                        <Header />
-                        {children}
-                        <ChatWidget mode={chatMode} />
-                    </div>
-                </BusinessSettingsProvider>
-            </TrackingProvider>
-        </Suspense>
+        <TrackingProvider initialConfig={initialTrackingConfig}>
+            <BusinessSettingsProvider initialSettings={settings}>
+                <div className="min-h-screen bg-desert-storm">
+                    <AnnouncementBar />
+                    <Header />
+                    {children}
+                    <ChatWidget mode={chatMode} />
+                </div>
+            </BusinessSettingsProvider>
+        </TrackingProvider>
     )
 }
 
