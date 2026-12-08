@@ -62,6 +62,8 @@ export interface ClientHistoryResult {
         time: string
         status: string
         value: number | null
+        duration_minutes?: number | null
+        addons?: AddonInfo[] | null
     }>
     total_appointments: number
     total_spent: number
@@ -186,6 +188,9 @@ export interface SessionAppointment {
     time: string
     status: string
     service_type: string
+    /** What a move keeps. Only getClientHistory fills them. */
+    duration_minutes?: number | null
+    addons?: AddonInfo[] | null
 }
 
 export interface CallbackParams {
@@ -410,12 +415,22 @@ export class CarolServices {
     async getClientHistory(clientId: string, limit: number = 10): Promise<ClientHistoryResult> {
         logger.debug('getClientHistory', { clientId, limit })
 
-        const { data: appointments } = await this.supabase
+        // The visits that can still be cancelled or moved, the soonest first: the limit must not cut the next one
+        const { data: appointments, error } = await this.supabase
             .from('agendamentos')
-            .select('id, tipo, data, horario_inicio, status, valor')
+            .select('id, tipo, data, horario_inicio, status, valor, duracao_minutos, addons')
             .eq('cliente_id', clientId)
-            .order('data', { ascending: false })
+            .in('status', ['agendado', 'confirmado'])
+            .gte('data', getTodayStr())
+            .order('data', { ascending: true })
+            .order('horario_inicio', { ascending: true })
             .limit(limit)
+
+        // A read that failed is not "no visits"
+        if (error) {
+            logger.error('getClientHistory error', { code: error.code })
+            throw new Error('getClientHistory failed')
+        }
 
         const { data: financial } = await this.supabase
             .from('financeiro')
@@ -434,7 +449,9 @@ export class CarolServices {
                 date: a.data,
                 time: a.horario_inicio?.substring(0, 5) || '',
                 status: a.status,
-                value: a.valor
+                value: a.valor,
+                duration_minutes: a.duracao_minutos ?? null,
+                addons: Array.isArray(a.addons) ? a.addons : [],
             })),
             total_appointments: appointments?.length || 0,
             total_spent: totalSpent,

@@ -17,10 +17,11 @@ type Query = {
   table: string; op: 'select' | 'insert' | 'update' | 'delete'; payload?: any; count?: boolean
   cols: string[]; filters: ((row: Row) => boolean)[]
   eq: Row // the values of the eq filters, by column
+  order: [col: string, ascending: boolean][]; limit?: number; one?: boolean
 }
 type Kind = 'count' | 'own' | 'recheck'
 type Options = {
-  client?: unknown; rows?: Row[]; slots?: string[]
+  client?: unknown; clients?: Row[]; rows?: Row[]; slots?: string[]
   insertError?: unknown; undoError?: unknown; updateError?: unknown; readError?: unknown; tableErrors?: Record<string, unknown>; errors?: Partial<Record<Kind, unknown>>
 }
 
@@ -29,12 +30,21 @@ const same = (col: string, a: unknown, b: unknown) =>
   col === 'horario_inicio' ? String(a).slice(0, 5) === String(b).slice(0, 5) : a === b
 
 /**
- * A Supabase client over in-memory `agendamentos` rows. A select returns only the rows its filters keep
- * (eq, neq, is, gte, in, not-in), so a query that drops a filter gives a different answer. A filter this fake
- * does not know throws. The slot list is NOT derived from the rows: each test sets `slots`.
+ * A Supabase client over in-memory `agendamentos` and `clientes` rows. A select returns only the rows its filters keep
+ * (eq, neq, is, gte, in, not-in), in the order it asks for and no more than its limit, so a query that drops one
+ * gives a different answer. A filter this fake does not know throws. The slot list is NOT derived from the rows:
+ * each test sets `slots`.
  */
 function db(o: Options = {}) {
   const queries: Query[] = []
+  // what the select asked for: its filters, then its order, then its limit
+  const pick = (rows: Row[], q: Query) => {
+    const kept = rows.filter(row => q.filters.every(keep => keep(row)))
+    for (const [col, ascending] of [...q.order].reverse()) {
+      kept.sort((a, b) => (String(a[col]) < String(b[col]) ? -1 : String(a[col]) > String(b[col]) ? 1 : 0) * (ascending ? 1 : -1))
+    }
+    return q.limit === undefined ? kept : kept.slice(0, q.limit)
+  }
   const answer = (q: Query) => {
     const client = (o.client === undefined ? CLIENT : o.client) as Row | null
     // any query on that table fails
@@ -47,10 +57,11 @@ function db(o: Options = {}) {
     if (q.table === 'clientes' && q.op === 'update') {
       return o.updateError ? { data: null, error: o.updateError } : { data: client && client.id === q.eq.id ? [{ id: client.id }] : [], error: null }
     }
-    // a read by id answers with that client only
+    // a read answers with the client rows its filters keep: one row (or none) when it asked for a single one
     if (q.table === 'clientes') {
       if (o.readError) return { data: null, error: o.readError }
-      return { data: client && (q.eq.id === undefined || q.eq.id === client.id) ? client : null, error: null }
+      const found = pick(o.clients ?? (client ? [client] : []), q)
+      return { data: q.one ? found[0] ?? null : found, error: null }
     }
     if (q.table !== 'agendamentos') return { data: null, error: null }
     if (q.op === 'insert') return o.insertError ? { data: null, error: o.insertError } : { data: { id: 'appt-1' }, error: null }
@@ -60,11 +71,11 @@ function db(o: Options = {}) {
     // count: the future-visits limit; recheck: the race check after the insert (it excludes our id); own: the lost-turn lookup
     const kind: Kind = q.count ? 'count' : q.cols.includes('id') ? 'recheck' : 'own'
     if (o.errors?.[kind]) return { data: null, count: null, error: o.errors[kind] }
-    const found = (o.rows ?? []).filter(row => q.filters.every(keep => keep(row)))
+    const found = pick(o.rows ?? [], q)
     return q.count ? { count: found.length, error: null } : { data: found, error: null }
   }
   const from = (table: string) => {
-    const q: Query = { table, op: 'select', cols: [], filters: [], eq: {} }
+    const q: Query = { table, op: 'select', cols: [], filters: [], eq: {}, order: [] }
     queries.push(q)
     const where = (col: string, test: (value: unknown) => boolean) => { q.cols.push(col); q.filters.push(row => test(row[col])) }
     const builder: any = new Proxy({}, {
@@ -81,7 +92,10 @@ function db(o: Options = {}) {
           else if (prop === 'not' && a[1] === 'in') {
             const list: string[] = String(a[2]).match(/[\w-]+/g) ?? []
             where(a[0], v => !list.includes(String(v)))
-          } else if (!['single', 'maybeSingle', 'limit', 'order', 'contains', 'upsert'].includes(prop)) throw new Error(`fake db: filter not supported: ${prop}`)
+          } else if (prop === 'order') q.order.push([a[0], a[1]?.ascending !== false])
+          else if (prop === 'limit') q.limit = a[0]
+          else if (prop === 'single' || prop === 'maybeSingle') q.one = true
+          else if (!['contains', 'upsert'].includes(prop)) throw new Error(`fake db: filter not supported: ${prop}`)
           return builder
         }
       },
@@ -346,6 +360,48 @@ describe('createAppointment', () => {
         { appointmentId: 'appt-1', date: '2099-06-15', time: '14:00', code: '42501', recheckCode: '57014' },
       )
     })
+  })
+})
+
+describe('getClientHistory: the visits a customer can still cancel or move', () => {
+  const week = (n: number) => `2099-${String(7 + Math.floor((n * 7) / 28)).padStart(2, '0')}-${String(1 + ((n * 7) % 28)).padStart(2, '0')}`
+
+  it('a weekly customer (13 visits ahead): the next ten, the soonest first', async () => {
+    const plan = Array.from({ length: 13 }, (_, n) => visit({ id: `w${n}`, data: week(n), recorrencia_id: 'plan-1' }))
+    db({ rows: [...plan].reverse() })
+    const { appointments } = await new CarolServices().getClientHistory('c1')
+    expect(appointments.map(a => a.id)).toEqual(['w0', 'w1', 'w2', 'w3', 'w4', 'w5', 'w6', 'w7', 'w8', 'w9'])
+    expect(appointments[0]).toMatchObject({ date: '2099-07-01', time: '09:00', status: 'agendado' })
+  })
+
+  it('two visits on one day are in the order of their time', async () => {
+    db({ rows: [visit({ id: 'pm', horario_inicio: '14:00:00' }), visit({ id: 'am', horario_inicio: '09:00:00' })] })
+    expect((await new CarolServices().getClientHistory('c1')).appointments.map(a => a.id)).toEqual(['am', 'pm'])
+  })
+
+  it('past, cancelled, moved, done and other customers\' visits take no place on the list', async () => {
+    const old = Array.from({ length: 12 }, (_, n) => visit({ id: `old${n}`, data: `2000-01-${String(n + 1).padStart(2, '0')}`, status: 'concluido' }))
+    db({ rows: [
+      ...old, visit({ status: 'cancelado' }), visit({ status: 'reagendado' }), visit({ status: 'concluido' }), visit({ cliente_id: 'c2' }),
+      visit({ id: 'next' }), visit({ id: 'later', data: '2099-08-01', status: 'confirmado' }),
+    ] })
+    expect((await new CarolServices().getClientHistory('c1')).appointments.map(a => a.id)).toEqual(['next', 'later'])
+  })
+
+  it('the length and the add-ons of each visit come with it (a move keeps them)', async () => {
+    const addons = [{ codigo: 'oven', nome: 'Inside the oven', preco: 30 }]
+    db({ rows: [visit({ id: 'deep', tipo: 'deep', duracao_minutos: 300, addons }), visit({ id: 'plain', data: '2099-08-01', addons: null })] })
+    const { appointments } = await new CarolServices().getClientHistory('c1')
+    expect(appointments[0]).toMatchObject({ id: 'deep', service_type: 'deep', duration_minutes: 300, addons })
+    expect(appointments[1]).toMatchObject({ id: 'plain', duration_minutes: 120, addons: [] })
+  })
+
+  it('a read that fails throws (never "no upcoming visits"), and the log carries the code only', async () => {
+    db({ rows: [visit()], errors: { own: { code: '57014', message: 'canceling statement: John Smith' } } })
+    await expect(new CarolServices().getClientHistory('c1')).rejects.toThrow(/^getClientHistory failed$/)
+    const logged = JSON.stringify((logger.error as jest.Mock).mock.calls)
+    expect(logged).toContain('57014')
+    expect(logged).not.toMatch(/John|canceling/)
   })
 })
 
