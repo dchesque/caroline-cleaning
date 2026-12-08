@@ -132,7 +132,10 @@ interface VisitRow {
  * 3. Monthly only: the calendar month already holds any visit of the recurrence, whatever its status or day,
  *    or is the month of `ultimo_agendamento` (its visit may have been deleted or moved out of the month).
  *
- * `error` is set when something was not created; `created` still says how many visits were.
+ * `ultimo_agendamento` is brought up to date on every run, also when nothing was inserted (see `finish`).
+ *
+ * `error` is set when something was not created; `created` still says how many visits were. A failed
+ * `ultimo_agendamento` update is only logged: the visits exist and the next run writes it.
  */
 export async function generateRecurringAppointments(
   supabase: SupabaseClient,
@@ -179,6 +182,27 @@ export async function generateRecurringAppointments(
   }
   if (wanted.length === 0) return { created: 0 }
 
+  // Every way out after the read goes through here. For each recurrence, ultimo_agendamento becomes the
+  // latest wanted date that is stored (found by the read or inserted now), so a run that stored visits
+  // without writing it (answer lost, update failed) is caught up by the next one. It never steps over a
+  // wanted date that is not stored, or that date would never be created. Wanted dates are all after the
+  // stored value, so it only moves forward.
+  const finish = async (stored: Set<string>, result: { created: number; error?: string }) => {
+    const latest = new Map<string, string>()
+    const stopped = new Set<string>()
+    for (const row of wanted) { // in date order within each recurrence
+      const id = row.recorrencia_id
+      if (stopped.has(id)) continue
+      if (stored.has(`${id}|${row.data}`)) latest.set(id, row.data)
+      else if (!(monthly.has(id) && stored.has(`${id}|${row.data.slice(0, 7)}`))) stopped.add(id) // not rule 3: it is owed
+    }
+    for (const [recurrenceId, date] of latest) {
+      const { error } = await supabase.from('recorrencias').update({ ultimo_agendamento: date }).eq('id', recurrenceId)
+      if (error) logger.error('[recurrences] could not update ultimo_agendamento', { recurrenceId, code: error.code })
+    }
+    return result
+  }
+
   // Whole calendar months at both ends, for rule 3.
   const readFrom = iso(startOfMonth(parseISO(from)))
   const readTo = iso(endOfMonth(parseISO(to)))
@@ -217,20 +241,20 @@ export async function generateRecurringAppointments(
       byRecurrence.set(row.recorrencia_id, [...(byRecurrence.get(row.recorrencia_id) ?? []), row])
     }
     const missing = [...byRecurrence.values()].flat()
-    if (missing.length === 0) return { created: 0 }
+    if (missing.length === 0) return finish(taken, { created: 0 })
 
     const { error } = await supabase.from('agendamentos').insert(missing)
     if (error?.code === '23505') {
       if (attempt === 1) continue
       logger.error('[recurrences] insert hit a unique violation twice, nothing was created', { code: error.code, rows: missing.length })
-      return { created: 0, error: 'insert_failed' }
+      return finish(taken, { created: 0, error: 'insert_failed' })
     }
 
     // Anything that is not the database refusing the data (SQLSTATE class 22 or 23) may be an insert that
     // went in and whose answer was lost: nothing is sent again, the next run reads what is there.
     if (error && !/^2[23][0-9A-Z]{3}$/.test(error.code ?? '')) {
       logger.error('[recurrences] insert failed, nothing was sent again', { code: error.code, rows: missing.length })
-      return { created: 0, error: 'insert_failed' }
+      return finish(taken, { created: 0, error: 'insert_failed' })
     }
 
     let refused = 0
@@ -247,18 +271,11 @@ export async function generateRecurringAppointments(
       }
     }
 
-    // Only for visits that now exist. Their dates are all after the old value, so it only moves forward.
-    let created = 0
-    for (const [recurrenceId, rows] of byRecurrence) {
-      created += rows.length
-      const { error: updateError } = await supabase
-        .from('recorrencias')
-        .update({ ultimo_agendamento: rows[rows.length - 1].data }) // rows are in date order
-        .eq('id', recurrenceId)
-      if (updateError) logger.error('[recurrences] could not update ultimo_agendamento', { recurrenceId, code: updateError.code })
-    }
+    const inserted = [...byRecurrence.values()].flat()
+    for (const row of inserted) taken.add(`${row.recorrencia_id}|${row.data}`)
+    const created = inserted.length
 
     logger.info('[recurrences] visits created', { created, recurrences: byRecurrence.size, refused })
-    return refused > 0 ? { created, error: 'insert_failed' } : { created }
+    return finish(taken, refused > 0 ? { created, error: 'insert_failed' } : { created })
   }
 }

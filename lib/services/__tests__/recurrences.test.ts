@@ -172,6 +172,7 @@ function fakeSupabase(recs: Row[], visits: Row[] = [], pageSize = 1000) {
     }
     if (table === 'recorrencias' && q.op === 'update') {
       calls.updates.push({ id: q.eq[1], ...q.patch })
+      if (!state.updateError) Object.assign(recs.find((r) => r.id === q.eq[1]) as Row, q.patch) // stored, like the database
       return { error: state.updateError }
     }
     throw new Error(`unexpected call: ${table} ${q.op}`)
@@ -262,14 +263,17 @@ describe('generateRecurringAppointments', () => {
 
   it.each([1000, 400])('no existing visit looks missing when 1200 of them come %i per page', async (pageSize) => {
     const everyDay = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday']
-    const recs = Array.from({ length: 20 }, (_, i) => rec({ id: `rec-${i}`, cliente_id: `cli-${i}`, dias_semana: everyDay }))
-    const first = fakeSupabase(recs)
+    const recs = () => Array.from({ length: 20 }, (_, i) => rec({ id: `rec-${i}`, cliente_id: `cli-${i}`, dias_semana: everyDay }))
+    const first = fakeSupabase(recs())
     expect(await generateRecurringAppointments(first.client, TODAY)).toEqual({ created: 1200 })
 
     // same visits, recurrences that have no watermark: only the (recurrence, date) check can stop a second copy
-    const db = fakeSupabase(recs, first.visits, pageSize)
+    const db = fakeSupabase(recs(), first.visits, pageSize)
     expect(await generateRecurringAppointments(db.client, TODAY)).toEqual({ created: 0 })
     expect(db.calls.inserts).toHaveLength(0)
+    // every wanted day is there: each recurrence gets its watermark even though nothing was inserted
+    expect(db.calls.updates).toHaveLength(20)
+    expect(db.calls.updates.every((u) => u.ultimo_agendamento === '2027-02-05')).toBe(true)
   })
 
   it('never creates a date on or before ultimo_agendamento, even when that day holds no visit', async () => {
@@ -285,15 +289,9 @@ describe('generateRecurringAppointments', () => {
     expect(db.calls.inserts[0].map((r) => r.data)).toEqual(MONDAYS)
   })
 
-  // The fake applies the ultimo_agendamento updates to its recurrences, like the database would.
-  const withWatermarks = (db: ReturnType<typeof fakeSupabase>, recs: Row[]) =>
-    db.calls.updates.forEach((u) => Object.assign(recs.find((r) => r.id === u.id) as Row, { ultimo_agendamento: u.ultimo_agendamento }))
-
   it('a visit deleted inside the generated range is not created again', async () => {
-    const recs = [rec()]
-    const db = fakeSupabase(recs)
+    const db = fakeSupabase([rec()])
     await generateRecurringAppointments(db.client, TODAY)
-    withWatermarks(db, recs)
     db.visits.splice(db.visits.findIndex((v) => v.data === '2027-01-04'), 1)
 
     expect(await generateRecurringAppointments(db.client, TODAY)).toEqual({ created: 0 })
@@ -301,10 +299,8 @@ describe('generateRecurringAppointments', () => {
   })
 
   it('a visit moved to another day does not bring its original day back', async () => {
-    const recs = [rec()]
-    const db = fakeSupabase(recs)
+    const db = fakeSupabase([rec()])
     await generateRecurringAppointments(db.client, TODAY)
-    withWatermarks(db, recs)
     ;(db.visits.find((v) => v.data === '2027-01-11') as Row).data = '2027-01-13'
 
     expect(await generateRecurringAppointments(db.client, TODAY)).toEqual({ created: 0 })
@@ -443,6 +439,64 @@ describe('generateRecurringAppointments', () => {
       expect(db.visits).toHaveLength(16)
     }
   )
+
+  it('after a lost answer the next run inserts nothing and brings ultimo_agendamento up to date', async () => {
+    const db = fakeSupabase([rec(), rec({ id: 'rec-2', cliente_id: 'cli-2', dias_semana: ['monday', 'thursday'] })])
+    db.state.lostAnswer = { code: '', message: 'TypeError: fetch failed' }
+    await generateRecurringAppointments(db.client, TODAY)
+    expect(db.calls.updates).toHaveLength(0)
+
+    expect(await generateRecurringAppointments(db.client, TODAY)).toEqual({ created: 0 })
+    expect(db.calls.inserts).toHaveLength(1)
+    expect(db.calls.updates).toEqual([
+      { id: 'rec-1', ultimo_agendamento: '2027-02-01' },
+      { id: 'rec-2', ultimo_agendamento: '2027-02-04' },
+    ])
+
+    // the admin deletes one of those visits: it stays deleted
+    db.visits.splice(db.visits.findIndex((v) => v.recorrencia_id === 'rec-1' && v.data === '2027-01-04'), 1)
+    expect(await generateRecurringAppointments(db.client, TODAY)).toEqual({ created: 0 })
+    expect(db.calls.inserts).toHaveLength(1)
+    expect(db.calls.updates).toHaveLength(2)
+  })
+
+  it('a watermark that could not be written is written by the next run', async () => {
+    const db = fakeSupabase([rec()])
+    db.state.updateError = { code: '57014' }
+    expect(await generateRecurringAppointments(db.client, TODAY)).toEqual({ created: 8 })
+    db.state.updateError = null
+
+    expect(await generateRecurringAppointments(db.client, TODAY)).toEqual({ created: 0 })
+    expect(db.calls.inserts).toHaveLength(1)
+    expect(db.calls.updates).toEqual([
+      { id: 'rec-1', ultimo_agendamento: '2027-02-01' }, // failed
+      { id: 'rec-1', ultimo_agendamento: '2027-02-01' }, // stored
+    ])
+
+    db.visits.splice(db.visits.findIndex((v) => v.data === '2027-01-04'), 1)
+    expect(await generateRecurringAppointments(db.client, TODAY)).toEqual({ created: 0 })
+    expect(db.calls.updates).toHaveLength(2)
+  })
+
+  it('the watermark never steps over a wanted day that could not be stored', async () => {
+    // no watermark; three Mondays exist already, the third one after a gap
+    const db = fakeSupabase([rec()], [MONDAYS[0], MONDAYS[1], MONDAYS[4]].map((data) => ({ recorrencia_id: 'rec-1', data, status: 'agendado' })))
+    db.state.reject = () => ({ code: '23514' }) // nothing can be inserted this time
+    expect(await generateRecurringAppointments(db.client, TODAY)).toEqual({ created: 0, error: 'insert_failed' })
+    expect(db.calls.updates).toEqual([{ id: 'rec-1', ultimo_agendamento: MONDAYS[1] }]) // not MONDAYS[4]
+
+    // once the database accepts the rows, the days in the gap are created
+    db.state.reject = undefined
+    expect(await generateRecurringAppointments(db.client, TODAY)).toEqual({ created: 5 })
+    expect(db.calls.inserts[2].map((r) => r.data)).toEqual([MONDAYS[2], MONDAYS[3], MONDAYS[5], MONDAYS[6], MONDAYS[7]])
+    expect(db.calls.updates[1]).toEqual({ id: 'rec-1', ultimo_agendamento: MONDAYS[7] })
+  })
+
+  it('nothing wanted in the window: no read of visits and no update at all', async () => {
+    const db = fakeSupabase([rec({ ultimo_agendamento: '2027-03-01' })])
+    expect(await generateRecurringAppointments(db.client, TODAY)).toEqual({ created: 0 })
+    expect(db.calls).toEqual({ scans: 0, inserts: [], updates: [] })
+  })
 
   it.each(['23514', '22P02'])('one recurrence with a bad row (code %s) does not block the others, and the run still reports an error', async (code) => {
     const db = fakeSupabase([rec(), rec({ id: 'rec-2', cliente_id: 'cli-2', tipo_servico: 'not-a-type' }), rec({ id: 'rec-3', cliente_id: 'cli-3' })])
