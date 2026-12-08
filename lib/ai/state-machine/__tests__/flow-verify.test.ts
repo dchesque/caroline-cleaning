@@ -10,7 +10,7 @@ import { REPLIES } from '@/lib/ai/replies'
 import { CarolStateMachine, TECHNICAL_ISSUE } from '../engine'
 import { handleCreateLead } from '../handlers/customer'
 import { registerAllHandlers } from '../handlers/index'
-import { hashVerificationCode } from '../validators'
+import { formatPhone, hashVerificationCode } from '../validators'
 import { buildMockLlm, buildMockServices, makeContext, startConversation, SMS_CODE } from './helpers'
 import type { CarolState, SessionContext } from '../types'
 
@@ -282,11 +282,36 @@ describe('an existing account opens only with the texted code', () => {
     expect(context().verify_code_hash).toEqual(expect.any(String))
   })
 
-  it('"the number is wrong" at the code step is a wrong attempt: no way back to another number', async () => {
+  it('another phone typed at the code step is a correction, not a guess: back to "is this your number?"', async () => {
+    const { services, say, context } = setup()
+    await toCodeStep(say)
+    const reply = await say('that is not my number, use 704-555-9999')
+    expect(reply).toBe(REPLIES.confirm_phone({ phone: formatPhone('7045559999') }))
+    expect(reply).not.toMatch(ACCOUNT)
+    expect(context()).toMatchObject({
+      state: 'CONFIRM_PHONE', verify_attempts: 0, cliente_telefone: '7045559999', phone_verified: false, cliente_id: null,
+    })
+
+    // The new number is looked up like any other; the code texted to the first one opens nothing
+    services.findCustomerByPhone.mockResolvedValue({ found: false })
+    expect(await say('yes')).toBe(REPLIES.ask_name({}))
+    expect(context()).toMatchObject({ pending_cliente_id: null, verify_code_hash: null, phone_verified: false })
+  })
+
+  it('the session number typed again costs no guess; with the code next to it, the code is read', async () => {
     const { say, context } = setup()
     await toCodeStep(say)
-    expect(await say('that is not my number, use 704-555-9999')).toBe(REPLIES.verify_wrong_code({}))
-    expect(context()).toMatchObject({ state: 'VERIFY_PHONE', verify_attempts: 1, cliente_telefone: '7045551234' })
+    expect(await say('my number is 704-555-1234')).toBe(REPLIES.verify_ask_code({}))
+    expect(context()).toMatchObject({ state: 'VERIFY_PHONE', verify_attempts: 0, cliente_telefone: '7045551234' })
+    expect(await say(`(704) 555-1234 and the code is ${SMS_CODE}`)).toBe(REPLIES.greet_returning({ name: 'John Smith' }))
+  })
+
+  it('a new number does not get around the limit of 3 codes per session', async () => {
+    const { services, say, context } = parked('VERIFY_PHONE', { verify_sends: 3 })
+    await say('wrong number, mine is 704-555-9999')
+    expect(await say('yes')).toBe(REPLIES.verify_unavailable({})) // found as an account: it would need a fourth code
+    expect(services.sendVerificationCode).not.toHaveBeenCalled()
+    expect(context()).toMatchObject({ state: 'ASK_CALLBACK_TIME', phone_verified: false, cliente_id: null })
   })
 
   it('a lookup that fails is not "no such customer": nobody is onboarded as new, and the next message looks again', async () => {

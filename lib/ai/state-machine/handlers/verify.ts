@@ -7,7 +7,7 @@ import type { HandlerResult, SessionContext, StateHandler } from '../types'
 import { MAX_COLLECTION_RETRIES } from '../types'
 import type { CarolServices } from '@/lib/services/carol-services'
 import type { CarolLLM } from '../../llm'
-import { hashVerificationCode } from '../validators'
+import { extractPhoneFromText, formatPhone, hashVerificationCode, normalizePhone } from '../validators'
 import { askAgain } from './ask-again'
 import { savePendingLeadInfo } from './faq'
 import { logger } from '@/lib/logger'
@@ -103,13 +103,28 @@ export const handleVerifyPhone: StateHandler = async (message, context, services
 
   if (asksForNewCode(message)) return sendCode(context, services, llm, 'verify_code_resent')
 
+  // A full phone number is not a guess at the code and costs none. Another number than this session's is a
+  // correction: back to "is this your number?", then its own lookup and its own code (the caps on codes still count;
+  // the lookup replaces or clears what is pending for the first number).
+  const typedPhone = extractPhoneFromText(message)
+  const otherPhone = typedPhone ? normalizePhone(typedPhone) : null
+  if (otherPhone && otherPhone !== phone) {
+    return {
+      nextState: 'CONFIRM_PHONE',
+      response: await llm.generate('confirm_phone', { phone: formatPhone(otherPhone) }),
+      contextUpdates: { cliente_telefone: otherPhone, retry_count: 0 },
+    }
+  }
+  // The session's own number typed again: only the rest of the message can be the code
+  const answer = typedPhone ? message.replace(typedPhone, ' ') : message
+
   // Too late (or an expiry that cannot be read): not a wrong attempt, whatever was typed
   if (!(Date.now() <= Date.parse(expiresAt))) {
     return askAgain(context, 'VERIFY_PHONE', await llm.generate('verify_expired', {}))
   }
 
   // No digits: not a guess. The code is asked for again (three of these in a row end in the call-back offer).
-  if (!/\d/.test(message)) {
+  if (!/\d/.test(answer)) {
     return askAgain(context, 'VERIFY_PHONE', await llm.generate('verify_ask_code', {}))
   }
 
@@ -124,7 +139,7 @@ export const handleVerifyPhone: StateHandler = async (message, context, services
     throw Object.assign(new Error('verify: the attempt could not be saved'), { code: 'VERIFY_ATTEMPT_NOT_SAVED' })
   }
 
-  const typed = CODE.exec(message)?.[0].replace(/\D/g, '')
+  const typed = CODE.exec(answer)?.[0].replace(/\D/g, '')
   if (!typed || !sameHash(hashVerificationCode(typed, sessionId), hash)) {
     if (attempts >= MAX_COLLECTION_RETRIES) {
       logger.warn('[verify] three wrong codes, account stays closed', { sessionId })
