@@ -2,6 +2,8 @@
 
 import type { StateHandler, CarolState, HandlerResult } from '../types'
 import { MAX_COLLECTION_RETRIES } from '../types'
+import { extractZipFromAddress } from '../validators'
+import { askAgain } from './ask-again'
 import type { SessionContext } from '@/lib/services/carol-services'
 
 /**
@@ -162,8 +164,17 @@ export const handleUpdateClientInfo: StateHandler = async (message, context, ser
   const updates: Record<string, any> = {}
 
   if (found.name) updates.nome = found.name
-  if (found.address) updates.endereco_completo = found.address
   if (found.email) updates.email = found.email
+  if (found.address) {
+    // A new address must carry its ZIP, or the old ZIP would stay on the new address. Nothing is saved without it.
+    const zip = extractZipFromAddress(found.address)
+    if (!zip) {
+      return askAgain(context, 'UPDATE_CLIENT_INFO', await llm.generate('need_zip', {}))
+    }
+    // shortcut: no ZIP coverage re-check on an address change yet, a later task adds it
+    updates.endereco_completo = found.address
+    updates.zip_code = zip
+  }
   // A phone change is an identity change: not done in chat
 
   if (Object.keys(updates).length === 0) {
@@ -206,7 +217,10 @@ export const handleUpdateClientInfo: StateHandler = async (message, context, ser
   // Reflect changes in context
   const contextUpdates: Record<string, any> = { update_request: null }
   if (written.includes('nome')) contextUpdates.cliente_nome = updates.nome
-  if (written.includes('endereco_completo')) contextUpdates.cliente_endereco = updates.endereco_completo
+  if (written.includes('endereco_completo')) {
+    contextUpdates.cliente_endereco = updates.endereco_completo
+    contextUpdates.cliente_zip = updates.zip_code
+  }
   if (written.includes('email')) contextUpdates.cliente_email = updates.email
 
   const response = await llm.generate('info_updated', { fields: written.map(f => labels[f]) })

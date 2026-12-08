@@ -42,30 +42,31 @@ export type ExtractionType =
 // What the model returns is data to check, not to trust: a reply that does not fit makes `extract`
 // return null, and the handler asks the customer again.
 
-const text = (max = 200) => z.string().max(max).nullish()
-const hhmm = z.string().regex(/^([01]?\d|2[0-3]):[0-5]\d$/).nullish()
-const serviceType = z.enum(SERVICE_TYPES).nullish()
+// An optional field that does not fit becomes null; it must not discard the good fields beside it
+const text = (max = 200) => z.string().max(max).nullish().catch(null)
+const hhmm = z.string().regex(/^([01]?\d|2[0-3]):[0-5]\d$/).nullish().catch(null)
+const serviceType = z.enum(SERVICE_TYPES).nullish().catch(null)
 
 export const EXTRACTION_SCHEMAS: Record<ExtractionType, z.ZodType> = {
   phone: z.object({ phone: text(30) }),
   name: z.object({ name: text(80) }),
-  address: z.object({ address: text(), zip_code: z.string().regex(/^\d{5}$/).nullish() }),
-  date: z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullish() }),
+  address: z.object({ address: text(), zip_code: z.string().regex(/^\d{5}$/).nullish().catch(null) }),
+  date: z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullish().catch(null) }),
   time: z.object({ time: hhmm }),
   service_type: z.object({ service_type: serviceType }),
-  preference: z.object({ canal: z.enum(['sms', 'whatsapp']).nullish() }),
+  preference: z.object({ canal: z.enum(['sms', 'whatsapp']).nullish().catch(null) }),
   correction: z.object({
-    field: z.enum(['phone', 'address', 'date', 'time', 'name']).nullish(),
+    field: z.enum(['phone', 'address', 'date', 'time', 'name']).nullish().catch(null),
     new_value: text(),
   }),
-  appointment_selection: z.object({ index: z.number().int().min(1).nullish() }),
+  appointment_selection: z.object({ index: z.number().int().min(1).nullish().catch(null) }),
   callback_time: z.object({ time: hhmm }),
   client_update: z.object({
     updates: z.object({
       name: text(80),
       phone: text(30),
       address: text(),
-      email: z.string().email().max(120).nullish(),
+      email: z.string().email().max(120).nullish().catch(null),
     }),
   }),
   pet_info: z.object({ pets: text(500), details: text(500) }),
@@ -289,9 +290,11 @@ export class CarolLLM {
 
   // ═══ CLASSIFICATION ═══
 
+  /** `exact`: only a reply that is exactly one of the options counts (no fuzzy "contains"). */
   async classifyIntent(
     message: string,
-    options: string[]
+    options: string[],
+    opts?: { exact?: boolean }
   ): Promise<string> {
     if (!options || options.length === 0) {
       return 'unknown'
@@ -325,6 +328,11 @@ export class CarolLLM {
       // Exact match first
       const exactMatch = options.find((opt) => opt.toLowerCase() === normalized)
       if (exactMatch) return exactMatch
+
+      if (opts?.exact) {
+        logger.warn(`[CarolLLM] classifyIntent: LLM returned "${result}", not exactly one of [${options.join(', ')}]`)
+        return 'unknown'
+      }
 
       // Fuzzy match: check if any option is contained within the response (word-boundary)
       const fuzzyMatch = options.find((opt) => {

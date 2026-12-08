@@ -10,13 +10,26 @@ describe('EXTRACTION_SCHEMAS', () => {
     expect(ok('appointment_selection', { index: 2 })).toBe(true)
     expect(ok('client_update', { updates: { name: 'Ann' } })).toBe(true)
   })
-  it('rejects what does not fit', () => {
-    expect(ok('date', { date: 'next friday' })).toBe(false)
-    expect(ok('service_type', { service_type: 'deep_cleaning' })).toBe(false)
-    expect(ok('time', { time: '2pm' })).toBe(false)
-    expect(ok('appointment_selection', { index: 0 })).toBe(false)
-    expect(ok('preference', { canal: 'email' })).toBe(false)
-    expect(ok('client_update', { updates: { email: 'nope' } })).toBe(false)
-    expect(ok('client_update', {})).toBe(false)
+  it('a field that does not fit becomes null; a missing required part fails', () => {
+    const val = (type: keyof typeof EXTRACTION_SCHEMAS, v: unknown) => {
+      const r = EXTRACTION_SCHEMAS[type].safeParse(v)
+      return r.success ? r.data : 'FAIL'
+    }
+    expect(val('date', { date: 'next friday' })).toEqual({ date: null })
+    expect(val('service_type', { service_type: 'deep_cleaning' })).toEqual({ service_type: null })
+    expect(val('time', { time: '2pm' })).toEqual({ time: null })
+    expect(val('appointment_selection', { index: 0 })).toEqual({ index: null })
+    expect(val('preference', { canal: 'email' })).toEqual({ canal: null })
+    expect(val('client_update', {})).toBe('FAIL')
+    expect(val('client_update', { updates: 'nope' })).toBe('FAIL')
+    expect(val('addons_selection', {})).toBe('FAIL')
+  })
+  it('one bad optional field does not discard the good ones', () => {
+    for (const zip of ['', '28202-1234', 12345]) {
+      const r = EXTRACTION_SCHEMAS.address.safeParse({ address: '9 Oak Ave, Charlotte, NC 28202', zip_code: zip })
+      expect(r.success && r.data).toEqual({ address: '9 Oak Ave, Charlotte, NC 28202', zip_code: null })
+    }
+    const u = EXTRACTION_SCHEMAS.client_update.safeParse({ updates: { name: 'Ann', email: 'nope' } })
+    expect(u.success && u.data).toEqual({ updates: { name: 'Ann', email: null } })
   })
 })

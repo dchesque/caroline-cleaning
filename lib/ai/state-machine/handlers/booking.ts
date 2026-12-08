@@ -2,8 +2,10 @@
 
 import type { StateHandler, SessionContext } from '../types'
 import type { CarolLLM } from '../../llm'
-import { isSunday, getDurationForService } from '../validators'
-import { normalizeClock, parseChannel, parseClockTime, parseServiceType, parseTime, parseYesNo, validDate } from '../parsers'
+import { getDurationForService } from '../validators'
+import {
+  MAX_DAYS_AHEAD, dateProblem, normalizeClock, parseChannel, parseClockTime, parseServiceType, parseTime, parseYesNo, validDate,
+} from '../parsers'
 import { askAgain, readDate, readYesNo } from './ask-again'
 import { fireServerConversion } from '@/lib/tracking/server'
 import { todayNY } from '@/lib/utils'
@@ -131,12 +133,14 @@ export const handleAskAddons: StateHandler = async (message, context, services, 
   // User responded — extract which add-ons they want
   const addonsListJson = JSON.stringify(addons.map(a => ({ codigo: a.codigo, nome: a.nome })))
   // "skip" / "no thanks" declines; anything else is up to the model, and only codes from the list count
-  const declined = parseYesNo(message) === 'no' || /\b(skip|none|nothing)\b/i.test(message)
+  // A bare "no" declines; "no fridge, just the oven" does not (a no followed by content is an answer)
+  const declined = parseYesNo(message) === 'no' || /^\W*(skip( it)?|none|nothing|pass)\W*$/i.test(message)
   const extracted = declined ? null : await llm.extract('addons_selection', message, { addons_list: addonsListJson })
   const selectedCodigos: string[] = declined ? [] : extracted?.selected_codigos ?? []
+  const picked = addons.filter(a => selectedCodigos.includes(a.codigo))
 
-  // Not understood, or a bare "yes" that does not say which: ask again
-  if (!declined && (!extracted || selectedCodigos.length === 0)) {
+  // Not understood, a bare "yes", or codes that are not on our list: ask again
+  if (!declined && picked.length === 0) {
     return askAgain(
       context,
       'ASK_ADDONS',
@@ -144,7 +148,7 @@ export const handleAskAddons: StateHandler = async (message, context, services, 
     )
   }
 
-  const selectedAddons = addons.filter(a => selectedCodigos.includes(a.codigo))
+  const selectedAddons = picked
   const extraMinutes = selectedAddons.reduce((sum, a) => sum + a.minutos_adicionais, 0)
   const baseMinutes = getDurationForService(context.service_type ?? 'regular')
 
@@ -231,17 +235,20 @@ export const handleAskDate: StateHandler = async (message, context, services, ll
 export const handleCollectDate: StateHandler = async (message, context, _services, llm) => {
   const today = todayNY()
   const candidate = await readDate(message, llm)
-  const dateStr = validDate(candidate, today, message)
+  const problem = dateProblem(candidate, today, message)
 
-  if (!dateStr) {
-    // Say why: a past date, a Sunday, or just not understood
-    const reply = !candidate
-      ? 'invalid_date'
-      : candidate <= today ? 'date_in_past'
-      : isSunday(candidate) ? 'date_is_sunday'
-      : 'invalid_date'
-    return askAgain(context, 'COLLECT_DATE', await llm.generate(reply, {}))
+  if (problem) {
+    // Say why, using only what `dateProblem` itself enforces
+    const reply =
+      problem === 'today' ? await llm.generate('date_same_day', {})
+      : problem === 'past' ? await llm.generate('date_in_past', {})
+      : problem === 'sunday' ? await llm.generate('date_is_sunday', {})
+      : problem === 'too_far' ? await llm.generate('date_too_far', { days: MAX_DAYS_AHEAD })
+      : problem === 'weekday' ? await llm.generate('date_weekday_mismatch', { date: candidate as string })
+      : await llm.generate('invalid_date', {})
+    return askAgain(context, 'COLLECT_DATE', reply)
   }
+  const dateStr = candidate as string
 
   return {
     nextState: 'CHECK_AVAILABILITY',
@@ -526,7 +533,7 @@ export const handleConfirmSummary: StateHandler = async (message, context, servi
     }
   }
 
-  const intent = await readYesNo(message, llm)
+  const intent = await readYesNo(message, llm, { model: false }) // writes: the parser or ask again
 
   // Not understood: ask again. Nothing is confirmed or cancelled on a guess.
   if (intent === null) {

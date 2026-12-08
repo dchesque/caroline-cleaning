@@ -1,6 +1,6 @@
 import {
   parseYesNo, parseDate, mentionedWeekday, validDate, parseTime, parseIndex,
-  parseServiceType, parseChannel, parseClockTime, normalizeClock,
+  parseServiceType, parseChannel, parseClockTime, normalizeClock, dateProblem,
 } from '../parsers'
 
 const T = '2026-12-07' // Monday
@@ -110,4 +110,73 @@ describe('parseServiceType / parseChannel', () => {
 describe('normalizeClock', () => {
   it.each([['9:00', '09:00'], ['09:00', '09:00'], ['14:00:00', '14:00']])('%s', (a, b) => expect(normalizeClock(a)).toBe(b))
   it.each(['2pm', '25:00', '10:75', '', null, undefined])('%s is not a clock time', v => expect(normalizeClock(v)).toBeNull())
+})
+
+// ── Fix round 1: a parser answers only when the WHOLE message supports it ──
+
+describe('parseYesNo reads the whole message', () => {
+  it.each([
+    ['that isn\'t correct', 'correction'], ["I can't do it", 'no'], ['ok keep it', null], ["it's fine, keep it", null],
+    ['I don\'t know', null], ['why not', null], ['not sure', null], ['maybe', null],
+    ['no, 3pm', 'correction'], ['no, tuesday', 'correction'], ["no, it's 704-555-9999", 'correction'],
+    ['yes please cancel it', null], ['yes cancel', null], ['y', 'yes'], ['n', 'no'], ['no thanks', 'no'],
+    ['yes please', 'yes'], ['do nothing', null], ['do not book it', 'no'], ['yes that works for me, thanks', 'yes'],
+    ['I think so, yes, but could you also tell me whether the cleaners bring their own vacuum and what products you use', null],
+  ])('%s -> %s', (text, want) => expect(parseYesNo(text as string)).toBe(want))
+
+  it('a long message with a yes in it is null', () => {
+    expect(parseYesNo(`${'blah '.repeat(98)}yes`)).toBeNull()
+  })
+
+  it('polarity: what the question makes a yes or a no', () => {
+    const cancel = { yes: /\bcancel\b/, no: /\b(?:keep|leave)\b|\bnever ?mind\b/ }
+    for (const s of ['cancel it', 'cancel', 'please cancel', 'yes cancel', 'go ahead']) expect(parseYesNo(s, cancel)).toBe('yes')
+    for (const s of ['keep it', 'leave it', "don't cancel", 'no keep it', 'never mind']) expect(parseYesNo(s, cancel)).toBe('no')
+    expect(parseYesNo('yes keep it', cancel)).toBeNull()
+    const move = { yes: /\b(?:change|reschedule|move)\b/, no: /\b(?:keep|leave)\b|\bnever ?mind\b/ }
+    for (const s of ['change it', 'reschedule', 'move it', 'yes, change it']) expect(parseYesNo(s, move)).toBe('yes')
+    for (const s of ['keep it', 'leave it']) expect(parseYesNo(s, move)).toBe('no')
+  })
+})
+
+describe('parseTime: a digit is an hour, never a position', () => {
+  const three = ['09:00', '10:00', '14:00']
+  it.each([['2', '14:00'], ['1', null], ['3', null], ['9', '09:00'], ['10', '10:00'], ['at 2', '14:00']])(
+    '%s with 09/10/14 -> %s', (text, want) => expect(parseTime(text as string, three)).toBe(want))
+  it('two slots that the hour could mean -> null', () => expect(parseTime('2', ['02:00', '14:00'])).toBeNull())
+  it('positions only by word', () => {
+    expect(parseTime('first', three)).toBe('09:00')
+    expect(parseTime('the second one', three)).toBe('10:00')
+    expect(parseTime('last one', three)).toBe('14:00')
+    expect(parseTime('the first one at 2pm', three)).toBeNull() // the two disagree
+    expect(parseTime('2pm or 10am', three)).toBeNull()
+  })
+})
+
+describe('parseDate: one cue, the whole message', () => {
+  it.each([
+    ['friday the 18th', '2026-12-18'], ['the day after tomorrow', '2026-12-09'],
+    ['friday next week', null], ['a week from friday', null], ['friday after next', null],
+    ['tomorrow or friday', null], ['tomorrow the 20th', null], ['friday the 17th', null],
+    ['monday at 2pm', '2026-12-14'], ['tomorrow at 3', '2026-12-08'], ['sat', '2026-12-12'], ['sun', '2026-12-13'],
+    ['dec 14 or 15', null], ['friday dec 18', '2026-12-18'], ['friday dec 19', null], ['next week', null],
+  ])('%s -> %s', (text, want) => expect(parseDate(text as string, T)).toBe(want))
+  it('weekday abbreviations', () => {
+    for (const [s, d] of [['mon', 1], ['tue', 2], ['tues', 2], ['wed', 3], ['thu', 4], ['thur', 4], ['thurs', 4], ['fri', 5], ['sat', 6], ['sun', 0]] as const) {
+      expect(mentionedWeekday(s)).toBe(d)
+    }
+  })
+  it('dateProblem says why', () => {
+    expect(dateProblem('2026-12-07', T, 'today')).toBe('today')
+    expect(dateProblem('2026-12-01', T, '')).toBe('past')
+    expect(dateProblem('2026-12-13', T, '')).toBe('sunday')
+    expect(dateProblem('2027-06-01', T, '')).toBe('too_far')
+    expect(dateProblem('2026-12-10', T, 'friday')).toBe('weekday')
+    expect(dateProblem('2026-12-11', T, 'friday')).toBeNull()
+  })
+})
+
+describe('parseIndex: a date or a clock is not a position', () => {
+  it.each([['december 3rd', null], ['the one at 2pm', null], ['3rd of december', null], ['the 3rd one', 2], ['may I take the first', 0]])(
+    '%s -> %s', (text, want) => expect(parseIndex(text as string, 3)).toBe(want))
 })

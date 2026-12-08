@@ -128,6 +128,7 @@ const SAMPLE: { [K in ReplyKey]: Parameters<(typeof REPLIES)[K]>[0] } = {
   ask_service_type: {},
   ask_addons: { addons: [{ name: 'Inside oven', description: 'Deep oven clean' }, { name: 'Inside fridge', description: null }], service_type: 'deep' },
   ask_date: {}, invalid_date: {}, date_is_sunday: {}, date_in_past: {},
+  date_same_day: {}, date_too_far: { days: 90 }, date_weekday_mismatch: { date: '2026-12-10' },
   ask_time: { date: '2026-12-14', slots: ['10:00', '14:00'] },
   invalid_time: { slots: ['10:00', '14:00'] },
   time_not_available: { time: '15:00', slots: ['10:00', '14:00'] },

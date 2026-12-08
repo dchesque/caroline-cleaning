@@ -152,7 +152,11 @@ export const handleConfirmCancelResponse: StateHandler = async (message, context
     }
   }
 
-  const answer = await readYesNo(message, llm)
+  // "cancel it" answers "cancel this visit?" with yes; "keep it" with no. A writing step: no model.
+  const answer = await readYesNo(message, llm, {
+    model: false,
+    polarity: { yes: /\bcancel\b/, no: /\b(?:keep|leave)\b|\bnever ?mind\b/ },
+  })
 
   // Only a clear yes cancels. Not understood (or "actually, ..."): ask again, nothing changes.
   if (answer === null || answer === 'correction') {

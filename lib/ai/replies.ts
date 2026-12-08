@@ -114,6 +114,12 @@ export const REPLIES = {
     "I couldn't understand that date. Could you try again, like \"next Friday\" or 12/14?",
   date_is_sunday: (_: NoData) => "We don't work on Sundays. Could you pick another date?",
   date_in_past: (_: NoData) => 'That date has already passed. Could you pick a future date?',
+  date_same_day: (_: NoData) =>
+    "I can't book a visit for today. Could you pick a date from tomorrow on?",
+  date_too_far: (d: { days: number }) =>
+    `I can only book up to ${d.days} days ahead. Could you pick an earlier date?`,
+  date_weekday_mismatch: (d: { date: string }) =>
+    `${formatDateLong(d.date)} doesn't match the day you mentioned. Which date did you mean?`,
   ask_time: (d: { date: string; slots: string[] }) =>
     `On ${formatDateLong(d.date)} I have these times open: ${times(d.slots)}. Which one works for you?`,
   invalid_time: (d: { slots: string[] }) =>

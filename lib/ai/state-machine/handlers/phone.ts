@@ -104,8 +104,8 @@ export const handleConfirmPhone: StateHandler = async (message, context, service
   }
 
   if (intent === 'correction') {
-    const extracted = await llm.extract('phone', message)
-    const raw = extracted?.phone ?? ''
+    // "no, it's 704-555-9999": the number is in the message
+    const raw = extractPhoneFromText(message) ?? (await llm.extract('phone', message))?.phone ?? ''
     const normalized = normalizePhone(String(raw))
 
     if (normalized) {

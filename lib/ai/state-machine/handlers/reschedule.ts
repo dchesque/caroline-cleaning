@@ -32,7 +32,11 @@ export const handleConfirmReschedule: StateHandler = async (message, context, se
     }
   }
 
-  const answer = await readYesNo(message, llm)
+  // "change it" answers "reschedule this visit?" with yes; "keep it" with no. A writing step: no model.
+  const answer = await readYesNo(message, llm, {
+    model: false,
+    polarity: { yes: /\b(?:change|reschedule|move)\b/, no: /\b(?:keep|leave)\b|\bnever ?mind\b/ },
+  })
 
   // Only a clear yes reschedules. Not understood (or "actually, ..."): ask again, nothing changes.
   if (answer === null || answer === 'correction') {

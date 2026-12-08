@@ -1,0 +1,149 @@
+// Handlers that WRITE read their answer by code only; unclear means ask again, never act.
+import { handleConfirmCancelResponse } from '../handlers/cancel'
+import { handleConfirmReschedule } from '../handlers/reschedule'
+import { handleConfirmSummary, handleCollectDate, handleAskAddons } from '../handlers/booking'
+import { handleConfirmPhone } from '../handlers/phone'
+import { handleUpdateClientInfo } from '../handlers/guardrail'
+import { REPLIES } from '@/lib/ai/replies'
+
+const llm = () => ({
+  generate: jest.fn(async (k: keyof typeof REPLIES, d: unknown) => (REPLIES[k] as (x: unknown) => string)(d)),
+  classifyIntent: jest.fn(async () => 'yes'), // a model that always says yes: must never be consulted on a write
+  extract: jest.fn(async () => null as unknown),
+})
+const services = () => ({
+  cancelAppointment: jest.fn(async () => ({ status: 'cancelled' })),
+  confirmAppointment: jest.fn(async () => undefined),
+  updateLead: jest.fn(async (_id: string, u: Record<string, unknown>) => ({ status: 'updated', updated_fields: Object.keys(u) })),
+})
+const ctx = (o: Record<string, unknown> = {}): any => ({
+  retry_count: 0, target_appointment_id: 'a1', cliente_id: 'c1', cliente_telefone: '7045551234',
+  appointments: [{ id: 'a1', date: '2026-12-14', time: '14:00' }],
+  booking_id: 'b1', cliente_nome: 'Ann', cliente_endereco: '1 Main St, Fort Mill, SC 29708', selected_date: '2026-12-14',
+  selected_time: '14:00', service_type: 'regular', ...o,
+})
+
+describe('CONFIRM_CANCEL polarity', () => {
+  it.each(['cancel it', 'cancel', 'please cancel', 'yes cancel', 'go ahead'])('%s cancels', async m => {
+    const l = llm()
+    const r = await handleConfirmCancelResponse(m, ctx(), services() as any, l as any)
+    expect(r.nextState).toBe('CANCEL_APPOINTMENT')
+    expect(l.classifyIntent).not.toHaveBeenCalled()
+  })
+  it.each(['keep it', 'leave it', "don't cancel", 'no keep it', 'never mind'])('%s keeps the visit', async m => {
+    const r = await handleConfirmCancelResponse(m, ctx(), services() as any, llm() as any)
+    expect(r.nextState).toBe('DETECT_INTENT')
+  })
+  it('unclear asks again and never calls the model', async () => {
+    const l = llm()
+    const r = await handleConfirmCancelResponse('hmm let me think', ctx(), services() as any, l as any)
+    expect(r.nextState).toBe('CONFIRM_CANCEL')
+    expect(l.classifyIntent).not.toHaveBeenCalled()
+  })
+})
+
+describe('CONFIRM_RESCHEDULE polarity', () => {
+  it.each(['change it', 'reschedule', 'move it', 'yes, change it'])('%s reschedules', async m => {
+    const s = services()
+    const r = await handleConfirmReschedule(m, ctx(), s as any, llm() as any)
+    expect(r.nextState).toBe('ASK_DATE')
+  })
+  it.each(['keep it', 'leave it'])('%s keeps the visit', async m => {
+    const s = services()
+    const r = await handleConfirmReschedule(m, ctx(), s as any, llm() as any)
+    expect(r.nextState).toBe('DETECT_INTENT')
+    expect(s.cancelAppointment).not.toHaveBeenCalled()
+  })
+  it('unclear changes nothing', async () => {
+    const s = services()
+    const l = llm()
+    const r = await handleConfirmReschedule('what time again', ctx(), s as any, l as any)
+    expect(r.nextState).toBe('CONFIRM_RESCHEDULE')
+    expect(s.cancelAppointment).not.toHaveBeenCalled()
+    expect(l.classifyIntent).not.toHaveBeenCalled()
+  })
+})
+
+describe('CONFIRM_SUMMARY keeps the parser meaning', () => {
+  it('"cancel" is a no; the model is not consulted', async () => {
+    const s = services()
+    const l = llm()
+    const r = await handleConfirmSummary('cancel', ctx(), s as any, l as any)
+    expect(r.nextState).toBe('DETECT_INTENT')
+    expect(l.classifyIntent).not.toHaveBeenCalled()
+  })
+  it('"ok keep it" is unclear: nothing is confirmed or cancelled', async () => {
+    const s = services()
+    const r = await handleConfirmSummary('ok keep it', ctx(), s as any, llm() as any)
+    expect(r.nextState).toBe('CONFIRM_SUMMARY')
+    expect(s.confirmAppointment).not.toHaveBeenCalled()
+    expect(s.cancelAppointment).not.toHaveBeenCalled()
+  })
+})
+
+describe('CONFIRM_PHONE', () => {
+  it('"no, it\'s 704-555-9999" takes the number from the message', async () => {
+    const l = llm()
+    const r = await handleConfirmPhone("no, it's 704-555-9999", ctx(), services() as any, l as any)
+    expect(r.nextState).toBe('CONFIRM_PHONE')
+    expect(r.contextUpdates?.cliente_telefone).toBe('7045559999')
+  })
+  it('the model is offered "unclear" and only an exact option counts', async () => {
+    const l = llm()
+    l.classifyIntent.mockResolvedValue('unknown')
+    const r = await handleConfirmPhone('hmm well', ctx(), services() as any, l as any)
+    expect(l.classifyIntent).toHaveBeenCalledWith('hmm well', ['yes', 'no', 'correction', 'unclear'], { exact: true })
+    expect(r.nextState).toBe('CONFIRM_PHONE')
+  })
+})
+
+describe('COLLECT_DATE says why', () => {
+  const run = async (m: string) => handleCollectDate(m, ctx(), services() as any, llm() as any)
+  it('today', async () => expect((await run('today')).response).toBe(REPLIES.date_same_day({})))
+  it('Sunday', async () => expect((await run('sunday')).response).toBe(REPLIES.date_is_sunday({})))
+})
+
+describe('ASK_ADDONS', () => {
+  const addons = [
+    { codigo: 'oven', nome: 'Oven', descricao: null, minutos_adicionais: 30 },
+    { codigo: 'fridge', nome: 'Fridge', descricao: null, minutos_adicionais: 20 },
+  ]
+  const svc = () => ({ ...services(), getAddons: jest.fn(async () => addons) })
+  it('"no fridge, just the oven" is not a decline', async () => {
+    const l = llm()
+    l.extract.mockResolvedValue({ selected_codigos: ['oven'] })
+    const r = await handleAskAddons('no fridge, just the oven', ctx(), svc() as any, l as any)
+    expect(r.contextUpdates?.selected_addons).toEqual([addons[0]])
+  })
+  it('a bare "no" declines', async () => {
+    const r = await handleAskAddons('no', ctx(), svc() as any, llm() as any)
+    expect(r.nextState).toBe('ASK_DATE')
+    expect(r.contextUpdates?.selected_addons).toEqual([])
+  })
+  it('codes outside the list ask again', async () => {
+    const l = llm()
+    l.extract.mockResolvedValue({ selected_codigos: ['windows'] })
+    const r = await handleAskAddons('the windows', ctx(), svc() as any, l as any)
+    expect(r.nextState).toBe('ASK_ADDONS')
+  })
+})
+
+describe('UPDATE_CLIENT_INFO address', () => {
+  it('with a ZIP: address and zip_code are saved together and the context follows', async () => {
+    const s = services()
+    const l = llm()
+    l.extract.mockResolvedValue({ updates: { address: '9 Oak Ave, Charlotte, NC 28202' } })
+    const r = await handleUpdateClientInfo('my address is 9 Oak Ave, Charlotte, NC 28202', ctx(), s as any, l as any)
+    expect(s.updateLead).toHaveBeenCalledWith('c1', { endereco_completo: '9 Oak Ave, Charlotte, NC 28202', zip_code: '28202' })
+    expect(r.contextUpdates).toMatchObject({ cliente_endereco: '9 Oak Ave, Charlotte, NC 28202', cliente_zip: '28202' })
+  })
+  it('without a ZIP: nothing is saved, Carol asks for it', async () => {
+    const s = services()
+    const l = llm()
+    l.extract.mockResolvedValue({ updates: { address: '9 Oak Ave', name: 'Bea' } })
+    const r = await handleUpdateClientInfo('9 Oak Ave', ctx(), s as any, l as any)
+    expect(s.updateLead).not.toHaveBeenCalled()
+    expect(r.response).toBe(REPLIES.need_zip({}))
+    expect(r.nextState).toBe('UPDATE_CLIENT_INFO')
+  })
+})

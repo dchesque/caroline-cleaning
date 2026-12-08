@@ -6,7 +6,7 @@ import type { CarolState, HandlerResult, SessionContext } from '../types'
 import { MAX_COLLECTION_RETRIES } from '../types'
 import { REPLIES } from '../../replies'
 import type { CarolLLM } from '../../llm'
-import { parseDate, parseYesNo } from '../parsers'
+import { parseDate, parseYesNo, type Polarity } from '../parsers'
 import { todayNY } from '@/lib/utils'
 
 export function askAgain(context: SessionContext, state: CarolState, question: string): HandlerResult {
@@ -21,15 +21,20 @@ export function askAgain(context: SessionContext, state: CarolState, question: s
   return { nextState: state, response: question, contextUpdates: { retry_count: retries } }
 }
 
-/** yes / no / correction: the parser first, the model only for what the parser could not read. */
+/**
+ * yes / no / correction, read by code. `polarity` adds what the question itself makes a yes or a no.
+ * The model is only a fallback (`model: false` for steps that write: it is never asked there), and
+ * only a reply that is exactly one of the options counts; "unclear" is an option.
+ */
 export async function readYesNo(
   message: string,
   llm: CarolLLM,
+  opts: { polarity?: Polarity; model?: boolean } = {},
 ): Promise<'yes' | 'no' | 'correction' | null> {
-  const parsed = parseYesNo(message)
+  const parsed = parseYesNo(message, opts.polarity)
   // A question is never a yes: do not let the model turn "what does it include?" into one
-  if (parsed || !message.trim() || message.includes('?')) return parsed
-  const intent = await llm.classifyIntent(message, ['yes', 'no', 'correction'])
+  if (parsed || opts.model === false || !message.trim() || message.includes('?')) return parsed
+  const intent = await llm.classifyIntent(message, ['yes', 'no', 'correction', 'unclear'], { exact: true })
   return intent === 'yes' || intent === 'no' || intent === 'correction' ? intent : null
 }
 

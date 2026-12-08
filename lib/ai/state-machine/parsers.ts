@@ -7,7 +7,7 @@ export const SERVICE_TYPES = [
 ] as const
 export type ServiceType = (typeof SERVICE_TYPES)[number]
 
-const MAX_DAYS_AHEAD = 90
+export const MAX_DAYS_AHEAD = 90
 
 const norm = (text: string): string =>
   (text ?? '')
@@ -20,6 +20,9 @@ const norm = (text: string): string =>
 const words = (t: string): string[] => t.match(/[a-z0-9']+/g) ?? []
 
 // ═══ YES / NO / CORRECTION ═══
+// A yes is only a yes when the WHOLE message is a yes: once the yes-words are taken out, only filler may remain.
+
+const MAX_ANSWER_LENGTH = 100
 
 const CORRECTION = [
   /\b(change|changing|wrong|incorrect|mistake|instead|different|switch)\b/,
@@ -27,57 +30,78 @@ const CORRECTION = [
   /\bactually\b/,
   /\b(no|yes|yeah|ok|okay),? wait\b/,
   /\bhold on\b/,
-  /\bnot (the )?(right|correct)\b/,
+  /\b(not|\w+n't) (the )?(right|correct)\b/,
 ]
 const YES_WORDS = new Set([
-  'yes', 'yeah', 'yep', 'yup', 'yea', 'ya', 'sure', 'ok', 'okay', 'k', 'correct',
+  'yes', 'y', 'yeah', 'yep', 'yup', 'yea', 'ya', 'sure', 'ok', 'okay', 'k', 'correct',
   'absolutely', 'definitely', 'sim', 'confirm', 'confirmed', 'perfect', 'fine',
 ])
 const YES_PHRASES = [
   'sounds good', 'sounds great', 'that works', 'works for me', 'book it', 'go ahead', 'please do',
   'do it', 'of course', "that's right", 'thats right', 'looks good', 'all good', "that's correct",
-  'thats correct', 'that is correct', 'yes please', 'no problem', 'no worries',
+  'thats correct', 'that is correct', 'no problem', 'no worries',
 ]
-// 'cancel' is a no: on doubt ("ok cancel it") the answer is "ask again", never an action
-const NO_WORDS = new Set(['no', 'nope', 'nah', 'nao', "don't", 'dont', 'never', 'not', 'cancel'])
+const NEGATORS = new Set(['no', 'n', 'nope', 'nah', 'nao', 'not', 'never', 'cannot', 'dont', 'cancel'])
+const isNegator = (w: string): boolean => NEGATORS.has(w) || /^\w+n't$/.test(w)
+const FILLER = new Set([
+  'please', 'pls', 'thanks', 'thank', 'thx', 'you', 'that', 'works', 'work', 'for', 'me', 'it', 'is', 'its',
+  "it's", 'thats', "that's", 'great', 'sounds', 'good', 'i', 'am', 'the', 'a', 'so', 'much', 'mind', 'right',
+  'then', 'now', 'too', 'this',
+])
 const YES_EMOJI = ['👍', '👌', '✅']
 const NO_EMOJI = ['👎', '❌']
 
-export function parseYesNo(text: string): 'yes' | 'no' | 'correction' | null {
+/** What the question itself makes a yes or a no ("cancel it" answers "cancel your visit?" with yes). */
+export interface Polarity { yes?: RegExp; no?: RegExp }
+
+const NEGATION = String.raw`(\b(?:don't|dont|do not|not|never|cannot|can't|won't)\s+(?:please\s+)?)?`
+
+/** Replace each cue by a plain yes/no; a negator right before it flips it ("don't cancel" -> no). Cues use no capture groups. */
+function applyPolarity(t: string, pol: Polarity): string {
+  const swap = (re: RegExp | undefined, plain: string, flipped: string) => {
+    if (!re) return
+    t = t.replace(new RegExp(`${NEGATION}(?:${re.source})`, 'g'), (_m: string, negated?: string) => ` ${negated ? flipped : plain} `)
+  }
+  swap(pol.yes, 'yes', 'no')
+  swap(pol.no, 'no', 'yes')
+  return t
+}
+
+export function parseYesNo(text: string, polarity?: Polarity): 'yes' | 'no' | 'correction' | null {
   let t = norm(text)
-  if (!t) return null
+  if (!t || t.length > MAX_ANSWER_LENGTH) return null
+  for (const e of YES_EMOJI) t = t.split(e).join(' yes ')
+  for (const e of NO_EMOJI) t = t.split(e).join(' no ')
+  if (polarity) t = applyPolarity(t, polarity)
   if (CORRECTION.some(r => r.test(t))) return 'correction'
 
-  if (t.includes('?')) {
-    // A question is an answer only when nothing but yes/no is in it ("sure?")
-    const bare = words(t)
-    return bare.length === 1 && YES_WORDS.has(bare[0]) ? 'yes' : bare.length === 1 && NO_WORDS.has(bare[0]) ? 'no' : null
-  }
-
-  let yes = YES_EMOJI.some(e => t.includes(e))
-  const no = NO_EMOJI.some(e => t.includes(e))
-  // "no problem" is a yes, and must not count as a "no"
-  for (const p of YES_PHRASES) {
-    if (t.includes(p)) {
-      yes = true
-      t = t.split(p).join(' ')
-    }
-  }
+  const question = t.includes('?')
+  t = t.replace(/\bdo not\b/g, "don't").replace(/[^a-z0-9'\s]/g, ' ')
+  for (const p of YES_PHRASES) t = t.replace(new RegExp(String.raw`\b${p}\b`, 'g'), ' yesphrase ')
   const w = words(t)
-  yes = yes || w.some(x => YES_WORDS.has(x))
-  const negative = no || w.some(x => NO_WORDS.has(x)) || t.includes('do not')
 
-  if (yes && !negative) return 'yes'
-  if (negative && !yes) return 'no'
-  if (negative && yes) return /^(no|nope|nah|nao|don't|dont|do not|cancel)\b/.test(t) ? 'no' : null
-  return null
+  // "no, 3pm" / "no, tuesday" / "no, it's 704-555-9999": a no that carries the right value
+  if (w.some(isNegator) && (/\d/.test(t) || weekdaysIn(t).length > 0)) return 'correction'
+  // A question is an answer only when nothing but the yes/no word is in it ("sure?")
+  if (question) return w.length === 1 && YES_WORDS.has(w[0]) ? 'yes' : w.length === 1 && isNegator(w[0]) ? 'no' : null
+
+  let yes = 0, phrase = 0, neg = 0
+  for (const x of w) {
+    if (isNegator(x)) neg++
+    else if (YES_WORDS.has(x)) yes++
+    else if (x === 'yesphrase') phrase++
+    else if (!FILLER.has(x)) return null
+  }
+  if (yes && neg) return null // "yes cancel": it contradicts itself
+  if (yes || (phrase && !neg)) return 'yes'
+  return neg ? 'no' : null
 }
 
 // ═══ DATES ═══
 
 const WEEKDAY_NAMES: Record<string, number> = {
   sunday: 0, monday: 1, tuesday: 2, wednesday: 3, thursday: 4, friday: 5, saturday: 6,
-  mon: 1, tue: 2, tues: 2, wed: 3, thu: 4, thur: 4, thurs: 4, fri: 5,
+  mon: 1, tue: 2, tues: 2, wed: 3, thu: 4, thur: 4, thurs: 4, fri: 5, sat: 6, sun: 0,
 }
 const MONTH_NAMES: Record<string, number> = {
   january: 1, jan: 1, february: 2, feb: 2, march: 3, mar: 3, april: 4, apr: 4, may: 5,
@@ -127,46 +151,74 @@ function monthDay(m: number, d: number, today: string): string | null {
   return realDate(year + 1, m, d) ? iso(year + 1, m, d) : null
 }
 
+/**
+ * A date only when the WHOLE message supports it: one cue (a date, a relative day, or a weekday,
+ * optionally with a day of the month). Two cues, "week", "after", a leftover number: null.
+ */
 export function parseDate(text: string, today: string): string | null {
-  const t = norm(text)
+  let t = norm(text)
   if (!t) return null
+  // The time of day is read by parseTime; it is not part of the date
+  t = t
+    .replace(/\b\d{1,2}(?::\d{2})?\s*[ap]\.?m\b/g, ' ')
+    .replace(/\bat\s+\d{1,2}(?::\d{2})?\b/g, ' ')
+    .replace(/\b\d{1,2}:\d{2}\b/g, ' ')
+  const offsets: number[] = []
+  t = t.replace(/\bday after tomorrow\b/, () => { offsets.push(2); return ' ' })
+  if (/\b(after|from|following|weeks?|before|ago|or|and|but|except)\b/.test(t)) return null
 
-  let m = t.match(/\b(\d{4})-(\d{1,2})-(\d{1,2})\b/)
-  if (m) return realDate(+m[1], +m[2], +m[3]) ? iso(+m[1], +m[2], +m[3]) : null
+  let rest = t
+  const take = (re: RegExp): RegExpMatchArray | null => {
+    const m = rest.match(re)
+    if (m) rest = rest.replace(m[0], ' ')
+    return m
+  }
+  if (take(/\btoday\b/)) offsets.push(0)
+  if (take(/\b(tomorrow|tmrw|tomorow)\b/)) offsets.push(1)
 
-  m = t.match(/\b(\d{1,2})\/(\d{1,2})\/(\d{4}|\d{2})\b/)
-  if (m) {
+  let explicit: string | null = null
+  let bad = false
+  const set = (v: string | null) => { if (v) explicit = v; else bad = true }
+  let m = take(/\b(\d{4})-(\d{1,2})-(\d{1,2})\b/)
+  if (m) set(realDate(+m[1], +m[2], +m[3]) ? iso(+m[1], +m[2], +m[3]) : null)
+  else if ((m = take(/\b(\d{1,2})\/(\d{1,2})\/(\d{4}|\d{2})\b/))) {
     const y = m[3].length === 2 ? 2000 + +m[3] : +m[3]
-    return realDate(y, +m[1], +m[2]) ? iso(y, +m[1], +m[2]) : null
+    set(realDate(y, +m[1], +m[2]) ? iso(y, +m[1], +m[2]) : null)
+  } else if ((m = take(/\b(\d{1,2})\/(\d{1,2})\b/))) set(monthDay(+m[1], +m[2], today))
+  else if ((m = take(new RegExp(`\\b(${MONTH_RE})\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?\\b(?:,?\\s+(\\d{4}))?`)))) {
+    set(m[3] ? (realDate(+m[3], MONTH_NAMES[m[1]], +m[2]) ? iso(+m[3], MONTH_NAMES[m[1]], +m[2]) : null) : monthDay(MONTH_NAMES[m[1]], +m[2], today))
+  } else if ((m = take(new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:of\\s+)?(${MONTH_RE})\\b(?:,?\\s+(\\d{4}))?`)))) {
+    set(m[3] ? (realDate(+m[3], MONTH_NAMES[m[2]], +m[1]) ? iso(+m[3], MONTH_NAMES[m[2]], +m[1]) : null) : monthDay(MONTH_NAMES[m[2]], +m[1], today))
   }
-  m = t.match(/\b(\d{1,2})\/(\d{1,2})\b/)
-  if (m) return monthDay(+m[1], +m[2], today)
+  if (bad) return null
 
-  const monthFirst = t.match(new RegExp(`\\b(${MONTH_RE})\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?\\b(?:,?\\s+(\\d{4}))?`))
-  const dayFirst = t.match(new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:of\\s+)?(${MONTH_RE})\\b(?:,?\\s+(\\d{4}))?`))
-  const md = monthFirst
-    ? { m: MONTH_NAMES[monthFirst[1]], d: +monthFirst[2], y: monthFirst[3] }
-    : dayFirst ? { m: MONTH_NAMES[dayFirst[2]], d: +dayFirst[1], y: dayFirst[3] } : null
-  if (md) {
-    if (md.y) return realDate(+md.y, md.m, md.d) ? iso(+md.y, md.m, md.d) : null
-    return monthDay(md.m, md.d, today)
+  const ord = explicit ? null : take(/\b(\d{1,2})(?:st|nd|rd|th)\b/)
+  const days = weekdaysIn(rest)
+  if (/\d/.test(rest.replace(/\b(\d{1,2})(?:st|nd|rd|th)\b/g, ' '))) return null // a number nothing used
+
+  if (explicit) {
+    if (offsets.length || ord) return null
+    if (days.length > 1 || (days.length === 1 && days[0] !== weekdayOf(explicit))) return null
+    return explicit
   }
-
-  const w = words(t)
-  if (w.includes('today')) return today
-  if (w.includes('tomorrow') || w.includes('tmrw') || w.includes('tomorow')) return addDays(today, 1)
-
-  const days = weekdaysIn(t)
-  if (days.length === 1) {
-    // Always after today: "monday" said on a Monday is next week's Monday
-    const delta = (days[0] - weekdayOf(today) + 7) % 7 || 7
-    return addDays(today, delta)
+  if (offsets.length) {
+    return offsets.length === 1 && days.length === 0 && !ord ? addDays(today, offsets[0]) : null
   }
   if (days.length > 1) return null
-
-  // "the 15th": the next 15th after today
-  const ord = t.match(/\b(\d{1,2})(?:st|nd|rd|th)\b/)
+  if (days.length === 1) {
+    if (!ord) {
+      // Always after today: "monday" said on a Monday is next week's Monday
+      return addDays(today, (days[0] - weekdayOf(today) + 7) % 7 || 7)
+    }
+    // "friday the 18th": the first date that is both, inside the booking window
+    for (let k = 1; k <= MAX_DAYS_AHEAD; k++) {
+      const d = addDays(today, k)
+      if (weekdayOf(d) === days[0] && +d.slice(8) === +ord[1]) return d
+    }
+    return null
+  }
   if (ord) {
+    // "the 15th": the next 15th after today
     const day = +ord[1]
     const [y, mo] = today.split('-').map(Number)
     for (let k = 0; k < 13; k++) {
@@ -178,21 +230,33 @@ export function parseDate(text: string, today: string): string | null {
   return null
 }
 
+export type DateProblem = 'format' | 'today' | 'past' | 'sunday' | 'too_far' | 'weekday'
+
+/** Why a date cannot be booked, or null when it can. */
+export function dateProblem(
+  value: string | null | undefined,
+  today: string,
+  userText: string,
+): DateProblem | null {
+  if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return 'format'
+  const [y, m, d] = value.split('-').map(Number)
+  if (!realDate(y, m, d)) return 'format'
+  if (value === today) return 'today'
+  if (value < today) return 'past'
+  if (weekdayOf(value) === 0) return 'sunday'
+  if (value > addDays(today, MAX_DAYS_AHEAD)) return 'too_far'
+  const named = weekdaysIn(userText)
+  if (named.length > 0 && !named.includes(weekdayOf(value))) return 'weekday'
+  return null
+}
+
 /** The last gate for every date, from the parser or from the model. */
 export function validDate(
   value: string | null | undefined,
   today: string,
   userText: string,
 ): string | null {
-  if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null
-  const [y, m, d] = value.split('-').map(Number)
-  if (!realDate(y, m, d)) return null
-  if (value <= today) return null
-  if (weekdayOf(value) === 0) return null
-  if (value > addDays(today, MAX_DAYS_AHEAD)) return null
-  const named = weekdaysIn(userText)
-  if (named.length > 0 && !named.includes(weekdayOf(value))) return null
-  return value
+  return dateProblem(value, today, userText) === null ? (value as string) : null
 }
 
 // ═══ TIMES ═══
@@ -220,6 +284,26 @@ export function parseClockTime(text: string): string | null {
   return null
 }
 
+const ORDINALS: Record<string, number> = {
+  first: 1, '1st': 1, second: 2, '2nd': 2, third: 3, '3rd': 3, fourth: 4, '4th': 4, fifth: 5, '5th': 5,
+}
+
+/** "first", "the second one", "last": a position by its word, base 0. A digit is never read here. */
+function ordinalIndex(t: string, count: number): number | null {
+  const w = words(t)
+  if (w.includes('last') && count > 0) return count - 1
+  for (const x of w) {
+    const n = ORDINALS[x]
+    if (n !== undefined) return n <= count ? n - 1 : null
+  }
+  return null
+}
+
+/**
+ * A digit in a time answer is an HOUR, never a position; positions are only the words
+ * first/second/third/last. A time is returned only when it is one of `slots` and the whole
+ * message agrees with it.
+ */
 export function parseTime(text: string, slots: string[]): string | null {
   const t = norm(text)
   const list = slots.map(s => s.slice(0, 5))
@@ -227,45 +311,44 @@ export function parseTime(text: string, slots: string[]): string | null {
     const hit = c.filter(x => list.includes(x))
     return hit.length === 1 ? hit[0] : null
   }
+  const ord = ordinalIndex(t, list.length)
+  const byWord = ord === null ? null : list[ord]
+  const noOrdinals = t.replace(/\b\d+(?:st|nd|rd|th)\b/g, ' ')
 
-  const clock = parseClockTime(t)
-  if (clock) return list.includes(clock) ? clock : null
+  // undefined: the message names no time; null: it names one that is not a slot (or is unclear)
+  let byTime: string | null | undefined
+  const clocks = noOrdinals.match(/\b\d{1,2}(?::\d{2})?\s*[ap]\.?m\b|\bnoon\b/g)
+  const colons = noOrdinals.match(/\b\d{1,2}:\d{2}\b/g)
+  const numbers = noOrdinals.match(/\d+/g)
+  if (clocks) {
+    const found = new Set(clocks.map(parseClockTime))
+    byTime = found.size === 1 && !found.has(null) && list.includes([...found][0] as string) ? ([...found][0] as string) : null
+  } else if (colons) {
+    const found = new Set(colons.map(c => {
+      const [h, mi] = c.split(':').map(Number)
+      return h >= 13 || c.indexOf(':') === 2 ? `${pad(h)}:${pad(mi)}` : only(hourCandidates(h, mi))
+    }))
+    byTime = found.size === 1 && !found.has(null) && list.includes([...found][0] as string) ? ([...found][0] as string) : null
+  } else if (numbers) {
+    // "at 2", "2 o'clock", "2": an hour; two numbers say nothing clear
+    byTime = numbers.length === 1 && numbers[0].length <= 2 ? only(hourCandidates(+numbers[0], 0)) : null
+  }
 
-  // "2:00" with no am/pm
-  let m = t.match(/\b(\d{1,2}):(\d{2})\b/)
-  if (m) return only(hourCandidates(+m[1], +m[2]))
-
-  // "at 2", "2 o'clock"
-  m = t.match(/\bat\s+(\d{1,2})\b/) ?? t.match(/\b(\d{1,2})\s*o'?clock\b/)
-  if (m) return only(hourCandidates(+m[1], 0))
-
-  // "the first one", "2": a position in the list
-  const idx = parseIndex(t, list.length)
-  if (idx !== null) return list[idx]
-
-  // A bare hour that is not a position ("10")
-  m = t.match(/^\D*(\d{1,2})\D*$/)
-  if (m) return only(hourCandidates(+m[1], 0))
-  return null
+  if (byTime === undefined) return byWord
+  if (byWord !== null && byWord !== byTime) return null
+  return byTime
 }
 
 // ═══ CHOICES ═══
 
-const ORDINALS: Record<string, number> = {
-  first: 1, '1st': 1, second: 2, '2nd': 2, third: 3, '3rd': 3, fourth: 4, '4th': 4, fifth: 5, '5th': 5,
-}
-
 /** Position in a list of `count` items, base 0. */
 export function parseIndex(text: string, count: number): number | null {
   const t = norm(text)
-  const w = words(t)
-  if (w.includes('last') && count > 0) return count - 1
-  for (const x of w) {
-    const n = ORDINALS[x]
-    if (n !== undefined) return n <= count ? n - 1 : null
-  }
-  // A number next to a date or a clock is not a position ("Dec 3", "3pm")
-  if (/[/:]/.test(t) || new RegExp(`\\b(${MONTH_RE})\\b|\\b[ap]\\.?m\\b`).test(t)) return null
+  // A number next to a date or a clock is not a position ("Dec 3", "3pm", "the one at 2pm")
+  const month = new RegExp(`\\b(?:${MONTH_RE})\\b\\.?\\s*\\d|\\d(?:st|nd|rd|th)?\\s+(?:of\\s+)?(?:${MONTH_RE})\\b`)
+  if (/[/:]/.test(t) || month.test(t) || /\d\s*[ap]\.?m\b/.test(t)) return null
+  const byWord = ordinalIndex(t, count)
+  if (byWord !== null || words(t).some(x => ORDINALS[x] !== undefined || x === 'last')) return byWord
   const nums = t.match(/\d+/g)
   if (!nums || nums.length !== 1) return null
   const n = +nums[0]
