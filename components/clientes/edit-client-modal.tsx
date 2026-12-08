@@ -29,6 +29,7 @@ import { formatCurrencyInput } from '@/lib/formatters'
 import { HORARIOS } from '@/components/agenda/appointment-form/constants'
 import { readInactiveRecurrences, recurrenceActivation, recurrenceChange, recurrenceFormFromRow, recurrenceInputError, type RecurrenceForm, type RecurrenceWrite } from '@/lib/recurrence-form'
 import { runRecurrencesNow } from '@/lib/actions/recurrences'
+import { todayNY } from '@/lib/utils'
 import { editedClientColumns } from './client-columns'
 
 interface EditClientModalProps {
@@ -363,6 +364,25 @@ export function EditClientModal({ open, onOpenChange, clientId, onSuccess }: Edi
                     toast.error(clientsT.modal.recurrenceNotSaved)
                     onSuccess?.()
                     return
+                }
+
+                // Visits already generated are never rewritten: they keep the old weekday, time and price (or stay
+                // booked after a switch to one-time). Count them and say so, or "saved" reads as "the Agenda changed".
+                if (loadedRecurrence) {
+                    const { count, error: countError } = await supabase
+                        .from('agendamentos')
+                        .select('id', { count: 'exact', head: true })
+                        .eq('cliente_id', clientId)
+                        .not('recorrencia_id', 'is', null)
+                        .gte('data', todayNY())
+                        .not('status', 'in', '(cancelado,reagendado,concluido,no_show)')
+                    const kept = countError ? null : count ?? 0
+                    if (kept !== 0) {
+                        toast.warning(
+                            formData.frequencia === 'one_time' ? clientsT.modal.oneTimeVisitsKept(kept) : clientsT.modal.recurrenceVisitsKept(kept),
+                            { duration: Infinity, closeButton: true }, // stays until dismissed: it is work left for the admin
+                        )
+                    }
                 }
 
                 if (formData.frequencia !== 'one_time') {
