@@ -325,6 +325,22 @@ describe('call back', () => {
     expect(services.scheduleCallback).toHaveBeenCalledTimes(1)
   })
 
+  it('the yes that records the waiting call back is read by code: the model cannot say it', async () => {
+    const { services, llm, say, context } = chat(makeContext({
+      state: 'CONFIRM_PHONE', cliente_telefone: '7045551234', pending_callback: { preferred_time: '15:00' },
+    }))
+    llm.classifyIntent.mockResolvedValue('yes')
+
+    expect(await say('hmm, where did you get that')).toBe(REPLIES.confirm_phone({ phone: '7045551234' }))
+    expect(llm.classifyIntent).not.toHaveBeenCalled()
+    expect(services.scheduleCallback).not.toHaveBeenCalled()
+    expect(conversion).not.toHaveBeenCalled()
+    expect(context()).toMatchObject({ state: 'CONFIRM_PHONE', pending_callback: { preferred_time: '15:00' } })
+
+    await say('yes')
+    expect(services.scheduleCallback).toHaveBeenCalledTimes(1)
+  })
+
   it('the number was corrected at the confirmation: the call back goes to the corrected one', async () => {
     const { services, say } = chat(makeContext({ state: 'SCHEDULE_CALLBACK' }))
 

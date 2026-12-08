@@ -3,6 +3,7 @@
 import type { StateHandler } from '../types'
 import { MAX_COLLECTION_RETRIES } from '../types'
 import { normalizePhone, formatPhone, extractPhoneFromText } from '../validators'
+import { parseYesNo } from '../parsers'
 import { askAgain, readYesNo } from './ask-again'
 import { sendCode } from './verify'
 import { recordCallback } from './callback'
@@ -88,7 +89,8 @@ export const handleConfirmPhone: StateHandler = async (message, context, service
     return { nextState: 'COLLECT_PHONE', response: await llm.generate('ask_phone_lookup', {}) }
   }
 
-  const intent = await readYesNo(message, llm)
+  // With a call back waiting, a yes here records it (a write): that yes is read by code only, never by the model
+  const intent = context.pending_callback ? parseYesNo(message) : await readYesNo(message, llm)
 
   // Not understood: confirm again, nothing else happens
   if (intent === null) {
