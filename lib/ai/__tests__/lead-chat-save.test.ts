@@ -143,7 +143,7 @@ describe('saveLead', () => {
     expect(notifyAdmins).not.toHaveBeenCalled()
   })
 
-  it.each(['lead', 'contatado', 'retorno_futuro', 'descartado', 'cancelado', 'inativo', 'pausado'])(
+  it.each(['lead', 'cancelado', 'inativo', 'pausado'])(
     'notifies admins when an existing lead or former client comes back (%s)',
     async (status) => {
       mockDb.existing = { id: 'old-1', status }
@@ -159,11 +159,27 @@ describe('saveLead', () => {
     },
   )
 
-  it('does not notify again for an existing active client', async () => {
+  // The alert alone can fail in silence: a lead the team had already handled shows as new again.
+  it.each(['contatado', 'retorno_futuro', 'descartado'])(
+    'puts a handled lead that comes back among the new leads again (%s)',
+    async (status) => {
+      mockDb.existing = { id: 'old-1', status }
+      const result = await saveLeadForTest(complete(), 's1')
+      expect(result).toMatchObject({ id: 'old-1', isNew: false })
+      expect(mockDb.updates).toEqual([{ status: 'lead' }])
+      expect(mockDb.inserts).toHaveLength(0)
+      expect(notifyAdmins).toHaveBeenCalledTimes(1)
+      expect(notifyAdmins).toHaveBeenCalledWith('newLead', expect.objectContaining({ source: 'Chat (returning lead)' }))
+    },
+  )
+
+  // The active client also read "our team will be in touch": somebody has to be told.
+  it('tells the admins when an active client writes, and leaves the row alone', async () => {
     mockDb.existing = { id: 'old-2', status: 'ativo' }
     const result = await saveLeadForTest(complete(), 's1')
     expect(result).toMatchObject({ id: 'old-2', isNew: false })
-    expect(notifyAdmins).not.toHaveBeenCalled()
+    expect(notifyAdmins).toHaveBeenCalledTimes(1)
+    expect(notifyAdmins).toHaveBeenCalledWith('newLead', expect.objectContaining({ source: 'Chat (active client)' }))
     expect(mockDb.inserts).toHaveLength(0)
     expect(mockDb.updates).toHaveLength(0)
   })
@@ -237,10 +253,19 @@ describe('saveIncompleteLead', () => {
     expect(notifyAdmins).toHaveBeenCalledWith('newLead', expect.objectContaining({ source: 'Chat (returning lead)' }))
   })
 
-  it('does not notify for an existing active client', async () => {
+  it('tells the admins when an active client writes', async () => {
     mockDb.existing = { id: 'old-2', status: 'ativo' }
     expect(await saveIncompleteLeadForTest(complete({ address: null }))).toEqual({ id: 'old-2' })
-    expect(notifyAdmins).not.toHaveBeenCalled()
+    expect(notifyAdmins).toHaveBeenCalledTimes(1)
+    expect(notifyAdmins).toHaveBeenCalledWith('newLead', expect.objectContaining({ source: 'Chat (active client)' }))
+    expect(mockDb.updates).toHaveLength(0)
+  })
+
+  it('puts a discarded lead that comes back among the new leads again', async () => {
+    mockDb.existing = { id: 'old-1', status: 'descartado' }
+    expect(await saveIncompleteLeadForTest(complete({ address: null }))).toEqual({ id: 'old-1' })
+    expect(mockDb.updates).toEqual([{ status: 'lead' }])
+    expect(notifyAdmins).toHaveBeenCalledTimes(1)
   })
 
   it('still stores a covered ZIP', async () => {

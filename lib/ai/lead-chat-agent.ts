@@ -534,6 +534,31 @@ interface SaveLeadResult {
   conversion?: ServerConversionResult
 }
 
+// Lead statuses the team has already dealt with.
+const HANDLED_LEAD_STATUSES = ['contatado', 'retorno_futuro', 'descartado']
+
+/**
+ * Someone already on file wrote again. The admins are told (an active client too: they also read
+ * "our team will be in touch"), and a lead the team had already handled goes back among the new
+ * ones, because the alert alone can fail in silence. Clients and former clients keep their status.
+ */
+async function announceReturning(
+  supabase: ReturnType<typeof createAdminClient>,
+  row: { id: string; status: string | null },
+  name: string | null,
+  phone: string,
+): Promise<void> {
+  if (HANDLED_LEAD_STATUSES.includes(row.status ?? '')) {
+    const { error } = await supabase.from('clientes').update({ status: 'lead' }).eq('id', row.id)
+    if (error) logger.error('[lead-chat] returning lead not reopened', { error: error.message })
+  }
+  void notifyAdmins('newLead', {
+    name,
+    phone,
+    source: row.status === 'ativo' ? 'Chat (active client)' : 'Chat (returning lead)',
+  })
+}
+
 async function saveLead(context: LeadContext, sessionId: string, browserContext?: BrowserContext): Promise<SaveLeadResult | null> {
   try {
     const supabase = createAdminClient()
@@ -629,16 +654,9 @@ async function saveLead(context: LeadContext, sessionId: string, browserContext?
         })
         return { id: existingId, isNew: announced, conversion }
       }
-      // Someone the team already knows came back (lead or former client): tell them. Active clients are not leads.
-      const returningLead = existingStatus !== 'ativo'
-      if (returningLead && !announced) {
-        void notifyAdmins('newLead', {
-          name: context.name,
-          phone,
-          source: 'Chat (returning lead)',
-        })
-      }
-      logger.info('[lead-chat] phone already on file', { id: existingId, status: existingStatus, returningLead })
+      // Someone the team already knows came back (lead, client or former client).
+      if (!announced) await announceReturning(supabase, { id: existingId, status: existingStatus }, context.name, phone)
+      logger.info('[lead-chat] phone already on file', { id: existingId, status: existingStatus })
       return { id: existingId, isNew: false }
     }
 
@@ -723,9 +741,7 @@ async function saveIncompleteLead(
     if (!leadWriteAllowed(clientIp)) return null
 
     if (existing) {
-      if (existing.status !== 'ativo') {
-        void notifyAdmins('newLead', { name: context.name, phone, source: 'Chat (returning lead)' })
-      }
+      await announceReturning(supabase, existing as { id: string; status: string | null }, context.name, phone)
       return { id: existing.id as string }
     }
 
