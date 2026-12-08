@@ -472,7 +472,7 @@ describe('"no, it is <new address>" at the address question', () => {
     const { services, llm, say, context } = chat(customer({ state: 'CONFIRM_ADDRESS', cliente_zip: '28202' }))
     addresses(llm, { [CORRECTION]: [NEW_ADDRESS, '29708'] })
 
-    expect(await say(CORRECTION)).toBe(REPLIES.ask_date({})) // not "could you send the address"
+    expect(await say(CORRECTION)).toBe(REPLIES.ask_service_type({})) // not "could you send the address"
     expect(services.checkZipCoverage).toHaveBeenCalledWith('29708')
     expect(services.updateLead).toHaveBeenCalledWith('client-001', { endereco_completo: NEW_ADDRESS, zip_code: '29708' })
     expect(context()).toMatchObject({ cliente_endereco: NEW_ADDRESS, cliente_zip: '29708' })
@@ -514,11 +514,30 @@ describe('the ZIP alone, in reply to "I still need the ZIP code"', () => {
 
     expect(await say('123 Main St, Fort Mill')).toBe(REPLIES.ask_zip({ address: '123 Main St, Fort Mill' }))
     ;(llm.extract as jest.Mock).mockClear()
-    expect(await say(zip)).toBe(REPLIES.ask_date({}))
+    expect(await say(zip)).toBe(REPLIES.ask_service_type({}))
     expect(llm.extract).not.toHaveBeenCalled() // read by code
     expect(services.checkZipCoverage).toHaveBeenCalledWith('29708')
     expect(services.createLead).toHaveBeenCalledWith(expect.objectContaining({ address: '123 Main St, Fort Mill 29708', zip_code: '29708' }))
     expect(context()).toMatchObject({ cliente_endereco: '123 Main St, Fort Mill 29708', cliente_zip: '29708', address_awaiting_zip: null })
+  })
+
+  it.each([
+    ['as zip_code', { address: '123 Main St, Charlotte, NC', zip_code: '28202' }],
+    ['inside the address', { address: '123 Main St, Charlotte, NC 28202', zip_code: null }],
+  ])('a ZIP the customer did not type (the model gave it %s) is not used: Carol asks for it', async (_how, extracted) => {
+    const { services, llm, say, context } = chat(newLead())
+    ;(llm.extract as jest.Mock).mockImplementation(async (kind: string) => (kind === 'address' ? extracted : null))
+    services.createLead.mockResolvedValue({ status: 'created', client_id: 'lead-1', client_name: 'John Smith', message: '' })
+
+    expect(await say('123 Main St, Charlotte')).toBe(REPLIES.ask_zip({ address: '123 Main St, Charlotte, NC' }))
+    expect(services.checkZipCoverage).not.toHaveBeenCalled()
+    expect(services.createLead).not.toHaveBeenCalled()
+    expect(context()).toMatchObject({ state: 'NEW_CUSTOMER_ADDRESS', cliente_zip: null, address_awaiting_zip: '123 Main St, Charlotte, NC' })
+    expect(JSON.stringify(context())).not.toContain('28202')
+
+    await say('28277') // the one the customer types is the one checked and stored
+    expect(services.checkZipCoverage).toHaveBeenCalledWith('28277')
+    expect(services.createLead).toHaveBeenCalledWith(expect.objectContaining({ address: '123 Main St, Charlotte, NC 28277', zip_code: '28277' }))
   })
 
   it('a ZIP with no address waiting for one is not an address', async () => {
@@ -563,7 +582,7 @@ describe('pet and allergy info before there is a client row', () => {
     services.updateLead.mockResolvedValue({ status: 'updated', client_id: 'lead-1', updated_fields: ['tem_pets', 'pets_detalhes'] })
     services.appendLeadNote.mockResolvedValue({ status: 'updated', client_id: 'lead-1', updated_fields: ['notas'] })
 
-    expect(await say(NEW_ADDRESS)).toBe(REPLIES.ask_date({}))
+    expect(await say(NEW_ADDRESS)).toBe(REPLIES.ask_service_type({}))
     expect(services.updateLead).toHaveBeenCalledWith('lead-1', { tem_pets: 'true', pets_detalhes: 'two dogs, friendly' })
     expect(services.appendLeadNote).toHaveBeenCalledWith('lead-1', 'Allergy: bleach')
     expect(context()).toMatchObject({ cliente_id: 'lead-1', pending_lead_info: null, pets_info: 'two dogs, friendly', allergy_info: 'bleach' })
@@ -576,7 +595,7 @@ describe('pet and allergy info before there is a client row', () => {
     services.updateLead.mockRejectedValue(new Error('network'))
     services.appendLeadNote.mockResolvedValue({ status: 'updated', client_id: 'lead-1', updated_fields: ['notas'] })
 
-    expect(await say(NEW_ADDRESS)).toBe(REPLIES.ask_date({}))
+    expect(await say(NEW_ADDRESS)).toBe(REPLIES.ask_service_type({}))
     expect(context()).toMatchObject({ cliente_id: 'lead-1', pending_lead_info: { pets: 'a cat' }, allergy_info: 'bleach' })
   })
 

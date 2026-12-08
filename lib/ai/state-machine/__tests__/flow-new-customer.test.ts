@@ -3,7 +3,7 @@
 // the model only answers what no parser can read (the name and the address).
 //
 //   GREETING → COLLECT_PHONE → CONFIRM_PHONE → (LOOKUP_CUSTOMER) → NEW_CUSTOMER_NAME
-//     → (EXPLAIN_FIRST_VISIT) → NEW_CUSTOMER_ADDRESS → (CHECK_ZIP → CREATE_LEAD) → ASK_DATE
+//     → (EXPLAIN_FIRST_VISIT) → NEW_CUSTOMER_ADDRESS → (CHECK_ZIP → CREATE_LEAD) → ASK_SERVICE_TYPE
 //     → (ASK_ADDONS → ASK_DATE) → COLLECT_DATE → (CHECK_AVAILABILITY) → COLLECT_TIME
 //     → (CONFIRM_SUMMARY) shows the summary — NOTHING IS WRITTEN
 //     → "yes" → (CREATE_BOOKING) writes the visit → COLLECT_PREFERENCE → (UPDATE_PREFERENCE) → DONE
@@ -72,7 +72,8 @@ describe('new customer books a visit', () => {
     expect(await say('yes')).toBe(REPLIES.ask_name({}))
     expect(services.findCustomerByPhone).toHaveBeenCalledWith('7045551234')
     expect(await say('John Smith')).toBe(REPLIES.explain_first_visit({ name: 'John Smith' }))
-    expect(await say(ADDRESS)).toBe(REPLIES.ask_date({}))
+    expect(await say(ADDRESS)).toBe(REPLIES.ask_service_type({})) // the service first: the date is asked once
+    expect(context().state).toBe('ASK_SERVICE_TYPE')
     expect(services.checkZipCoverage).toHaveBeenCalledWith('29708')
     expect(services.createLead).toHaveBeenCalledWith(expect.objectContaining({ name: 'John Smith', phone: '7045551234', zip_code: '29708' }))
     expect(context().cliente_id).toBe('client-001')
@@ -115,6 +116,18 @@ describe('new customer books a visit', () => {
     expect(conversion).toHaveBeenCalledTimes(1)
     expect(services.cancelAppointment).not.toHaveBeenCalled()
     expect(llm.classifyIntent).not.toHaveBeenCalled() // every yes/no here was read by code
+  })
+
+  it('the answer to the date question is a date: it is not thrown away and asked again', async () => {
+    const { say, context } = setup()
+    await say('hi')
+    await say('704-555-1234')
+    await say('yes')
+    await say('John Smith')
+    await say(ADDRESS)
+    expect(await say('a deep cleaning')).toBe(REPLIES.ask_date({}))
+    expect(await say('december 14')).toContain('On Monday, December 14 I have these times open')
+    expect(context()).toMatchObject({ state: 'COLLECT_TIME', service_type: 'deep', selected_date: '2026-12-14' })
   })
 
   it('"no" at the summary: nothing created, nothing cancelled', async () => {
@@ -544,6 +557,15 @@ describe('returning customer whose address is not on file (or is wrong)', () => 
       cliente_nome: 'John Smith', cliente_telefone: '7045551234', cliente_endereco: ADDRESS, cliente_zip: '29708',
     }), services, buildMockLlm())
     expect(services.updateLead).not.toHaveBeenCalled()
-    expect(r).toMatchObject({ nextState: 'ASK_DATE', contextUpdates: { cliente_id: 'client-001' } })
+    expect(r).toMatchObject({ nextState: 'ASK_SERVICE_TYPE', response: REPLIES.ask_service_type({}), contextUpdates: { cliente_id: 'client-001' } })
+  })
+
+  it('a client whose service is already chosen is asked the date', async () => {
+    const services = buildMockServices()
+    services.createLead.mockResolvedValue({ status: 'created', client_id: 'client-001', client_name: 'John Smith', message: '' })
+    const r = await handleCreateLead('', makeContext({
+      cliente_nome: 'John Smith', cliente_telefone: '7045551234', cliente_endereco: ADDRESS, cliente_zip: '29708', service_type: 'visit',
+    }), services, buildMockLlm())
+    expect(r).toMatchObject({ nextState: 'ASK_DATE', response: REPLIES.ask_date({}) })
   })
 })

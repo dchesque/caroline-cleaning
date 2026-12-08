@@ -153,7 +153,7 @@ export const handleNewCustomerAddress: StateHandler = async (message, context, _
   }
 
   const extracted = await llm.extract('address', message)
-  const address = extracted?.address ?? null
+  let address = extracted?.address ?? null
   const retries = (context.retry_count || 0) + 1
 
   if (!address || address.length < 5) {
@@ -175,6 +175,12 @@ export const handleNewCustomerAddress: StateHandler = async (message, context, _
 
   if (!zip) {
     zip = extractZipFromAddress(address)
+  }
+
+  // A ZIP the customer did not type is the model's guess: it is neither checked nor stored, Carol asks for it
+  if (zip && !message.includes(zip)) {
+    address = address.replace(zip, '').replace(/[\s,]+$/, '')
+    zip = null
   }
 
   if (!zip) {
@@ -372,6 +378,11 @@ export const handleCreateLead: StateHandler = async (_message, context, services
       silent: true,
       contextUpdates: { ...contextUpdates, booking_id: null, booking_confirmed: false },
     }
+  }
+
+  // No service chosen yet: that question first, so the answer to it is not read as a date
+  if (!context.service_type) {
+    return { nextState: 'ASK_SERVICE_TYPE', response: await llm.generate('ask_service_type', {}), contextUpdates }
   }
 
   return { nextState: 'ASK_DATE', response: await llm.generate('ask_date', {}), contextUpdates }
