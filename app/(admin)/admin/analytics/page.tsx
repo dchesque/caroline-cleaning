@@ -25,7 +25,8 @@ import { toast } from 'sonner'
 import { getDateRange, toTimestampBounds, fetchRevenueTotal } from '@/lib/date-range'
 import { conversionRate, countLeadsAndConversions } from '@/lib/analytics'
 import { OverviewChart } from '@/components/analytics/overview-chart'
-import { ConversionFunnel, type FunnelStep } from '@/components/analytics/conversion-funnel'
+import { ConversionFunnel, leadFunnel, type FunnelStep } from '@/components/analytics/conversion-funnel'
+import { CHAT_LEAD_STATUSES } from '@/components/leads'
 import { RecentActivity } from '@/components/analytics/recent-activity'
 import { TopMetrics } from '@/components/analytics/top-metrics'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
@@ -34,7 +35,7 @@ interface AnalyticsData {
     revenue: { current: number; change: number | null }
     clients: { new: number; change: number | null }
     appointments: { total: number; change: number | null }
-    chat: { sessions: number; leads: number; conversions: number; conversionRate: number }
+    chat: { leads: number; conversions: number; conversionRate: number }
     funnel: FunnelStep[]
 }
 
@@ -61,11 +62,15 @@ export default function AnalyticsPage() {
             fetchRevenueTotal(supabase, 'last_month'),
         ])
 
+        // A row of `clientes` still in a lead status is a lead, not a new client
+        const notLead = `(${CHAT_LEAD_STATUSES.join(',')})`
+
         // Novos clientes este mês
         const newClientsRes = await supabase
             .from('clientes')
             .select('*', { count: 'exact', head: true })
             .is('deleted_at', null)
+            .not('status', 'in', notLead)
             .gte('created_at', thisTs.from)
             .lt('created_at', thisTs.to)
 
@@ -74,6 +79,7 @@ export default function AnalyticsPage() {
             .from('clientes')
             .select('*', { count: 'exact', head: true })
             .is('deleted_at', null)
+            .not('status', 'in', notLead)
             .gte('created_at', lastTs.from)
             .lt('created_at', lastTs.to)
 
@@ -93,13 +99,6 @@ export default function AnalyticsPage() {
             .lte('data', lastMonth.end)
             .not('status', 'eq', 'cancelado')
 
-        // Conversas do chat este mês
-        const chatSessionsRes = await supabase
-            .from('chat_sessions')
-            .select('*', { count: 'exact', head: true })
-            .gte('created_at', thisTs.from)
-            .lt('created_at', thisTs.to)
-
         let lead = { leads: 0, converted: 0 }
         let leadError: string | null = null
         try {
@@ -109,7 +108,7 @@ export default function AnalyticsPage() {
         }
 
         const failure = currentRevenue.error || lastRevenue.error || leadError
-            || [newClientsRes, lastNewClientsRes, appointmentsRes, lastAppointmentsRes, chatSessionsRes].find(r => r.error)?.error?.message
+            || [newClientsRes, lastNewClientsRes, appointmentsRes, lastAppointmentsRes].find(r => r.error)?.error?.message
         if (failure) {
             toast.error(failure)
             setLoadError(failure)
@@ -119,7 +118,6 @@ export default function AnalyticsPage() {
         setLoadError(null)
         const newClients = newClientsRes.count, lastNewClients = lastNewClientsRes.count
         const appointments = appointmentsRes.count, lastAppointments = lastAppointmentsRes.count
-        const chatSessions = chatSessionsRes.count
 
         // Calcular totais e variações
         const totalCurrentRevenue = currentRevenue.total
@@ -151,17 +149,11 @@ export default function AnalyticsPage() {
                 change: appointmentsChange
             },
             chat: {
-                sessions: chatSessions || 0,
                 conversions: lead.converted,
                 leads: lead.leads,
                 conversionRate: conversionRate(lead.leads, lead.converted)
             },
-            funnel: [
-                { label: analyticsT.funnelSteps.visitors, value: chatSessions || 0, percentage: 100, color: '#C48B7F' },
-                { label: analyticsT.funnelSteps.leads, value: lead.leads, percentage: chatSessions ? lead.leads / chatSessions * 100 : 0, color: '#BE9982' },
-                { label: analyticsT.funnelSteps.appointments, value: appointments || 0, percentage: chatSessions ? (appointments || 0) / chatSessions * 100 : 0, color: '#C4A35A' },
-                { label: analyticsT.funnelSteps.converted, value: lead.converted, percentage: chatSessions ? lead.converted / chatSessions * 100 : 0, color: '#22c55e' },
-            ]
+            funnel: leadFunnel(lead, analyticsT.funnelSteps),
         })
         setIsLoading(false)
     // eslint-disable-next-line react-hooks/exhaustive-deps -- loads on mount only: a language switch must not refetch (it would discard unsaved edits / reset the view)

@@ -9,7 +9,7 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/com
 import { ArrowLeft, Users, Target, UserMinus, Loader2 } from 'lucide-react'
 import { KPICard } from '@/components/analytics/kpi-card'
 import { PeriodSelector } from '@/components/analytics/period-selector'
-import { ConversionFunnel, type FunnelStep } from '@/components/analytics/conversion-funnel'
+import { ConversionFunnel, leadFunnel, type FunnelStep } from '@/components/analytics/conversion-funnel'
 import {
     LineChart,
     Line,
@@ -76,15 +76,7 @@ export default function ConversaoPage() {
             const range = getDateRange(PERIOD_MAP[period] ?? 'last_30')
             const { from, to } = toTimestampBounds(range)
 
-            // 1. Fetch Funnel Data
-            // Visitantes (chat sessions)
-            const { count: sessionsCount, error: e1 } = await supabase
-                .from('chat_sessions')
-                .select('*', { count: 'exact', head: true })
-                .gte('created_at', from)
-                .lt('created_at', to)
-
-            // Leads e convertidos: a definição única de lib/analytics
+            // 1. Funnel: leads e convertidos: a definição única de lib/analytics
             let lead = { leads: 0, converted: 0 }
             let leadError: string | null = null
             try {
@@ -92,13 +84,6 @@ export default function ConversaoPage() {
             } catch (e) {
                 leadError = e instanceof Error ? e.message : String(e)
             }
-
-            // Agendamentos
-            const { count: appointmentsCount, error: e2 } = await supabase
-                .from('agendamentos')
-                .select('*', { count: 'exact', head: true })
-                .gte('created_at', from)
-                .lt('created_at', to)
 
             // 2. Fetch Daily Conversions
             const { data: dailyData, error: e3 } = await supabase
@@ -154,7 +139,7 @@ export default function ConversaoPage() {
                 .lt('created_at', to)
 
             if (cancelled) return
-            const failure = leadError || [e1, e2, e3, e4, e5].find(e => e)?.message
+            const failure = leadError || [e3, e4, e5].find(e => e)?.message
             if (failure) {
                 toast.error(failure)
                 setLoadError(failure)
@@ -168,12 +153,7 @@ export default function ConversaoPage() {
                     conversionRate: conversionRate(lead.leads, lead.converted),
                     lostLeads: lostCount || 0,
                 },
-                funnel: [
-                    { label: 'Visitantes', value: sessionsCount || 0, percentage: 100, color: '#C48B7F' },
-                    { label: 'Leads Capturados', value: lead.leads, percentage: sessionsCount ? lead.leads / sessionsCount * 100 : 0, color: '#BE9982' },
-                    { label: 'Agendou Visita', value: appointmentsCount || 0, percentage: sessionsCount ? (appointmentsCount || 0) / sessionsCount * 100 : 0, color: '#C4A35A' },
-                    { label: 'Cliente Convertido', value: lead.converted, percentage: sessionsCount ? lead.converted / sessionsCount * 100 : 0, color: '#22c55e' },
-                ],
+                funnel: leadFunnel(lead, { leads: 'Leads Capturados', converted: 'Cliente Convertido' }),
                 dailyConversions: dailyChartData,
                 bySource: bySourceChartData,
             })
