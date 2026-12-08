@@ -92,12 +92,16 @@ O projeto está configurado para deploy via Docker, compatível com Easypanel/Co
 
 ### Build da Imagem
 ```bash
-docker build -t chesque-cleaning .
+docker build -t chesque-cleaning \
+  --build-arg NEXT_PUBLIC_SUPABASE_URL=<url do projeto> \
+  --build-arg NEXT_PUBLIC_SUPABASE_ANON_KEY=<anon key> \
+  --build-arg NEXT_PUBLIC_APP_URL=<url do site> .
 ```
+As variáveis `NEXT_PUBLIC_*` entram no código durante o build: `docker run -e` depois não corrige. Sem os dois primeiros `--build-arg`, o build para com erro.
 
 ### Executar Container
 ```bash
-docker run -p 3000:3000 chesque-cleaning
+docker run -p 3000:3000 --env-file <arquivo com as variáveis do servidor> chesque-cleaning
 ```
 
 **Nota sobre Deploy**: O `Dockerfile` foi otimizado para produção usando Next.js Standalone output. Certifique-se de que sua plataforma de deploy suporte Dockerfile builds.
@@ -117,8 +121,8 @@ Acesse [**docs/README.md**](docs/README.md) para o índice completo com:
 - [Database Schema](docs/DATABASE.md) — Supabase
 - [Design System](docs/DESIGN_SYSTEM.md) — UI guidelines
 - [PRD](docs/PRD.md) — Product requirements
-- [Changelog](changelog.md) — Version history
-- [Roadmap](roadmap.md) — Future features
+- [Changelog](docs/changelog.md) — Version history
+- [Roadmap](docs/roadmap.md) — Future features
 
 ## 🤝 Colaboração
 

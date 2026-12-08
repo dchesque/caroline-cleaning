@@ -77,8 +77,13 @@ CMD ["node", "server.js"]
 ### Build Docker Image
 
 ```bash
-docker build -t chesque-cleaning:latest .
+docker build -t chesque-cleaning:latest \
+  --build-arg NEXT_PUBLIC_SUPABASE_URL=https://xxx.supabase.co \
+  --build-arg NEXT_PUBLIC_SUPABASE_ANON_KEY=eyJ... \
+  --build-arg NEXT_PUBLIC_APP_URL=https://your-domain.com .
 ```
+
+`NEXT_PUBLIC_*` values are copied into the bundle at build time, so `docker run -e` cannot supply them later. The build stops with an error if the first two are missing.
 
 ### Run Docker Container
 
