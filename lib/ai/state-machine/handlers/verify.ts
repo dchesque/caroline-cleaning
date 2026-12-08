@@ -9,6 +9,7 @@ import type { CarolServices } from '@/lib/services/carol-services'
 import type { CarolLLM } from '../../llm'
 import { hashVerificationCode } from '../validators'
 import { askAgain } from './ask-again'
+import { savePendingLeadInfo } from './faq'
 import { logger } from '@/lib/logger'
 
 /** Codes texted in one session: the first one and two resends. */
@@ -159,6 +160,10 @@ export const handleVerifyPhone: StateHandler = async (message, context, services
     pets_info: result.customer.pets_details ?? null,
     // The account is read anew: a reschedule left unfinished before this does not go on into what comes next
     reschedule_from_id: null,
+  }
+  // Pet or allergy info typed before the account was open: written to it now, and only now
+  if (context.pending_lead_info) {
+    Object.assign(account, await savePendingLeadInfo(result.client_id, context.pending_lead_info, services))
   }
 
   // A customer who has never completed a service → first visit flow. Not one with a visit already ahead (booked

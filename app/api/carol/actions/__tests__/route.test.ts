@@ -19,6 +19,7 @@ jest.mock('@/lib/services/evolutionService', () => ({ notifyAdmins: jest.fn(asyn
 jest.mock('@/lib/logger', () => ({ logger: { error: jest.fn(), warn: jest.fn(), info: jest.fn(), debug: jest.fn() } }))
 
 import { POST } from '../route'
+import { logger } from '@/lib/logger'
 
 const cancel = (params: Record<string, unknown>) =>
   POST(new NextRequest('http://localhost/api/carol/actions', {
@@ -93,5 +94,12 @@ describe('POST /api/carol/actions: create_lead', () => {
     createLead.mockResolvedValue({ status: 'created', client_id: 'lead-1', client_name: 'John Smith', message: '' })
     fireServerConversion.mockImplementationOnce(() => { throw new Error('tracking down') })
     expect(await (await create()).json()).toMatchObject({ success: true, result: { status: 'created', client_id: 'lead-1' } })
+  })
+
+  it('a failure is logged by its error code or name, never by a message that can quote the row', async () => {
+    createLead.mockRejectedValue(Object.assign(new Error('Failing row contains (John Smith, 7045551234)'), { code: '23505' }))
+    expect(await (await create()).json()).toMatchObject({ result: { status: 'error' } })
+    expect(logger.error).toHaveBeenCalledWith('[Create Lead] Error', { error: '23505' })
+    expect(JSON.stringify((logger.error as jest.Mock).mock.calls)).not.toMatch(/John|7045551234/)
   })
 })

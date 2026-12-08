@@ -1,17 +1,33 @@
 // lib/ai/state-machine/handlers/callback.ts
 
-import type { StateHandler } from '../types'
-import { parseClockTime } from '../parsers'
+import type { HandlerResult, SessionContext, StateHandler } from '../types'
+import type { CarolServices } from '@/lib/services/carol-services'
+import type { CarolLLM } from '../../llm'
+import { parseClockTime, parseDecline } from '../parsers'
 import { ANY_TIME } from '../../replies'
 import { fireServerConversion } from '@/lib/tracking/server'
 
 /** Answers with no time in them before the call back is scheduled without one. */
 const MAX_TIME_TRIES = 2
 
+// A refusal of the call back itself, and nothing else in the message: "never mind", "no need, thanks", "no, don't call me"
+const NO_CALL = /^(?:no[\s,]+)?(?:never ?mind|forget it|no need|(?:please )?(?:don.?t|do not) call(?: me)?(?: back)?)(?:[\s,]+(?:thanks|thank you|please))?[\s.!]*$/i
+const declines = (message: string): boolean => parseDecline(message) || NO_CALL.test(message.trim())
+
+/** "No" to the call back, at the offer or at the time question: nothing is recorded and no event is fired. */
+const declined = async (llm: CarolLLM): Promise<HandlerResult> => ({
+  nextState: 'DETECT_INTENT',
+  response: await llm.generate('anything_else', {}),
+  contextUpdates: { _callback_retries: 0, pending_callback: null },
+})
+
 /**
  * ASK_CALLBACK_TIME: Ask the user when they'd like to receive a callback.
+ * Reached with the customer's answer to "would you like a call back?" (or with no message, when they asked for one).
  */
-export const handleAskCallbackTime: StateHandler = async (_message, _context, _services, llm) => {
+export const handleAskCallbackTime: StateHandler = async (message, _context, _services, llm) => {
+  if (declines(message)) return declined(llm)
+
   const response = await llm.generate('ask_callback_time', {})
 
   return {
@@ -26,6 +42,9 @@ export const handleAskCallbackTime: StateHandler = async (_message, _context, _s
  * SCHEDULE_CALLBACK: Extract the preferred callback time and schedule it.
  */
 export const handleScheduleCallback: StateHandler = async (message, context, services, llm) => {
+  // A no is read first: it is not "no time given"
+  if (declines(message)) return declined(llm)
+
   // "3pm" / "15:00" by code; the model only for what code cannot read, and its HH:MM is schema-checked
   // The time is a hint for a person ("3 or so", "between 2pm and 4pm"), so no unclear-guard here
   let preferredTime = parseClockTime(message) ?? (await llm.extract('callback_time', message))?.time ?? null
@@ -45,13 +64,33 @@ export const handleScheduleCallback: StateHandler = async (message, context, ser
     preferredTime = ANY_TIME
   }
 
+  return recordCallback(context, services, llm, preferredTime)
+}
+
+/**
+ * Records the call back for the session's phone. With no phone yet it waits in `pending_callback`, and
+ * CONFIRM_PHONE calls this again as soon as a number is confirmed: a call back needs the number, never the account.
+ */
+export async function recordCallback(
+  context: SessionContext,
+  services: CarolServices,
+  llm: CarolLLM,
+  preferredTime: string,
+): Promise<HandlerResult> {
   if (!context.cliente_telefone) {
-    const response = await llm.generate('callback_need_phone', {})
     return {
       nextState: 'COLLECT_PHONE',
-      response,
+      response: await llm.generate('callback_need_phone', {}),
+      contextUpdates: { pending_callback: { preferred_time: preferredTime }, _callback_retries: 0, retry_count: 0 },
     }
   }
+
+  // Whatever the outcome, the waiting call back is used up: it is never recorded twice
+  const failed = async (): Promise<HandlerResult> => ({
+    nextState: 'DETECT_INTENT',
+    response: await llm.generate('callback_error', {}),
+    contextUpdates: { pending_callback: null },
+  })
 
   let result
   try {
@@ -61,61 +100,43 @@ export const handleScheduleCallback: StateHandler = async (message, context, ser
       preferred_time: preferredTime,
       notes: 'Callback requested via chat.',
     })
-
-    if (result.status === 'error') {
-      return {
-        nextState: 'DETECT_INTENT',
-        response: await llm.generate('callback_error', {}),
-      }
-    }
   } catch {
-    return {
-      nextState: 'DETECT_INTENT',
-      response: await llm.generate('callback_error', {}),
-    }
+    return failed()
   }
+  if (result.status !== 'scheduled') return failed()
 
-  if (result.status === 'scheduled') {
-    const response = await llm.generate('callback_scheduled', {
-      name: context.cliente_nome,
-      time: preferredTime,
-    })
+  const response = await llm.generate('callback_scheduled', {
+    name: context.cliente_nome,
+    time: preferredTime,
+  })
 
-    // Fire Contact conversion (Meta CAPI + eventId for client dedup)
-    const conversion = fireServerConversion({
-      eventName: 'Contact',
-      userData: {
-        phone: context.cliente_telefone ?? undefined,
-        first_name: context.cliente_nome ?? undefined,
-        country: 'us',
-      },
-      customData: {
-        content_name: 'Callback Requested',
-        content_category: 'callback',
-      },
-      browserContext: context.browser_context,
-    })
-
-    return {
-      nextState: 'DONE',
-      response,
-      contextUpdates: {
-        _callback_retries: 0,
-        pending_conversion: {
-          eventId: conversion.eventId,
-          eventName: conversion.eventName,
-          userData: conversion.userData as Record<string, unknown>,
-          customData: conversion.customData as Record<string, unknown>,
-        },
-      },
-    }
-  }
-
-  // Error scheduling
-  const response = await llm.generate('callback_error', {})
+  // Fire Contact conversion (Meta CAPI + eventId for client dedup)
+  const conversion = fireServerConversion({
+    eventName: 'Contact',
+    userData: {
+      phone: context.cliente_telefone ?? undefined,
+      first_name: context.cliente_nome ?? undefined,
+      country: 'us',
+    },
+    customData: {
+      content_name: 'Callback Requested',
+      content_category: 'callback',
+    },
+    browserContext: context.browser_context,
+  })
 
   return {
-    nextState: 'DETECT_INTENT',
+    nextState: 'DONE',
     response,
+    contextUpdates: {
+      _callback_retries: 0,
+      pending_callback: null,
+      pending_conversion: {
+        eventId: conversion.eventId,
+        eventName: conversion.eventName,
+        userData: conversion.userData as Record<string, unknown>,
+        customData: conversion.customData as Record<string, unknown>,
+      },
+    },
   }
 }

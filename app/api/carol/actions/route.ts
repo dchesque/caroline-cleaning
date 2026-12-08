@@ -7,6 +7,10 @@ import { CarolActionsSchema, parseJson } from '@/lib/validation/schemas'
 import { notifyAdmins } from '@/lib/services/evolutionService'
 import { fireServerConversion } from '@/lib/tracking/server'
 
+/** What a log line may say about an error: its code or name. The message can quote a row (name, phone, address). */
+const errorCode = (err: unknown): string =>
+    String((err as { code?: unknown } | null)?.code ?? (err instanceof Error ? err.name : 'unknown'))
+
 type ActionType =
     | 'create_lead'
     | 'update_lead'
@@ -113,7 +117,7 @@ export async function POST(request: NextRequest) {
         })
 
     } catch (error) {
-        logger.error('[Carol Actions] Error', { error: error instanceof Error ? error.message : String(error) })
+        logger.error('[Carol Actions] Error', { error: errorCode(error) })
         return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
     }
 }
@@ -147,7 +151,7 @@ async function actionCreateLead(services: CarolServices, sessionId: string, para
         }
         return result
     } catch (e) {
-        logger.error('[Create Lead] Error', { error: e instanceof Error ? e.message : String(e) })
+        logger.error('[Create Lead] Error', { error: errorCode(e) })
         return { status: 'error', message: 'Internal error processing request' }
     }
 }
@@ -176,7 +180,7 @@ async function actionUpdateLead(supabase: any, services: CarolServices, params: 
 
         return await services.updateLead(clientId, updates)
     } catch (e) {
-        logger.error('[Update Lead] Error', { error: e instanceof Error ? e.message : String(e) })
+        logger.error('[Update Lead] Error', { error: errorCode(e) })
         return { status: 'error', message: 'Internal error processing request' }
     }
 }
@@ -250,7 +254,7 @@ async function actionCreateAppointment(supabase: any, services: CarolServices, s
                 return { status: 'error', message: 'Could not create the appointment.' }
         }
     } catch (e) {
-        logger.error('[Create Appointment] Error', { error: e instanceof Error ? e.message : String(e) })
+        logger.error('[Create Appointment] Error', { error: errorCode(e) })
         return { status: 'error', message: 'Internal error processing request' }
     }
 }
@@ -270,7 +274,7 @@ async function actionConfirmAppointment(services: CarolServices, params: any) {
         }
         return result
     } catch (e) {
-        logger.error('[Confirm Appointment] Error', { error: e instanceof Error ? e.message : String(e) })
+        logger.error('[Confirm Appointment] Error', { error: errorCode(e) })
         return { status: 'error', message: 'Internal error processing request' }
     }
 }
@@ -280,7 +284,7 @@ async function actionCancelAppointment(services: CarolServices, appointmentId: s
     try {
         return await services.cancelAppointment(appointmentId, clienteId, reason)
     } catch (e) {
-        logger.error('[Cancel Appointment] Error', { error: e instanceof Error ? e.message : String(e) })
+        logger.error('[Cancel Appointment] Error', { error: errorCode(e) })
         return { status: 'error', message: 'Internal error processing request' }
     }
 }
@@ -318,7 +322,7 @@ async function actionSendQuote(supabase: any, sessionId: string, params: any) {
         .single()
 
     if (error) {
-        logger.error('[Send Quote] Error', { error: error.message })
+        logger.error('[Send Quote] Error', { error: errorCode(error) })
         return { status: 'error', message: 'Failed to create quote' }
     }
 
@@ -339,7 +343,7 @@ async function actionScheduleCallback(services: CarolServices, sessionId: string
             sessionId
         )
     } catch (e) {
-        logger.error('[Schedule Callback] Error', { error: e instanceof Error ? e.message : String(e) })
+        logger.error('[Schedule Callback] Error', { error: errorCode(e) })
         return { status: 'error', message: 'Internal error processing request' }
     }
 }

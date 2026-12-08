@@ -5,6 +5,7 @@ import { MAX_COLLECTION_RETRIES } from '../types'
 import { extractZipFromAddress } from '../validators'
 import { askAgain } from './ask-again'
 import type { SessionContext } from '@/lib/services/carol-services'
+import { getServiceAreaCities } from '../../coverage'
 
 /**
  * Route to the appropriate state based on a classified intent.
@@ -179,7 +180,29 @@ export const handleUpdateClientInfo: StateHandler = async (message, context, ser
       const again = askAgain(context, 'UPDATE_CLIENT_INFO', await llm.generate('need_zip_update', {}))
       return { ...again, contextUpdates: { ...again.contextUpdates, update_request: null } }
     }
-    // shortcut: no ZIP coverage re-check on an address change yet, a later task adds it
+    // The same area check a first address gets, BEFORE anything is saved: a visit is booked on the address on file.
+    // Not covered (or the check failed): nothing of this request is saved and the session's address stays as it was.
+    let covered
+    try {
+      covered = (await services.checkZipCoverage(zip)).covered
+    } catch {
+      return {
+        nextState: 'DETECT_INTENT',
+        response: await llm.generate('update_failed', {}),
+        contextUpdates: { update_request: null },
+      }
+    }
+    if (!covered) {
+      const cities = await getServiceAreaCities()
+      return {
+        nextState: 'DETECT_INTENT',
+        response: await llm.generate('zip_not_covered', {
+          name: context.cliente_nome,
+          cities: [...cities.nc.map(c => `${c} NC`), ...cities.sc.map(c => `${c} SC`)],
+        }),
+        contextUpdates: { update_request: null },
+      }
+    }
     updates.endereco_completo = found.address
     updates.zip_code = zip
   }

@@ -4,7 +4,7 @@
 import { REPLIES } from '@/lib/ai/replies'
 import { logger } from '@/lib/logger'
 import { fireServerConversion } from '@/lib/tracking/server'
-import { buildMockLlm, buildMockServices, confirmPhoneWithCode, makeContext, startConversation } from './helpers'
+import { buildMockLlm, buildMockServices, confirmPhoneWithCode, makeContext, SMS_CODE, startConversation } from './helpers'
 import type { CarolState, SessionContext } from '../types'
 
 jest.mock('@/lib/utils', () => ({ ...jest.requireActual('@/lib/utils'), todayNY: () => '2026-12-07' })) // a Monday
@@ -97,6 +97,22 @@ describe('a lead who already has a visit booked', () => {
     expect(opened).toBe(REPLIES.explain_first_visit_returning({ name: 'Jane Doe' }))
     expect(context().state).toBe('COLLECT_VISIT_PREFERENCES')
   })
+
+  it('pet and allergy info given before the code is written to the account once the code opens it', async () => {
+    const c = chat(makeContext({ state: 'COLLECT_PHONE', pending_lead_info: { pets: 'one cat', allergy: 'bleach' } }))
+    c.services.findCustomerByPhone.mockResolvedValue(lead([VISIT]))
+    c.services.updateLead.mockResolvedValue({ status: 'updated', client_id: 'client-001', updated_fields: ['tem_pets', 'pets_detalhes'] })
+    c.services.appendLeadNote.mockResolvedValue({ status: 'updated', client_id: 'client-001', updated_fields: ['notas'] })
+
+    await c.say('704-555-9876')
+    await c.say('yes')
+    expect(c.services.updateLead).not.toHaveBeenCalled() // nothing is written to an account that is not open
+    expect(c.services.appendLeadNote).not.toHaveBeenCalled()
+    await c.say(SMS_CODE)
+    expect(c.services.updateLead).toHaveBeenCalledWith('client-001', { tem_pets: 'true', pets_detalhes: 'one cat' })
+    expect(c.services.appendLeadNote).toHaveBeenCalledWith('client-001', 'Allergy: bleach')
+    expect(c.context()).toMatchObject({ cliente_id: 'client-001', pending_lead_info: null, pets_info: 'one cat', allergy_info: 'bleach' })
+  })
 })
 
 describe('call back', () => {
@@ -158,6 +174,168 @@ describe('call back', () => {
     expect(JSON.stringify(services.scheduleCallback.mock.calls)).not.toContain('client-001')
     expect(context()).toMatchObject({ state: 'DONE', cliente_id: null, cliente_nome: null, phone_verified: false })
     expect(services.findCustomerByPhone).not.toHaveBeenCalled()
+  })
+
+  // ── A "no" to the call back records nothing ──
+  const nothingRecorded = (services: ReturnType<typeof chat>['services']) => {
+    expect(services.scheduleCallback).not.toHaveBeenCalled()
+    expect(conversion).not.toHaveBeenCalled()
+  }
+
+  it.each(['no', 'No thanks', 'nope', 'never mind', 'nevermind', "no, don't call me", 'no need, thanks', '👎'])(
+    '"%s" at the offer: no call back is recorded', async no => {
+      const { services, llm, say, context } = chat(customer({ state: 'ASK_CALLBACK_TIME' }))
+
+      expect(await say(no)).toBe(REPLIES.anything_else({}))
+      expect(context().state).toBe('DETECT_INTENT')
+      nothingRecorded(services)
+      expect(llm.classifyIntent).not.toHaveBeenCalled() // read by code
+    })
+
+  it.each(['no', 'never mind', "don't call me"])('"%s" at the time question: no call back is recorded', async no => {
+    const { services, say, context } = chat(customer({ state: 'ASK_CALLBACK_TIME' }))
+
+    expect(await say('ok')).toBe(REPLIES.ask_callback_time({}))
+    expect(await say(no)).toBe(REPLIES.anything_else({}))
+    expect(context()).toMatchObject({ state: 'DETECT_INTENT', _callback_retries: 0 })
+    nothingRecorded(services)
+  })
+
+  it('"no" and then "no thanks": still nothing, however many times it is said', async () => {
+    const { services, say, context } = chat(customer({ state: 'ASK_CALLBACK_TIME' }))
+
+    await say('ok')
+    expect(await say('hmm')).toBe(REPLIES.ask_callback_time_again({})) // one answer with no time in it
+    expect(await say('no')).toBe(REPLIES.anything_else({})) // the second is a no, not "no time given"
+    await say('no thanks')
+    await say('no')
+    expect(context().state).not.toBe('DONE')
+    nothingRecorded(services)
+  })
+
+  it('a no that carries a time is a time, not a refusal', async () => {
+    const { services, say } = chat(customer({ state: 'SCHEDULE_CALLBACK' }))
+    expect(await say('no, 3pm')).toBe('Done, Jane! Someone from our team will call you around 3:00 PM.')
+    expect(services.scheduleCallback).toHaveBeenCalledWith(expect.objectContaining({ preferred_time: '15:00' }))
+  })
+
+  it('a no from a session whose account was not opened: nothing recorded, and the account stays closed', async () => {
+    const { services, say, context } = chat(locked('ASK_CALLBACK_TIME'))
+
+    expect(await say('no thanks')).toBe(REPLIES.anything_else({}))
+    nothingRecorded(services)
+    expect(context()).toMatchObject({ cliente_id: null, phone_verified: false, pending_cliente_id: 'client-001' })
+  })
+
+  // ── A call back asked by a session that has no phone yet ──
+  it('the phone could not be read: the call back waits and is recorded once, when a phone is confirmed', async () => {
+    const { services, llm, say, context } = chat(makeContext({ state: 'COLLECT_PHONE', retry_count: 2 }))
+    services.findCustomerByPhone.mockResolvedValue({ found: false })
+
+    expect(await say('I do not have it with me')).toBe(REPLIES.max_retries_phone({}))
+    expect(await say('yes please')).toBe(REPLIES.ask_callback_time({}))
+    expect(await say('3pm')).toBe(REPLIES.callback_need_phone({}))
+    expect(context()).toMatchObject({ state: 'COLLECT_PHONE', retry_count: 0, pending_callback: { preferred_time: '15:00' } })
+    expect(services.scheduleCallback).not.toHaveBeenCalled()
+
+    expect(await say('704-555-1234')).toBe(REPLIES.confirm_phone({ phone: '7045551234' }))
+    expect(services.scheduleCallback).not.toHaveBeenCalled() // not before the number is confirmed
+    expect(await say('yes')).toBe('Done! Someone from our team will call you around 3:00 PM.')
+    expect(services.scheduleCallback).toHaveBeenCalledTimes(1)
+    expect(services.scheduleCallback).toHaveBeenCalledWith(expect.objectContaining({
+      client_id: null, phone: '7045551234', preferred_time: '15:00',
+    }))
+    expect(conversion.mock.calls.filter(([c]) => c.eventName === 'Contact')).toHaveLength(1)
+    // A call back needs the number only: no account was looked up, no code texted, the session identifies nobody
+    expect(services.findCustomerByPhone).not.toHaveBeenCalled()
+    expect(services.sendVerificationCode).not.toHaveBeenCalled()
+    expect(context()).toMatchObject({ state: 'DONE', pending_callback: null, retry_count: 0, cliente_id: null, phone_verified: false })
+
+    // Asked for the phone again later (anything of an account needs it looked up): no second call back
+    llm.classifyIntent.mockResolvedValue('cancel')
+    expect(await say('cancel my visit')).toBe(REPLIES.no_client_id({}))
+    await say('704-555-1234')
+    expect(await say('yes')).toBe(REPLIES.ask_name({}))
+    expect(services.findCustomerByPhone).toHaveBeenCalledTimes(1)
+    expect(services.scheduleCallback).toHaveBeenCalledTimes(1)
+  })
+
+  it('the number was corrected at the confirmation: the call back goes to the corrected one', async () => {
+    const { services, say } = chat(makeContext({ state: 'SCHEDULE_CALLBACK' }))
+
+    await say('3pm')
+    await say('704-555-1234')
+    await say("no, it's 704-555-9999")
+    expect(services.scheduleCallback).not.toHaveBeenCalled()
+    await say('yes')
+    expect(services.scheduleCallback).toHaveBeenCalledTimes(1)
+    expect(services.scheduleCallback).toHaveBeenCalledWith(expect.objectContaining({ phone: '7045559999', preferred_time: '15:00' }))
+  })
+
+  it('the waiting call back cannot be recorded: Carol says so, and it is not tried again behind her back', async () => {
+    const { services, say, context } = chat(makeContext({
+      state: 'CONFIRM_PHONE', cliente_telefone: '7045551234', pending_callback: { preferred_time: '15:00' },
+    }))
+    services.scheduleCallback.mockResolvedValue({ status: 'error', message: 'db' })
+
+    expect(await say('yes')).toBe(REPLIES.callback_error({}))
+    expect(context()).toMatchObject({ state: 'DETECT_INTENT', pending_callback: null })
+    expect(conversion).not.toHaveBeenCalled()
+  })
+})
+
+describe('"update my address"', () => {
+  const REQUEST = `please update my address to ${NEW_ADDRESS}`
+  function asked(initial: SessionContext, address: string) {
+    const c = chat(initial, { client_update: { updates: { address } } })
+    c.llm.classifyIntent.mockResolvedValue('update_info')
+    return c
+  }
+
+  it('an address in our area is checked, then saved once', async () => {
+    const { services, say, context } = asked(customer(), NEW_ADDRESS)
+    services.updateLead.mockResolvedValue({ status: 'updated', client_id: 'client-001', updated_fields: ['endereco_completo', 'zip_code'] })
+
+    expect(await say(REQUEST)).toBe(REPLIES.info_updated({ fields: ['address'] }))
+    expect(services.checkZipCoverage).toHaveBeenCalledWith('29708')
+    expect(services.updateLead).toHaveBeenCalledTimes(1)
+    expect(services.updateLead).toHaveBeenCalledWith('client-001', { endereco_completo: NEW_ADDRESS, zip_code: '29708' })
+    expect(context()).toMatchObject({ cliente_endereco: NEW_ADDRESS, cliente_zip: '29708' })
+  })
+
+  it.each([
+    ['a customer with an address on file', customer(), { cliente_endereco: OLD_ADDRESS, cliente_zip: '29708' }],
+    ['a waitlist lead with none', customer({ cliente_endereco: null, cliente_zip: null }), { cliente_endereco: null, cliente_zip: null }],
+  ])('an address outside our area, from %s: not saved, and no visit can be booked there', async (_who, initial, kept) => {
+    const { services, llm, say, context } = asked(initial, UNCOVERED)
+    services.checkZipCoverage.mockResolvedValue({ covered: false, area_name: null, additional_fee: 0 })
+
+    expect(await say(`change my address to ${UNCOVERED}`)).toBe(REPLIES.zip_not_covered({ name: 'Jane Doe', cities: ['Charlotte NC', 'Fort Mill SC'] }))
+    expect(services.checkZipCoverage).toHaveBeenCalledWith('28801')
+    expect(services.updateLead).not.toHaveBeenCalled()
+    expect(context()).toMatchObject({ state: 'DETECT_INTENT', update_request: null, ...kept })
+
+    llm.classifyIntent.mockResolvedValue('schedule')
+    expect(await say('book a cleaning')).not.toContain('Far Away')
+    expect(JSON.stringify(context())).not.toContain('Far Away')
+  })
+
+  it('the area cannot be checked: nothing is saved, and Carol says so', async () => {
+    const { services, say, context } = asked(customer(), NEW_ADDRESS)
+    services.checkZipCoverage.mockRejectedValue(new Error('network'))
+
+    expect(await say(REQUEST)).toBe(REPLIES.update_failed({}))
+    expect(services.updateLead).not.toHaveBeenCalled()
+    expect(context()).toMatchObject({ cliente_endereco: OLD_ADDRESS, cliente_zip: '29708' })
+  })
+
+  it('a name or an email is saved with no area check', async () => {
+    const { services, llm, say } = chat(customer(), { client_update: { updates: { email: 'jane@example.com' } } })
+    llm.classifyIntent.mockResolvedValue('update_info')
+    services.updateLead.mockResolvedValue({ status: 'updated', client_id: 'client-001', updated_fields: ['email'] })
+
+    expect(await say('my email is jane@example.com')).toBe(REPLIES.info_updated({ fields: ['email'] }))
+    expect(services.checkZipCoverage).not.toHaveBeenCalled()
   })
 })
 
@@ -426,6 +604,18 @@ describe('pet and allergy info before there is a client row', () => {
     await say(UNCOVERED)
     expect(context().cliente_id).toBeNull()
     expect(leadEvents()).toHaveLength(0)
+  })
+
+  it('is written to the waitlist lead too, when that is the row this chat creates', async () => {
+    const { services, llm, say, context } = chat(newLead({ pending_lead_info: { pets: 'one cat' } }))
+    addresses(llm, { [UNCOVERED]: [UNCOVERED, '28801'] })
+    services.checkZipCoverage.mockResolvedValue({ covered: false, area_name: null, additional_fee: 0 })
+    services.createLead.mockResolvedValue({ status: 'created', client_id: 'lead-9', client_name: 'John Smith', message: '' })
+    services.updateLead.mockResolvedValue({ status: 'updated', client_id: 'lead-9', updated_fields: ['tem_pets', 'pets_detalhes'] })
+
+    await say(UNCOVERED)
+    expect(services.updateLead).toHaveBeenCalledWith('lead-9', { tem_pets: 'true', pets_detalhes: 'one cat' })
+    expect(context()).toMatchObject({ cliente_id: 'lead-9', pending_lead_info: null, pets_info: 'one cat' })
   })
 })
 

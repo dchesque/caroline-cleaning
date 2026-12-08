@@ -49,6 +49,8 @@ export const handleShowAppointments: StateHandler = async (_message, context, se
     return {
       nextState: 'DETECT_INTENT',
       response,
+      // The reply ends with "Would you like to schedule one?": the next message answers it
+      contextUpdates: { schedule_offered: true },
     }
   }
 
@@ -78,6 +80,7 @@ export const handleSelectAppointment: StateHandler = async (message, context, _s
     return {
       nextState: 'DETECT_INTENT',
       response: await llm.generate('no_upcoming_appointments', { name: context.cliente_nome }),
+      contextUpdates: { schedule_offered: true },
     }
   }
 

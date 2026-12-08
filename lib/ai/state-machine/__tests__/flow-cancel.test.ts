@@ -115,7 +115,7 @@ Which one? (reply with the number)`)
     services.getClientHistory.mockResolvedValue({ client_id: 'client-001', appointments: [], total_appointments: 0, total_spent: 0, is_returning: true })
 
     expect(await say('yes')).toBe(`${REPLIES.cancel_not_found({})}\n\n${REPLIES.no_upcoming_appointments({ name: 'Jane Doe' })}`)
-    expect(context().state).toBe('DETECT_INTENT')
+    expect(context()).toMatchObject({ state: 'DETECT_INTENT', schedule_offered: true })
   })
 
   it('ignores an appointment id that is not in the session list', async () => {
@@ -173,6 +173,20 @@ Which one? (reply with the number)`)
     expect(await say('cancel my appointment')).toBe('Jane, you have no upcoming visits. Would you like to schedule one?')
     expect(context().state).toBe('DETECT_INTENT')
     expect(services.cancelAppointment).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['yes', "Is 456 Oak Ave, Fort Mill, SC 29708 still the right address for your visit?", 'CONFIRM_ADDRESS'],
+    ['no thanks', REPLIES.anything_else({}), 'DETECT_INTENT'],
+  ])('"Would you like to schedule one?": "%s" is read by code, not by the model', async (answer, reply, state) => {
+    const { services, llm, say, context } = setup()
+    services.getClientHistory.mockResolvedValue({ client_id: 'client-001', appointments: [], total_appointments: 0, total_spent: 0, is_returning: true })
+    await say('cancel my appointment')
+    llm.classifyIntent.mockClear()
+
+    expect(await say(answer)).toBe(reply)
+    expect(context()).toMatchObject({ state, schedule_offered: false })
+    expect(llm.classifyIntent).not.toHaveBeenCalled()
   })
 
   it('the cancel fails: Carol says so and never says it is cancelled', async () => {

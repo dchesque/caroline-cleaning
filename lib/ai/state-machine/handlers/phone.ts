@@ -5,6 +5,7 @@ import { MAX_COLLECTION_RETRIES } from '../types'
 import { normalizePhone, formatPhone, extractPhoneFromText } from '../validators'
 import { askAgain, readYesNo } from './ask-again'
 import { sendCode } from './verify'
+import { recordCallback } from './callback'
 
 /**
  * COLLECT_PHONE: Extract and validate a US phone number from the message.
@@ -95,6 +96,11 @@ export const handleConfirmPhone: StateHandler = async (message, context, service
   }
 
   if (intent === 'yes') {
+    // A call back asked for before there was a number: recorded now, with no lookup and no code. It needs the
+    // number only, so the session still identifies nobody; anything of an account asks for the phone again.
+    if (context.pending_callback) {
+      return recordCallback(context, services, llm, context.pending_callback.preferred_time)
+    }
     // Proceed to lookup — silent transition, no user-facing message needed
     return {
       nextState: 'LOOKUP_CUSTOMER',

@@ -16,6 +16,7 @@ const services = () => ({
   cancelAppointment: jest.fn(async () => ({ status: 'cancelled' })),
   confirmAppointment: jest.fn(async () => undefined),
   updateLead: jest.fn(async (_id: string, u: Record<string, unknown>) => ({ status: 'updated', updated_fields: Object.keys(u) })),
+  checkZipCoverage: jest.fn(async () => ({ covered: true, area_name: 'Charlotte', additional_fee: 0 })),
 })
 const ctx = (o: Record<string, unknown> = {}): any => ({
   retry_count: 0, target_appointment_id: 'a1', cliente_id: 'c1', cliente_telefone: '7045551234',

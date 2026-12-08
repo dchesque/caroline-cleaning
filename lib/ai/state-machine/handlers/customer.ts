@@ -268,6 +268,10 @@ export const handleZipNotCovered: StateHandler = async (_message, context, servi
       if (lead.status === 'created' && lead.client_id) {
         contextUpdates.cliente_id = lead.client_id
         contextUpdates.pending_conversion = leadConversion(context)
+        // Pet or allergy info given before there was a row to write it to
+        if (context.pending_lead_info) {
+          Object.assign(contextUpdates, await savePendingLeadInfo(lead.client_id, context.pending_lead_info, services))
+        }
       }
     } catch {
       // Non-critical — waitlist add failed, still inform user
