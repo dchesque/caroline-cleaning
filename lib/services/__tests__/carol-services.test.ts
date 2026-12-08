@@ -544,7 +544,9 @@ describe('createLead', () => {
 
   it('the insert fails: error, and the log carries the code only', async () => {
     db({ client: null, insertError: { code: '23505', message: 'duplicate key value', details: 'Key (telefone)=(7045551234) already exists. John Smith' } })
-    expect((await new CarolServices().createLead(LEAD)).status).toBe('error')
+    const result = await new CarolServices().createLead(LEAD)
+    expect(result.status).toBe('error')
+    expect(result.message).not.toMatch(/duplicate|7045551234/) // the answer of /api/carol/actions carries no database text
     expect(logged()).toContain('23505')
     expect(logged()).not.toMatch(/John|Smith|7045551234|Oak Ave|duplicate/)
   })

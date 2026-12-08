@@ -718,7 +718,7 @@ export class CarolServices {
 
         if (error) {
             logger.error('createLead error', { code: error.code })
-            return { status: 'error', client_id: null, client_name: null, message: error.message }
+            return { status: 'error', client_id: null, client_name: null, message: 'Could not create the lead.' }
         }
 
         // No tracking event here: the one Lead conversion is fired by the caller that knows the browser (as for Schedule)
