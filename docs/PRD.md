@@ -1026,7 +1026,6 @@ Chesque-app/
 │   │   ├── server.ts                # Server client
 │   │   └── middleware.ts            # Auth middleware
 │   ├── services/
-│   │   └── webhookService.ts        # Helper para chamar n8n
 │   ├── utils.ts
 │   └── constants.ts
 │

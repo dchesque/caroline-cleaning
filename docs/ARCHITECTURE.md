@@ -119,7 +119,7 @@ Admin Panel (Dashboard updates live)
 ```
 Admin Panel (App Component)
     ↓
-webhookService (lib/services/webhookService.ts, e.g. notifyAppointmentCreated)
+Server action / route handler
     ↓
 Supabase (Insert/Update)
     ↓
@@ -193,11 +193,9 @@ caroline-cleaning/
 │   │   └── middleware.ts         # Auth middleware
 │   │
 │   ├── config/                   # Configuration
-│   │   ├── webhooks.ts           # Webhook settings
 │   │   └── business-config.ts    # Company settings
 │   │
 │   ├── services/                 # Business logic
-│   │   └── webhookService.ts     # Webhook processing
 │   │
 │   ├── actions/                  # Server actions (auth.ts, recurrences.ts, revalidate.ts)
 │   │
@@ -276,9 +274,6 @@ export async function POST(request: Request) {
   // 3. Mutate database
   const { data } = await supabase.from('messages').insert({...});
   
-  // 4. Trigger webhooks if needed
-  await notifyAppointmentCreated({...}); // lib/services/webhookService.ts
-  
   // 5. Return response
   return Response.json({ success: true, data });
 }
@@ -307,18 +302,6 @@ const { data, error } = await supabase
 
 **Location**: `lib/services/`  
 **Responsibility**: Complex operations, external integrations, webhook processing
-
-**Key Services**:
-- `WebhookService` — Processes incoming n8n events (leads, bookings, feedback)
-- Handles idempotency (checks for duplicate events by timestamp/ID)
-
-**Usage**:
-```ts
-import { WebhookService } from '@/lib/services/webhookService';
-
-const service = new WebhookService();
-const result = await service.processWebhook('lead_created', payload);
-```
 
 ### 5. Utility Layer (Helpers)
 
@@ -358,7 +341,7 @@ export function useChat() {
 
 ### 2. Server Actions (Secure Mutations)
 
-Server actions live in `lib/actions/` (`auth.ts`, `recurrences.ts`, `revalidate.ts`). Webhooks to n8n are sent through `lib/services/webhookService.ts`.
+Server actions live in `lib/actions/` (`auth.ts`, `recurrences.ts`, `revalidate.ts`). Inbound n8n events arrive at `app/api/webhook/n8n/`.
 
 ### 3. Realtime Subscriptions
 
