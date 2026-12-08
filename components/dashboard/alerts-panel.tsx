@@ -40,7 +40,7 @@ export function AlertsPanel() {
                     supabase
                         .from('notificacoes')
                         .select('id', { count: 'exact', head: true })
-                        .eq('status', 'failed')
+                        .in('status', ['failed', 'error']) // /api/notifications/send writes 'error'
                         .gte('created_at', new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString()),
                     // Low ratings (last 7 days)
                     supabase
