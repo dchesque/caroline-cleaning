@@ -81,7 +81,7 @@ export default async function PublicLayout({
                     <AnnouncementBar />
                     <Header />
                     {children}
-                    {settings.chat_enabled !== false ? <ChatWidget mode={chatMode} /> : <ChatOffFallback phone={settings.business_phone} />}
+                    {settings.chat_enabled !== false ? <ChatWidget mode={chatMode} /> : <ChatOffFallback />}
                 </div>
             </BusinessSettingsProvider>
         </TrackingProvider>
