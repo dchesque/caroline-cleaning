@@ -1,8 +1,9 @@
-import { startOfMonth, endOfMonth, eachDayOfInterval, format, isSameMonth, isSameDay, startOfWeek, addDays } from 'date-fns'
+import { startOfMonth, endOfMonth, eachDayOfInterval, format, isSameMonth, startOfWeek, addDays } from 'date-fns'
 import { ptBR, enUS } from 'date-fns/locale'
 import { AppointmentCard } from './appointment-card'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
 import type { AgendaAppointment } from './types'
+import { todayNY } from '@/lib/utils'
 
 interface MonthViewProps {
     currentDate: Date
@@ -44,7 +45,7 @@ export function MonthView({ currentDate, appointments, onDayClick, onAppointment
 
             {days.map(day => {
                 const daysAppointments = appointments.filter(a => a.data === format(day, 'yyyy-MM-dd'))
-                const isToday = isSameDay(day, new Date())
+                const isToday = format(day, 'yyyy-MM-dd') === todayNY()
 
                 return (
                     <div

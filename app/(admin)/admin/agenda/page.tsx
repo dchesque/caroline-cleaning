@@ -7,6 +7,8 @@ import { createClient } from '@/lib/supabase/client'
 import { Loader2, AlertCircle, RefreshCw } from 'lucide-react'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
 import { toast } from 'sonner'
+import { parseISO } from 'date-fns'
+import { todayNY } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import type { AgendaAppointment } from '@/components/agenda/types'
 
@@ -15,7 +17,7 @@ export default function AgendaPage() {
     const agendaT = t('agenda')
 
     // the day on screen: it decides which visits are loaded
-    const [currentDate, setCurrentDate] = useState(() => new Date())
+    const [currentDate, setCurrentDate] = useState(() => parseISO(todayNY())) // the company's today (New York), not the browser's
     // null until the first load ends: later loads keep the calendar (and its view) on screen
     const [appointments, setAppointments] = useState<AgendaAppointment[] | null>(null)
     const [isLoading, setIsLoading] = useState(true)

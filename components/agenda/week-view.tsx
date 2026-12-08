@@ -1,6 +1,7 @@
-import { startOfWeek, endOfWeek, eachDayOfInterval, format, isSameDay } from 'date-fns'
+import { startOfWeek, endOfWeek, eachDayOfInterval, format } from 'date-fns'
 import { ptBR, enUS } from 'date-fns/locale'
-import { cn } from '@/lib/utils'
+import { cn, todayNY } from '@/lib/utils'
+import { minutesNowNY } from './now-ny'
 import { AppointmentCard } from './appointment-card'
 import { useEffect, useState } from 'react'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
@@ -43,19 +44,15 @@ export function WeekView({ currentDate, appointments, onSlotClick, onAppointment
 
     // Calcula a posição da linha de "agora"
     const getCurrentTimePosition = () => {
-        const now = new Date()
-        const hours = now.getHours()
-        const minutes = now.getMinutes()
+        const minutes = minutesNowNY() // the company's clock: the admin may be in another time zone
 
-        if (hours < 7 || hours >= 21) return null
+        if (minutes < 7 * 60 || minutes >= 21 * 60) return null
 
-        const totalMinutesFromStart = (hours - 7) * 60 + minutes
-        const top = (totalMinutesFromStart / 60) * HOUR_HEIGHT
-
-        return top
+        return ((minutes - 7 * 60) / 60) * HOUR_HEIGHT
     }
 
     const currentTimeTop = getCurrentTimePosition()
+    const today = todayNY()
 
     const calculatePosition = (horario: string, duracaoMinutos: number) => {
         const [hoursStr, minutesStr] = horario.split(':')
@@ -127,7 +124,7 @@ export function WeekView({ currentDate, appointments, onSlotClick, onAppointment
                                 </div>
                                 <div className={cn(
                                     "text-sm font-bold mt-0.5 inline-flex items-center justify-center size-7 rounded-full",
-                                    isSameDay(day, new Date()) ? 'bg-[#C48B7F] text-white' : 'text-[#5D5D5D]'
+                                    format(day, 'yyyy-MM-dd') === today ? 'bg-[#C48B7F] text-white' : 'text-[#5D5D5D]'
                                 )}>
                                     {format(day, 'd')}
                                 </div>
@@ -203,7 +200,7 @@ export function WeekView({ currentDate, appointments, onSlotClick, onAppointment
                                         </div>
 
                                         {/* Current Time Indicator (only for today) */}
-                                        {isSameDay(day, new Date()) && currentTimeTop !== null && (
+                                        {dayStr === today && currentTimeTop !== null && (
                                             <div
                                                 className="absolute left-0 right-0 pointer-events-none z-30"
                                                 style={{ top: `${currentTimeTop}px` }}

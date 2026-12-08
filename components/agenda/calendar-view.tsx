@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useMemo } from 'react'
-import { addMonths, subMonths, addWeeks, subWeeks, addDays, subDays, format } from 'date-fns'
+import { addMonths, subMonths, addWeeks, subWeeks, addDays, subDays, format, parseISO, startOfDay } from 'date-fns'
 import { ptBR, enUS } from 'date-fns/locale'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -14,6 +14,7 @@ import { AppointmentDetailModal } from './appointment-detail-modal'
 import { createClient } from '@/lib/supabase/client'
 import { toast } from 'sonner'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
+import { todayNY } from '@/lib/utils'
 import type { AgendaAppointment } from './types'
 
 type ViewType = 'month' | 'week' | 'day'
@@ -34,7 +35,8 @@ export function CalendarView({ appointments, currentDate, onDateChange, onRefres
     const [view, setView] = useState<ViewType>('month')
     const [isModalOpen, setIsModalOpen] = useState(false)
     const [isDetailModalOpen, setIsDetailModalOpen] = useState(false)
-    const [selectedDate, setSelectedDate] = useState<Date>(new Date())
+    // the company's day (New York), with no hour: a date with an hour opens the form at that hour
+    const [selectedDate, setSelectedDate] = useState<Date>(() => parseISO(todayNY()))
     const [selectedAppointment, setSelectedAppointment] = useState<AgendaAppointment | null>(null)
     const [appointmentIdToEdit, setAppointmentIdToEdit] = useState<string | undefined>()
 
@@ -103,7 +105,7 @@ export function CalendarView({ appointments, currentDate, onDateChange, onRefres
                     <Button variant="outline" size="icon" onClick={() => navigate('next')}>
                         <ChevronRight className="h-4 w-4" />
                     </Button>
-                    <Button variant="ghost" onClick={() => onDateChange(new Date())} className="hidden sm:inline-flex">
+                    <Button variant="ghost" onClick={() => onDateChange(parseISO(todayNY()))} className="hidden sm:inline-flex">
                         {agendaT.actions?.today}
                     </Button>
                 </div>
@@ -119,7 +121,8 @@ export function CalendarView({ appointments, currentDate, onDateChange, onRefres
                             <SelectItem value="day">{agendaT.views?.day}</SelectItem>
                         </SelectContent>
                     </Select>
-                    <Button onClick={() => setIsModalOpen(true)} className="bg-[#C48B7F] hover:bg-[#A66D60] flex-1 sm:flex-none">
+                    {/* same day as the last click, but without the hour of a slot clicked before */}
+                    <Button onClick={() => handleDayClick(startOfDay(selectedDate))} className="bg-[#C48B7F] hover:bg-[#A66D60] flex-1 sm:flex-none">
                         <Plus className="w-4 h-4 mr-2" />
                         {agendaT.actions?.newAppointment}
                     </Button>
