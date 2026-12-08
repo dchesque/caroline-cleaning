@@ -24,7 +24,7 @@ export async function generateMetadata(): Promise<Metadata> {
         title,
         description,
         alternates: { canonical: './' },
-        openGraph: { title, description, url: base, images: image ? [image] : undefined },
+        openGraph: { title, description, url: './', images: image ? [image] : undefined },
         twitter: { card: 'summary_large_image', title, description, images: image ? [image] : undefined },
     }
 }
@@ -58,7 +58,7 @@ export default async function PublicLayout({
         meta_pixel_id: asStr(settings.tracking_meta_pixel_id),
         meta_access_token: '',
         meta_capi_enabled: !!settings.tracking_meta_capi_enabled,
-        meta_test_event_code: asStr(settings.tracking_meta_test_event_code),
+        meta_test_event_code: '', // server-side only (CAPI); no client code reads it
         google_ads_enabled: !!settings.tracking_google_ads_enabled,
         google_ads_id: asStr(settings.tracking_google_ads_id),
         google_ads_label: asStr(settings.tracking_google_ads_label),
