@@ -8,7 +8,7 @@ Website and admin app of a residential cleaning company (package `chesque-cleani
 - Supabase: Postgres, Auth, RLS. Migrations in `supabase/migrations/`.
 - OpenRouter for the LLM (`lib/ai/openrouter.ts`, `lib/ai/llm.ts`).
 - Twilio for SMS (`lib/twilio.ts`). Evolution API for WhatsApp alerts to the owners (`lib/services/evolutionService.ts`).
-- n8n webhooks, signed with `N8N_WEBHOOK_SECRET` (`lib/services/webhookService.ts`).
+- n8n webhooks, signed with `N8N_WEBHOOK_SECRET` (checked in `app/api/webhook/n8n/route.ts`).
 - One Docker container (`Dockerfile`, Next.js standalone output) deployed on Easypanel (`easypanel.yml`).
 
 ## Commands
@@ -16,7 +16,7 @@ Website and admin app of a residential cleaning company (package `chesque-cleani
 - `npm run dev` - dev server.
 - `npm test` - Jest (node env, files in `**/__tests__/**/*.test.ts`). Add `--testPathIgnorePatterns=node_modules --testPathIgnorePatterns=.worktrees` if a worktree is present.
 - `npm run type-check` - `tsc --noEmit`.
-- `npm run build` - production build. `npm run lint` - ESLint (not enforced during build).
+- `npm run build` - production build. `npm run lint` - ESLint (errors fail the build).
 - `npm run db:generate` - regenerate `types/supabase.ts` (needs the Supabase CLI).
 
 ## Chat mode

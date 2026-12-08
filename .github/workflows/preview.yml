@@ -9,6 +9,10 @@ jobs:
   preview:
     name: Build Preview
     runs-on: ubuntu-latest
+    # The last step comments on the pull request
+    permissions:
+      contents: read
+      pull-requests: write
     steps:
       - name: Checkout
         uses: actions/checkout@v4
