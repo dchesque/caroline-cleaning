@@ -222,10 +222,9 @@ export const REPLIES = {
   callback_error: (_: NoData) =>
     'Sorry, I could not schedule the call back. Could you try again in a moment?',
   callback_scheduled: (d: Named & { time: string }) => {
+    // The time is HH:MM or ANY_TIME; what the customer wrote goes in the call-back note, not in this reply
     const clock = formatTime12(d.time)
-    // ANY_TIME is ours, not the customer's words: it is not quoted back
-    const when = clock ? `around ${clock}` : d.time === ANY_TIME ? 'back' : `back (you said: "${d.time}")`
-    return `Done${comma(d.name)}! Someone from our team will call you ${when}.`
+    return `Done${comma(d.name)}! Someone from our team will call you ${clock ? `around ${clock}` : 'back'}.`
   },
 
   // ── Extra info ──

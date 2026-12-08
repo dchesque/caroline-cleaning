@@ -28,11 +28,9 @@ describe('duration wording', () => {
 })
 
 describe('details', () => {
-  it('callback_scheduled: a time, or the customer words, never a bad time', () => {
+  it('callback_scheduled: a clock time, or none; never a bad time', () => {
     expect(REPLIES.callback_scheduled({ name: null, time: '14:00' })).toBe('Done! Someone from our team will call you around 2:00 PM.')
-    expect(REPLIES.callback_scheduled({ name: null, time: '25:00' })).not.toMatch(/around/)
-    expect(REPLIES.callback_scheduled({ name: null, time: 'after lunch' })).toContain('"after lunch"')
-    // No time was given: none is quoted back as what the customer said
+    expect(REPLIES.callback_scheduled({ name: null, time: '25:00' })).toBe('Done! Someone from our team will call you back.')
     expect(REPLIES.callback_scheduled({ name: 'John Smith', time: ANY_TIME })).toBe('Done, John! Someone from our team will call you back.')
   })
   it('zip_not_covered caps the list at 8', () => {
@@ -201,7 +199,6 @@ describe('every reply', () => {
       zip_many_cities: REPLIES.zip_not_covered({ name: 'John', cities: Array.from({ length: 10 }, (_, i) => `City${i + 1} NC`) }),
       summary_odd_duration: REPLIES.confirm_summary({ ...(SAMPLE.confirm_summary), duration: 140 }),
       summary_no_duration: REPLIES.confirm_summary({ ...(SAMPLE.confirm_summary), duration: 0 }),
-      callback_free_text: REPLIES.callback_scheduled({ name: null, time: 'after lunch' }),
       info_updated_three: REPLIES.info_updated({
         saved: [{ label: 'name', value: 'Jane Roe' }, { label: 'address', value: '9 Oak Ave, Charlotte, NC 28202' }, { label: 'email', value: 'jane@example.com' }],
       }),

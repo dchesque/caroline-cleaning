@@ -25,7 +25,6 @@ const CAROL_SESSION_KEY = 'chat_session_carol'
 export function useCarolChat(): UseCarolChatReturn {
     const [messages, setMessages] = useState<ChatMessage[]>([])
     const [isLoading, setIsLoading] = useState(false)
-    const [isProcessing] = useState(false)
     const [sessionId, setSessionId] = useState<string>('')
     const [error, setError] = useState<string | null>(null)
     const { trackEvent } = useTracking()
@@ -174,7 +173,7 @@ export function useCarolChat(): UseCarolChatReturn {
     return {
         messages,
         isLoading,
-        isProcessing, // Para compatibilidade se necessário
+        isProcessing: false, // nobody reads it; ChatHookReturn (types/carol.ts) still asks for the field
         sessionId,
         sendMessage,
         clearMessages,

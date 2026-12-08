@@ -664,9 +664,6 @@ export const handleCreateBooking: StateHandler = async (message, context, servic
   // The one Schedule conversion (Meta CAPI + eventId for client dedup). Tracking never fails a booking.
   let pendingConversion: SessionContext['pending_conversion'] = null
   try {
-    const priceRaw = (result.details as { price?: number | string } | undefined)?.price
-    const priceNum = typeof priceRaw === 'number' ? priceRaw : Number(priceRaw)
-    const hasValidPrice = Number.isFinite(priceNum) && priceNum > 0
     const conversion = fireServerConversion({
       eventName: 'Schedule',
       userData: {
@@ -677,7 +674,6 @@ export const handleCreateBooking: StateHandler = async (message, context, servic
         country: 'us',
       },
       customData: {
-        ...(hasValidPrice ? { value: priceNum, currency: 'USD' } : {}),
         content_name: context.service_type ?? 'cleaning',
         content_category: 'booking',
         order_id: result.appointment_id,
