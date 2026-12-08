@@ -129,7 +129,7 @@ export function SignaturePad({ onSave, onClear, disabled = false }: SignaturePad
                     type="button"
                 >
                     <Trash2 className="w-4 h-4" />
-                    Limpar Assinatura
+                    Clear signature
                 </Button>
             </div>
         </div>

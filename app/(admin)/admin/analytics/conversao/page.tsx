@@ -6,7 +6,7 @@ import Link from 'next/link'
 import { createClient } from '@/lib/supabase/client'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
-import { ArrowLeft, Users, Target, Clock, UserMinus } from 'lucide-react'
+import { ArrowLeft, Users, Target, UserMinus, Loader2 } from 'lucide-react'
 import { KPICard } from '@/components/analytics/kpi-card'
 import { PeriodSelector } from '@/components/analytics/period-selector'
 import { ConversionFunnel } from '@/components/analytics/conversion-funnel'
@@ -23,19 +23,34 @@ import {
     Cell,
     Legend,
 } from 'recharts'
-import { format, subDays, startOfMonth, startOfYear, parseISO } from 'date-fns'
+import { format, parseISO } from 'date-fns'
+import { todayNY } from '@/lib/utils'
+import { toast } from 'sonner'
+import { LoadError } from '@/components/analytics/load-error'
+import { getDateRange, toTimestampBounds, type Period } from '@/lib/date-range'
+import { conversionRate, countLeadsAndConversions } from '@/lib/analytics'
 import { ptBR } from 'date-fns/locale'
 
 const CHART_COLORS = ['#C48B7F', '#6B8E6B', '#C4A35A', '#7B9EB8', '#9B8BB8']
 
+const PERIOD_MAP: Record<string, Period> = {
+    '7d': 'last_7',
+    '30d': 'last_30',
+    '90d': 'last_90',
+    month: 'month',
+    lastMonth: 'last_month',
+    year: 'year',
+}
+
 export default function ConversaoPage() {
     const [period, setPeriod] = useState('30d')
     const [isLoading, setIsLoading] = useState(true)
+    const [loadError, setLoadError] = useState<string | null>(null)
+    const [reloadKey, setReloadKey] = useState(0)
     const [data, setData] = useState<any>({
         kpis: {
             totalLeads: 0,
             conversionRate: 0,
-            avgConversionTime: 0,
             lostLeads: 0,
         },
         funnel: [],
@@ -46,63 +61,56 @@ export default function ConversaoPage() {
     const supabase = createClient()
 
     useEffect(() => {
+        let cancelled = false
         async function fetchData() {
             setIsLoading(true)
+            setLoadError(null)
 
-            let startDate = subDays(new Date(), 30)
-            if (period === '7d') startDate = subDays(new Date(), 7)
-            if (period === '90d') startDate = subDays(new Date(), 90)
-            if (period === 'month') startDate = startOfMonth(new Date())
-            if (period === 'year') startDate = startOfYear(new Date())
-            if (period === 'lastMonth') {
-                const lastMonth = subDays(startOfMonth(new Date()), 1)
-                startDate = startOfMonth(lastMonth)
-            }
-
-            const startDateStr = startDate.toISOString()
+            // created_at is timestamptz: New York day bounds, end exclusive.
+            const range = getDateRange(PERIOD_MAP[period] ?? 'last_30')
+            const { from, to } = toTimestampBounds(range)
 
             // 1. Fetch Funnel Data
             // Visitantes (chat sessions)
-            const { count: sessionsCount } = await supabase
+            const { count: sessionsCount, error: e1 } = await supabase
                 .from('chat_sessions')
                 .select('*', { count: 'exact', head: true })
-                .gte('created_at', startDateStr)
+                .gte('created_at', from)
+                .lt('created_at', to)
 
-            // Leads capturados (clientes ou contact_leads)
-            const { count: leadsCount } = await supabase
-                .from('contact_leads')
-                .select('*', { count: 'exact', head: true })
-                .gte('created_at', startDateStr)
+            // Leads e convertidos: a definição única de lib/analytics
+            let lead = { leads: 0, converted: 0 }
+            let leadError: string | null = null
+            try {
+                lead = await countLeadsAndConversions(supabase, range)
+            } catch (e) {
+                leadError = e instanceof Error ? e.message : String(e)
+            }
 
             // Agendamentos
-            const { count: appointmentsCount } = await supabase
+            const { count: appointmentsCount, error: e2 } = await supabase
                 .from('agendamentos')
                 .select('*', { count: 'exact', head: true })
-                .gte('created_at', startDateStr)
-
-            // Clientes convertidos (agendamento concluído ou status ativo)
-            const { count: convertedCount } = await supabase
-                .from('clientes')
-                .select('*', { count: 'exact', head: true })
-                .eq('status', 'ativo')
-                .gte('created_at', startDateStr)
+                .gte('created_at', from)
+                .lt('created_at', to)
 
             // 2. Fetch Daily Conversions
-            const { data: dailyData } = await supabase
+            const { data: dailyData, error: e3 } = await supabase
                 .from('clientes')
                 .select('created_at')
                 .eq('status', 'ativo')
-                .gte('created_at', startDateStr)
+                .gte('created_at', from)
+                .lt('created_at', to)
 
             const dailyMap = new Map()
-            const days = period.includes('d') ? parseInt(period) : 30
-            for (let i = 0; i < days; i++) {
-                const date = format(subDays(new Date(), i), 'yyyy-MM-dd')
-                dailyMap.set(date, 0)
+            // One bar per New York day of the selected range (up to today).
+            const lastDay = range.end < todayNY() ? range.end : todayNY()
+            for (let t = Date.parse(`${range.start}T12:00:00Z`); t <= Date.parse(`${lastDay}T12:00:00Z`); t += 86400000) {
+                dailyMap.set(new Date(t).toISOString().slice(0, 10), 0)
             }
 
             dailyData?.forEach((d: any) => {
-                const date = d.created_at.split('T')[0]
+                const date = todayNY(new Date(d.created_at))
                 if (dailyMap.has(date)) {
                     dailyMap.set(date, (dailyMap.get(date) || 0) + 1)
                 }
@@ -110,17 +118,17 @@ export default function ConversaoPage() {
 
             const dailyChartData = Array.from(dailyMap.entries())
                 .map(([date, value]) => ({ date: format(parseISO(date), 'dd/MM'), value }))
-                .reverse()
 
             // 3. Fetch Source Distribution
-            const { data: sourceData } = await supabase
+            const { data: sourceData, error: e4 } = await supabase
                 .from('clientes')
                 .select('origem')
-                .gte('created_at', startDateStr)
+                .gte('created_at', from)
+                .lt('created_at', to)
 
             const sourceMap = new Map()
             sourceData?.forEach((d: any) => {
-                const source = d.origem || 'Website'
+                const source = d.origem || 'Não informado'
                 sourceMap.set(source, (sourceMap.get(source) || 0) + 1)
             })
 
@@ -130,24 +138,33 @@ export default function ConversaoPage() {
             }))
 
             // 4. Lost Leads
-            const { count: lostCount } = await supabase
+            const { count: lostCount, error: e5 } = await supabase
                 .from('contact_leads')
                 .select('*', { count: 'exact', head: true })
-                .eq('status', 'arquivado')
-                .gte('created_at', startDateStr)
+                .eq('status', 'descartado')
+                .gte('created_at', from)
+                .lt('created_at', to)
+
+            if (cancelled) return
+            const failure = leadError || [e1, e2, e3, e4, e5].find(e => e)?.message
+            if (failure) {
+                toast.error(failure)
+                setLoadError(failure)
+                setIsLoading(false)
+                return
+            }
 
             setData({
                 kpis: {
-                    totalLeads: leadsCount || 0,
-                    conversionRate: leadsCount ? (convertedCount || 0) / leadsCount * 100 : 0,
-                    avgConversionTime: 2.4, // Mocked for now
+                    totalLeads: lead.leads,
+                    conversionRate: conversionRate(lead.leads, lead.converted),
                     lostLeads: lostCount || 0,
                 },
                 funnel: [
                     { label: 'Visitantes', value: sessionsCount || 0, percentage: 100, color: '#C48B7F' },
-                    { label: 'Leads Capturados', value: leadsCount || 0, percentage: sessionsCount ? (leadsCount || 0) / sessionsCount * 100 : 0, color: '#BE9982' },
+                    { label: 'Leads Capturados', value: lead.leads, percentage: sessionsCount ? lead.leads / sessionsCount * 100 : 0, color: '#BE9982' },
                     { label: 'Agendou Visita', value: appointmentsCount || 0, percentage: sessionsCount ? (appointmentsCount || 0) / sessionsCount * 100 : 0, color: '#C4A35A' },
-                    { label: 'Cliente Convertido', value: convertedCount || 0, percentage: sessionsCount ? (convertedCount || 0) / sessionsCount * 100 : 0, color: '#22c55e' },
+                    { label: 'Cliente Convertido', value: lead.converted, percentage: sessionsCount ? lead.converted / sessionsCount * 100 : 0, color: '#22c55e' },
                 ],
                 dailyConversions: dailyChartData,
                 bySource: bySourceChartData,
@@ -156,7 +173,12 @@ export default function ConversaoPage() {
         }
 
         fetchData()
-    }, [period, supabase])
+        return () => { cancelled = true }
+    }, [period, supabase, reloadKey])
+
+    if (loadError) return <LoadError message={loadError} onRetry={() => setReloadKey(k => k + 1)} />
+
+    if (isLoading) return <div className="flex items-center justify-center min-h-[400px]"><Loader2 className="w-8 h-8 animate-spin text-brandy-rose-600" /></div>
 
     return (
         <div className="space-y-6">
@@ -177,7 +199,7 @@ export default function ConversaoPage() {
             </div>
 
             {/* KPI Cards */}
-            <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="grid sm:grid-cols-3 gap-4">
                 <KPICard
                     title="Total de Leads"
                     value={data.kpis.totalLeads}
@@ -191,14 +213,6 @@ export default function ConversaoPage() {
                     icon={Target}
                     iconColor="text-success"
                     iconBgColor="bg-success/10"
-                />
-                <KPICard
-                    title="Tempo de Conversão"
-                    value={`${data.kpis.avgConversionTime} dias`}
-                    subtitle="Média lead para cliente"
-                    icon={Clock}
-                    iconColor="text-warning"
-                    iconBgColor="bg-warning/10"
                 />
                 <KPICard
                     title="Leads Perdidos"
@@ -224,7 +238,7 @@ export default function ConversaoPage() {
                 {/* Daily Conversions Chart */}
                 <Card className="lg:col-span-2">
                     <CardHeader>
-                        <CardTitle className="text-h4 font-heading">Conversões por Dia</CardTitle>
+                        <CardTitle className="text-h4 font-heading">Novos Clientes Ativos por Dia</CardTitle>
                         <CardDescription>Evolução de novos clientes ativos</CardDescription>
                     </CardHeader>
                     <CardContent>
@@ -251,7 +265,7 @@ export default function ConversaoPage() {
                                             strokeWidth={3}
                                             dot={{ r: 4, fill: '#C48B7F', strokeWidth: 2, stroke: '#fff' }}
                                             activeDot={{ r: 6 }}
-                                            name="Conversões"
+                                            name="Clientes ativos"
                                         />
                                     </LineChart>
                                 </ResponsiveContainer>

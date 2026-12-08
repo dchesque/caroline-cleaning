@@ -21,6 +21,10 @@ import {
     US_STATES
 } from '@/lib/formatters'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
+import { formatCurrencyInput } from '@/lib/formatters'
+import { HORARIOS } from '@/components/agenda/appointment-form/constants'
+import { recurrenceChange, recurrenceInputError } from '@/lib/recurrence-form'
+import { runRecurrencesNow } from '@/lib/actions/recurrences'
 
 interface ClientModalProps {
     open: boolean
@@ -118,6 +122,8 @@ export function ClientModal({ open, onOpenChange, onSuccess }: ClientModalProps)
         square_feet: '',
         // Step 4
         frequencia: 'biweekly',
+        horario: '',
+        valor: '',
         diasServicos: [] as DiaServico[],
         addonsSelecionados: [] as string[],
         // Step 5
@@ -268,6 +274,14 @@ export function ClientModal({ open, onOpenChange, onSuccess }: ClientModalProps)
             toast.error(clientsT.modal.validation.phoneInvalid)
             return
         }
+        {
+            const inputError = recurrenceInputError(null, formData)
+            if (inputError) {
+                setStep(4)
+                toast.error(inputError === 'days' ? clientsT.modal.validation.recurrenceDaysInvalid : inputError === 'time' ? clientsT.modal.validation.recurrenceTimeInvalid : clientsT.modal.validation.recurrenceValueInvalid)
+                return
+            }
+        }
         setIsLoading(true)
         try {
             // Preparar dados
@@ -294,7 +308,8 @@ export function ClientModal({ open, onOpenChange, onSuccess }: ClientModalProps)
                     tipo_servico_padrao: servicoPrincipal,
                     frequencia: formData.frequencia,
                     dia_preferido: diaPrincipal,
-                    status: 'lead',
+                    // a recurring customer is already a customer (after migration 42 nothing else promotes a lead)
+                    status: formData.frequencia !== 'one_time' ? 'ativo' : 'lead',
                     // Acesso
                     acesso_tipo: formData.acesso_tipo,
                     acesso_codigo: formData.acesso_codigo.trim() || null,
@@ -314,25 +329,25 @@ export function ClientModal({ open, onOpenChange, onSuccess }: ClientModalProps)
             // Se for One Time, talvez não precise de reccorencia, mas o sistema pode depender dela.
             // Vamos seguir a lógica: se One Time, não cria recorrência ativa.
 
-            if (formData.frequencia !== 'one_time') {
-                const recurrenceData = {
-                    cliente_id: newClient.id,
-                    frequencia: formData.frequencia,
-                    dia_preferido: diaPrincipal,
-                    tipo_servico: servicoPrincipal,
-                    dias_semana: diasSelecionados,
-                    servicos_por_dia: formData.diasServicos,
-                    addons_selecionados: formData.addonsSelecionados,
-                    ativo: true,
-                    horario: '08:00:00', // Default value to satisfy not-null constraint
-                    valor: 0 // Default value to satisfy not-null constraint
-                }
-
+            const recurrence = recurrenceChange(null, formData) // null for a one-time customer
+            if (recurrence) {
                 const { error: recurrenceError } = await supabase
                     .from('recorrencias')
-                    .insert([recurrenceData])
+                    .insert([{ cliente_id: newClient.id, ...recurrence }])
 
-                if (recurrenceError) throw recurrenceError
+                if (recurrenceError) {
+                    // The customer exists: staying open for a retry would insert it twice. Say what is missing and close as on success.
+                    console.error('Error saving recurrence:', recurrenceError)
+                    toast.error(clientsT.modal.recurrenceNotSaved)
+                    onOpenChange(false)
+                    onSuccess?.()
+                    resetForm()
+                    return
+                }
+
+                // The customer and recurrence are saved: a failure here only delays the visits to the nightly job.
+                const generated = await runRecurrencesNow()
+                if ('error' in generated) toast.warning(clientsT.modal.visitsDeferred)
             }
 
             toast.success(clientsT.modal.success)
@@ -362,6 +377,8 @@ export function ClientModal({ open, onOpenChange, onSuccess }: ClientModalProps)
             bathrooms: '2',
             square_feet: '',
             frequencia: 'biweekly',
+            horario: '',
+            valor: '',
             diasServicos: [],
             addonsSelecionados: [],
             acesso_tipo: 'client_home',
@@ -558,6 +575,34 @@ export function ClientModal({ open, onOpenChange, onSuccess }: ClientModalProps)
                                     </SelectContent>
                                 </Select>
                             </div>
+
+                            {formData.frequencia !== 'one_time' && (
+                                <div className="grid grid-cols-2 gap-4">
+                                    <div className="space-y-2">
+                                        <Label>{t('agenda').form?.startTime} *</Label>
+                                        <Select value={formData.horario} onValueChange={v => handleChange('horario', v)}>
+                                            <SelectTrigger className="bg-white border-gray-200 shadow-sm"><SelectValue /></SelectTrigger>
+                                            <SelectContent>
+                                                {HORARIOS.map(h => (
+                                                    <SelectItem key={h} value={h}>{h}</SelectItem>
+                                                ))}
+                                            </SelectContent>
+                                        </Select>
+                                    </div>
+                                    <div className="space-y-2">
+                                        <Label>{t('agenda').form?.baseValue} *</Label>
+                                        <div className="relative">
+                                            <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground">$</span>
+                                            <Input
+                                                value={formData.valor}
+                                                onChange={e => handleChange('valor', formatCurrencyInput(e.target.value))}
+                                                placeholder="0.00"
+                                                className="pl-7 bg-white border-gray-200 shadow-sm"
+                                            />
+                                        </div>
+                                    </div>
+                                </div>
+                            )}
 
                             <div className="space-y-2">
                                 <div className="flex items-center justify-between">

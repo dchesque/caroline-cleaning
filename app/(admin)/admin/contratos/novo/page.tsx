@@ -19,8 +19,10 @@ import {
 } from '@/components/ui/select'
 import { ArrowLeft, Loader2, Save, Send, Search } from 'lucide-react'
 import { toast } from 'sonner'
-import { formatCurrency } from '@/lib/utils'
+import { formatCurrency, todayNY } from '@/lib/utils'
 import { formatPhoneUS } from '@/lib/formatters'
+import { runRecurrencesNow } from '@/lib/actions/recurrences'
+import { logger } from '@/lib/logger'
 
 const TIPOS_SERVICO = [
     { value: 'regular', label: 'Regular Cleaning' },
@@ -49,7 +51,7 @@ export default function NovoContratoPage() {
         frequencia: 'biweekly',
         valor_acordado: '',
         desconto_percentual: '0',
-        data_inicio: new Date().toISOString().split('T')[0],
+        data_inicio: todayNY(),
         data_fim: '',
         renovacao_automatica: true,
         dia_preferido: 'monday',
@@ -177,6 +179,19 @@ Property Address: ${selectedCliente ? (selectedCliente.endereco_completo || '___
             return
         }
 
+        // The recurrence price is what the contract shows: the agreed value after the discount.
+        const recurrenceValue = Math.round(parseFloat(formData.valor_acordado) * (1 - (parseFloat(formData.desconto_percentual || '0') / 100)) * 100) / 100
+        if (formData.frequencia !== 'one_time') {
+            if (!(recurrenceValue > 0)) {
+                toast.error('O valor do contrato (após o desconto) deve ser maior que zero para criar a recorrência')
+                return
+            }
+            if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(formData.horario_preferido)) {
+                toast.error('Informe o horário preferido da recorrência')
+                return
+            }
+        }
+
         setIsSaving(true)
 
         try {
@@ -199,27 +214,53 @@ Property Address: ${selectedCliente ? (selectedCliente.endereco_completo || '___
 
             if (error) throw error
 
-            // Atualizar cliente com referência ao contrato
-            await supabase
+            // From here the contract exists. A later failure sends the admin to it (a retry here would create a second
+            // contract) and says what is missing; it never claims "saved".
+            const { error: clientError } = await supabase
                 .from('clientes')
                 .update({ contrato_id: contrato.id, status: 'ativo' })
                 .eq('id', selectedCliente.id)
+            if (clientError) {
+                logger.error('[contracts] could not link contract to client', { contractId: contrato.id, clientId: selectedCliente.id, code: clientError.code })
+                toast.error(formData.frequencia !== 'one_time'
+                    ? 'Contrato criado, mas não foi possível vinculá-lo ao cliente nem criar a recorrência. Revise o cliente.'
+                    : 'Contrato criado, mas não foi possível vinculá-lo ao cliente. Revise o cliente.')
+                router.push(`/admin/contratos/${contrato.id}`)
+                return
+            }
 
-            // Create recurrence if needed
-            if (contrato && formData.frequencia !== 'one_time') {
-                await supabase.from('recorrencias').insert({
+            if (formData.frequencia !== 'one_time') {
+                // One active recurrence per customer: a second one doubles every visit and reminder. An existing one is kept as it is.
+                const { data: active, error: activeError } = await supabase
+                    .from('recorrencias')
+                    .select('id')
+                    .eq('cliente_id', selectedCliente.id)
+                    .eq('ativo', true)
+                    .limit(1)
+                const hasActive = !activeError && !!active?.length
+                const { error: recurrenceError } = activeError || hasActive ? { error: activeError } : await supabase.from('recorrencias').insert({
                     cliente_id: selectedCliente.id,
                     frequencia: formData.frequencia,
                     dia_preferido: formData.dia_preferido,
                     horario: formData.horario_preferido,
                     tipo_servico: formData.tipo_servico,
-                    valor_acordado: parseFloat(formData.valor_acordado),
+                    valor: recurrenceValue,
                     data_inicio: formData.data_inicio,
                     ativo: true,
                 })
-                
-                // Gatilho para gerar agendamentos futuros imediatamente
-                fetch('/api/cron/recurrences').catch(console.error)
+                if (recurrenceError) {
+                    logger.error('[contracts] could not create recurrence', { contractId: contrato.id, clientId: selectedCliente.id, code: recurrenceError.code })
+                    toast.error('Contrato criado e cliente atualizado, mas a recorrência não foi criada. Crie-a pelo cliente.')
+                    router.push(`/admin/contratos/${contrato.id}`)
+                    return
+                }
+
+                if (hasActive) {
+                    toast.warning('Cliente já tem uma recorrência ativa; o contrato não criou outra. Confira dia, horário e valor no cadastro do cliente.')
+                } else {
+                    const generated = await runRecurrencesNow()
+                    if ('error' in generated) toast.warning('Recorrência salva. Os agendamentos serão gerados pela rotina noturna.')
+                }
             }
 
             toast.success(enviar ? 'Contrato criado e enviado!' : 'Contrato salvo como rascunho!')

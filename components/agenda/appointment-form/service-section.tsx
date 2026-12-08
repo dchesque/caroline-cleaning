@@ -63,7 +63,11 @@ export function ServiceSection({
                         <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                        {DURACOES.map(d => (
+                        {/* a derived base (e.g. 150 min) may not be a preset: show it anyway */}
+                        {[...DURACOES, ...(DURACOES.some(d => d.value === formData.duracao_minutos) || !formData.duracao_minutos
+                            ? []
+                            : [{ value: formData.duracao_minutos, label: `${formData.duracao_minutos} min` }])
+                        ].map(d => (
                             <SelectItem key={d.value} value={d.value}>{d.label}</SelectItem>
                         ))}
                     </SelectContent>

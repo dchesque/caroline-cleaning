@@ -13,7 +13,11 @@ import {
     ResponsiveContainer,
     Legend
 } from 'recharts'
-import { format, subDays } from 'date-fns'
+import { format, parseISO } from 'date-fns'
+import { toast } from 'sonner'
+import { getDateRange } from '@/lib/date-range'
+import { sumByDay } from '@/lib/analytics'
+import { fetchAll } from '@/lib/supabase/fetch-all'
 
 interface ChartData {
     date: string
@@ -24,41 +28,48 @@ interface ChartData {
 export function OverviewChart() {
     const [data, setData] = useState<ChartData[]>([])
     const [isLoading, setIsLoading] = useState(true)
+    const [loadError, setLoadError] = useState<string | null>(null)
     const supabase = createClient()
 
     useEffect(() => {
         const fetchData = async () => {
-            const chartData: ChartData[] = []
-            const endDate = new Date()
-
-            // Últimos 30 dias
-            for (let i = 29; i >= 0; i--) {
-                const date = subDays(endDate, i) // Use endDate here
-                const dateStr = format(date, 'yyyy-MM-dd')
-
-                // Receita do dia
-                const { data: revenue } = await supabase
-                    .from('financeiro')
-                    .select('valor')
-                    .eq('tipo', 'receita')
-                    .eq('status', 'pago')
-                    .eq('data', dateStr)
-
-                // Agendamentos do dia
-                const { count: appointments } = await supabase
-                    .from('agendamentos')
-                    .select('*', { count: 'exact', head: true })
-                    .eq('data', dateStr)
-                    .not('status', 'eq', 'cancelado')
-
-                chartData.push({
-                    date: format(date, 'dd/MM'),
-                    receita: revenue?.reduce((acc, r) => acc + r.valor, 0) || 0,
-                    agendamentos: appointments || 0
-                })
+            // Últimos 30 dias: duas consultas (receita e agendamentos), agrupadas por dia em memória.
+            // Ambas as colunas `data` são DATE: o texto YYYY-MM-DD já é o dia.
+            const range = getDateRange('last_30')
+            try {
+                const [revenue, appointments] = await Promise.all([
+                    fetchAll<{ valor: number; data: string }>((from, to) =>
+                        supabase
+                            .from('financeiro')
+                            .select('valor, data')
+                            .eq('tipo', 'receita')
+                            .eq('status', 'pago')
+                            .gte('data', range.start)
+                            .lte('data', range.end)
+                            .order('id')
+                            .range(from, to)),
+                    fetchAll<{ data: string }>((from, to) =>
+                        supabase
+                            .from('agendamentos')
+                            .select('data')
+                            .gte('data', range.start)
+                            .lte('data', range.end)
+                            .not('status', 'eq', 'cancelado')
+                            .order('id')
+                            .range(from, to)),
+                ])
+                const receita = sumByDay(revenue.map(r => ({ date: r.data, value: Number(r.valor) })), range)
+                const agendamentos = sumByDay(appointments.map(a => ({ date: a.data, value: 1 })), range)
+                setData(receita.map((r, i) => ({
+                    date: format(parseISO(r.date), 'dd/MM'),
+                    receita: r.total,
+                    agendamentos: agendamentos[i].total,
+                })))
+            } catch (e) {
+                const message = e instanceof Error ? e.message : String(e)
+                toast.error(message)
+                setLoadError(message)
             }
-
-            setData(chartData)
             setIsLoading(false)
         }
 
@@ -67,6 +78,10 @@ export function OverviewChart() {
 
     if (isLoading) {
         return <div className="h-[350px] flex items-center justify-center text-muted-foreground">Carregando...</div>
+    }
+
+    if (loadError) {
+        return <div className="h-[350px] flex items-center justify-center text-destructive">{loadError}</div>
     }
 
     return (

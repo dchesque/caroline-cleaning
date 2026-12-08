@@ -48,6 +48,7 @@ const nextConfig: NextConfig = {
 
   async redirects() {
     return [
+      { source: "/admin/mensagens/:path*", destination: "/admin/chat-logs", permanent: false },
       {
         source: "/:path*",
         has: [{ type: "host", value: "www.chesquecleaning.com" }],        destination: "https://chesquecleaning.com/:path*",        permanent: true,

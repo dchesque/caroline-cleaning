@@ -30,7 +30,6 @@ import {
     EyeOff,
     Globe,
     Bell,
-    Mail,
     MessageSquare,
     Check,
     Camera,
@@ -459,27 +458,6 @@ export default function ContaPage() {
                                         </SelectContent>
                                     </Select>
                                 </div>
-
-                                <div className="space-y-3">
-                                    <div className="flex items-center gap-2">
-                                        <Settings className="h-5 w-5 text-brandy-rose-500" />
-                                        <Label className="text-base font-semibold">{accountT.preferences.theme}</Label>
-                                    </div>
-                                    <p className="text-sm text-muted-foreground">{accountT.preferences.themeDescription}</p>
-                                    <Select
-                                        value={profile.theme}
-                                        onValueChange={(v: any) => setProfile({ ...profile, theme: v })}
-                                    >
-                                        <SelectTrigger className={adminInputStyles}>
-                                            <SelectValue />
-                                        </SelectTrigger>
-                                        <SelectContent>
-                                            <SelectItem value="light">{accountT.preferences.themes.light}</SelectItem>
-                                            <SelectItem value="dark">{accountT.preferences.themes.dark}</SelectItem>
-                                            <SelectItem value="system">{accountT.preferences.themes.system}</SelectItem>
-                                        </SelectContent>
-                                    </Select>
-                                </div>
                             </div>
 
                             <Separator className="bg-[#F7F2ED]" />
@@ -492,26 +470,6 @@ export default function ContaPage() {
                                 <p className="text-sm text-muted-foreground">{accountT.preferences.notificationsDescription}</p>
 
                                 <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                                    <div className="flex items-center justify-between p-4 rounded-lg border border-[#F7F2ED] bg-[#FDF8F6]/10">
-                                        <div className="flex items-center gap-3">
-                                            <Mail className="h-5 w-5 text-gray-400" />
-                                            <span className="text-sm font-medium">{accountT.preferences.emailNotifications}</span>
-                                        </div>
-                                        <Switch
-                                            checked={profile.email_notifications}
-                                            onCheckedChange={(v) => setProfile({ ...profile, email_notifications: v })}
-                                        />
-                                    </div>
-                                    <div className="flex items-center justify-between p-4 rounded-lg border border-[#F7F2ED] bg-[#FDF8F6]/10">
-                                        <div className="flex items-center gap-3">
-                                            <Bell className="h-5 w-5 text-gray-400" />
-                                            <span className="text-sm font-medium">{accountT.preferences.pushNotifications}</span>
-                                        </div>
-                                        <Switch
-                                            checked={profile.push_notifications}
-                                            onCheckedChange={(v) => setProfile({ ...profile, push_notifications: v })}
-                                        />
-                                    </div>
                                     <div className="flex items-center justify-between p-4 rounded-lg border border-[#F7F2ED] bg-[#FDF8F6]/10">
                                         <div className="flex items-center gap-3">
                                             <MessageSquare className="h-5 w-5 text-gray-400" />

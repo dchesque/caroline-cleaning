@@ -1,7 +1,7 @@
 'use client'
 
 import { Clock, MapPin, User, DollarSign } from 'lucide-react'
-import { format } from 'date-fns'
+import { format, parseISO } from 'date-fns'
 import { formatCurrencyUSD, formatPhoneUS } from '@/lib/formatters'
 import { cn } from '@/lib/utils'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
@@ -167,7 +167,7 @@ export function AppointmentCard({ appointment, onClick, showTooltip = true, vari
                             {/* Horário */}
                             <div className="flex items-center gap-2 mb-2 text-xs">
                                 <Clock className="size-3.5 text-[#C48B7F]" />
-                                <span>{format(new Date(appointment.data), 'dd/MM/yyyy')} • {formatTime(appointment.horario_inicio)} - {getEndTime()}</span>
+                                <span>{format(parseISO(appointment.data), 'dd/MM/yyyy')} • {formatTime(appointment.horario_inicio)} - {getEndTime()}</span>
                             </div>
 
                             {/* Endereço */}

@@ -17,6 +17,9 @@ import { toast } from 'sonner'
 import { Loader2, Upload } from 'lucide-react'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
 import type { BeforeAfterItem } from '@/types/before-after'
+import { imageExtFromMime, pendingToRemove, removeStoredImage } from '@/lib/storage-upload'
+
+const BUCKET = 'before-after'
 
 const ALLOWED_TYPES = ['image/jpeg', 'image/png', 'image/webp']
 const MAX_SIZE = 5 * 1024 * 1024 // 5 MB
@@ -53,10 +56,17 @@ export function BeforeAfterModal({
 
     const inputAntesRef = useRef<HTMLInputElement>(null)
     const inputDepoisRef = useRef<HTMLInputElement>(null)
+    // files uploaded in this edit and not saved yet: removed on cancel, on a second pick, or when replaced
+    const pendingRef = useRef<{ antes: string; depois: string }>({ antes: '', depois: '' })
+    const savingRef = useRef(false) // a ref: the close check must not read stale state
+    const uploadingRef = useRef(0) // uploads in flight; save and upload never run together
+    const sessionRef = useRef(0) // changes on open/close: an upload that finishes in another session is discarded
 
     // Reset state on open/item change
     useEffect(() => {
         if (!open) return
+        sessionRef.current++
+        pendingRef.current = { antes: '', depois: '' }
         if (item) {
             setId(item.id)
             setTitulo(item.titulo)
@@ -95,22 +105,43 @@ export function BeforeAfterModal({
     }
 
     async function handleUpload(kind: 'antes' | 'depois', file: File) {
+        if (savingRef.current) return
         if (!validateFile(file)) return
 
-        const ext = file.name.split('.').pop() ?? 'jpg'
-        const path = `${id}/${kind === 'antes' ? 'antes' : 'depois'}.${ext}`
+        const ext = imageExtFromMime(file.type)
+        if (!ext) {
+            toast.error(ba.invalidFileType)
+            return
+        }
+        // unique name: the file the public site shows is never overwritten before Save
+        const path = `${id}/${kind}-${Date.now()}.${ext}`
 
+        const session = sessionRef.current
+        uploadingRef.current++
         kind === 'antes' ? setUploadingAntes(true) : setUploadingDepois(true)
         try {
             const { error: uploadError } = await supabase.storage
                 .from('before-after')
-                .upload(path, file, { upsert: true, contentType: file.type })
+                .upload(path, file, { upsert: false, contentType: file.type })
 
             if (uploadError) throw uploadError
 
             const {
                 data: { publicUrl },
             } = supabase.storage.from('before-after').getPublicUrl(path)
+
+            // the dialog closed while uploading: nobody will save this file
+            if (session !== sessionRef.current) {
+                await removeStoredImage(supabase, BUCKET, publicUrl)
+                return
+            }
+
+            // a second pick in the same edit: the first upload will never be saved
+            const previous = pendingRef.current[kind]
+            pendingRef.current[kind] = publicUrl
+            for (const url of pendingToRemove([previous], [publicUrl], savingRef.current)) {
+                await removeStoredImage(supabase, BUCKET, url)
+            }
 
             if (kind === 'antes') {
                 setImgAntes(publicUrl)
@@ -121,17 +152,20 @@ export function BeforeAfterModal({
             console.error('Upload error:', err)
             toast.error(ba.saveError)
         } finally {
+            uploadingRef.current--
             kind === 'antes' ? setUploadingAntes(false) : setUploadingDepois(false)
         }
     }
 
     async function handleSave() {
+        if (savingRef.current || uploadingRef.current > 0) return
         if (!titulo.trim() || !imgAntes || !imgDepois) {
             toast.error(ba.saveError)
             return
         }
 
         setSaving(true)
+        savingRef.current = true
         try {
             const payload = {
                 id,
@@ -147,6 +181,13 @@ export function BeforeAfterModal({
             const { error } = await supabase.from('before_after').upsert(payload)
             if (error) throw error
 
+            // saved: the files this record pointed to before are no longer used
+            const uploaded = pendingRef.current
+            pendingRef.current = { antes: '', depois: '' }
+            if (uploaded.antes && item?.imagem_antes !== imgAntes) await removeStoredImage(supabase, BUCKET, item?.imagem_antes)
+            if (uploaded.depois && item?.imagem_depois !== imgDepois) await removeStoredImage(supabase, BUCKET, item?.imagem_depois)
+
+            sessionRef.current++
             toast.success(ba.saveSuccess)
             onSaved()
             onOpenChange(false)
@@ -154,15 +195,28 @@ export function BeforeAfterModal({
             console.error('Save error:', err)
             toast.error(ba.saveError)
         } finally {
+            savingRef.current = false
             setSaving(false)
         }
+    }
+
+    // closing without saving: drop what was uploaded in this edit. While a save is in flight the dialog cannot close.
+    function handleOpenChange(next: boolean) {
+        if (!next) {
+            if (savingRef.current) return
+            sessionRef.current++
+            const { antes, depois } = pendingRef.current
+            pendingRef.current = { antes: '', depois: '' }
+            for (const url of pendingToRemove([antes, depois], [], false)) void removeStoredImage(supabase, BUCKET, url)
+        }
+        onOpenChange(next)
     }
 
     const inputClasses =
         'bg-white border-gray-200 shadow-sm focus:border-brandy-rose-400 focus:ring-brandy-rose-400'
 
     return (
-        <Dialog open={open} onOpenChange={onOpenChange}>
+        <Dialog open={open} onOpenChange={handleOpenChange}>
             <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
                 <DialogHeader>
                     <DialogTitle>
@@ -275,7 +329,7 @@ export function BeforeAfterModal({
                                 variant="outline"
                                 className="w-full gap-2 border-brandy-rose-200 hover:bg-brandy-rose-50 hover:text-brandy-rose-600"
                                 onClick={() => inputAntesRef.current?.click()}
-                                disabled={uploadingAntes}
+                                disabled={uploadingAntes || saving}
                             >
                                 {uploadingAntes ? (
                                     <Loader2 className="w-4 h-4 animate-spin" />
@@ -318,7 +372,7 @@ export function BeforeAfterModal({
                                 variant="outline"
                                 className="w-full gap-2 border-brandy-rose-200 hover:bg-brandy-rose-50 hover:text-brandy-rose-600"
                                 onClick={() => inputDepoisRef.current?.click()}
-                                disabled={uploadingDepois}
+                                disabled={uploadingDepois || saving}
                             >
                                 {uploadingDepois ? (
                                     <Loader2 className="w-4 h-4 animate-spin" />
@@ -334,14 +388,14 @@ export function BeforeAfterModal({
                 <DialogFooter>
                     <Button
                         variant="outline"
-                        onClick={() => onOpenChange(false)}
+                        onClick={() => handleOpenChange(false)}
                         disabled={saving}
                     >
                         {ba.cancelButton}
                     </Button>
                     <Button
                         onClick={handleSave}
-                        disabled={saving}
+                        disabled={saving || uploadingAntes || uploadingDepois}
                         className="bg-brandy-rose-500 hover:bg-brandy-rose-600"
                     >
                         {saving ? (

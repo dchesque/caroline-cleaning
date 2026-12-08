@@ -34,12 +34,21 @@ import {
     PieChart,
     Pie
 } from 'recharts'
-import { formatCurrency } from '@/lib/utils'
-import { format, subMonths, startOfMonth, endOfMonth, eachMonthOfInterval } from 'date-fns'
+import { formatCurrency, todayNY } from '@/lib/utils'
+import { getDateRange, type Period } from '@/lib/date-range'
+import { format, startOfMonth, endOfMonth, eachMonthOfInterval, parseISO } from 'date-fns'
 import { ptBR, enUS } from 'date-fns/locale'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
 
 const COLORS = ['#C17B7B', '#C48B7F', '#C4A35A', '#A18B72', '#8E8E8E', '#D9C5B2'];
+
+const PERIOD_MAP: Record<string, Period> = {
+    this_month: 'month',
+    last_month: 'last_month',
+    last_3_months: 'last_3_months',
+    last_6_months: 'last_6_months',
+    this_year: 'year',
+}
 
 export default function RelatoriosPage() {
     const { t, locale } = useAdminI18n()
@@ -68,54 +77,23 @@ export default function RelatoriosPage() {
 
     // Filter transactions by selected period
     const filteredTransactions = useMemo(() => {
-        const now = new Date()
-        let start: Date
+        const { start, end } = getDateRange(PERIOD_MAP[period] ?? 'year')
+        const today = todayNY()
 
-        switch (period) {
-            case 'this_month':
-                start = startOfMonth(now)
-                break
-            case 'last_month':
-                start = startOfMonth(subMonths(now, 1))
-                break
-            case 'last_3_months':
-                start = startOfMonth(subMonths(now, 3))
-                break
-            case 'last_6_months':
-                start = startOfMonth(subMonths(now, 6))
-                break
-            case 'this_year':
-                start = new Date(now.getFullYear(), 0, 1)
-                break
-            default:
-                start = new Date(now.getFullYear(), 0, 1)
-        }
-
-        return transactions.filter(t => {
-            const d = new Date(t.data)
-            return d >= start && d <= now
-        })
+        // `data` is a DATE column: compare the YYYY-MM-DD strings. Future-dated rows stay out, as before.
+        return transactions.filter(t => t.data >= start && t.data <= end && t.data <= today)
     }, [transactions, period])
 
     // Process data for charts - using filtered transactions for stats but full range for chart
     const chartData = useMemo(() => {
         if (!transactions.length) return []
 
-        const now = new Date()
-        let monthsBack: number
-
-        switch (period) {
-            case 'this_month': monthsBack = 0; break
-            case 'last_month': monthsBack = 1; break
-            case 'last_3_months': monthsBack = 3; break
-            case 'last_6_months': monthsBack = 6; break
-            case 'this_year': monthsBack = now.getMonth(); break
-            default: monthsBack = 11
-        }
-
+        // Same window as the totals: the selected range's months, up to today.
+        const { start, end } = getDateRange(PERIOD_MAP[period] ?? 'year')
+        const today = todayNY()
         const interval = eachMonthOfInterval({
-            start: subMonths(now, Math.max(monthsBack, 1)),
-            end: now
+            start: parseISO(start),
+            end: parseISO(end < today ? end : today)
         })
 
         return interval.map(month => {
@@ -123,7 +101,7 @@ export default function RelatoriosPage() {
             const mEnd = endOfMonth(month)
 
             const monthTrans = transactions.filter(t => {
-                const d = new Date(t.data)
+                const d = parseISO(t.data)
                 return d >= mStart && d <= mEnd
             })
 

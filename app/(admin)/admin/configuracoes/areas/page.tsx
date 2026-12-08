@@ -135,8 +135,8 @@ export default function AreasPage() {
         setEditingItem({
             id: '',
             nome: '',
-            cidade: 'Miami',
-            estado: 'FL',
+            cidade: '',
+            estado: 'NC',
             zip_codes: [],
             taxa_deslocamento: 0,
             tempo_deslocamento_minutos: 0,

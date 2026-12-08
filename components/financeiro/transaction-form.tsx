@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from 'react'
 import { createClient } from '@/lib/supabase/client'
+import { todayNY } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import {
@@ -48,7 +49,7 @@ export function TransactionForm({
         subcategoria: '',
         descricao: '',
         valor: '',
-        data: new Date().toISOString().split('T')[0],
+        data: todayNY(),
         forma_pagamento: '',
         status: 'pendente',
         cliente_id: 'null'
@@ -65,7 +66,7 @@ export function TransactionForm({
                 descricao: transaction.descricao || '',
                 valor: transaction.valor.toString(),
                 data: transaction.data,
-                forma_pagamento: transaction.forma_pagamento,
+                forma_pagamento: transaction.forma_pagamento || '',
                 status: transaction.status || 'pendente',
                 cliente_id: transaction.cliente_id || 'null'
             })
@@ -75,7 +76,7 @@ export function TransactionForm({
                 subcategoria: '',
                 descricao: '',
                 valor: '',
-                data: new Date().toISOString().split('T')[0],
+                data: todayNY(),
                 forma_pagamento: '',
                 status: type === 'receita' ? 'pendente' : 'pago',
                 cliente_id: 'null'
@@ -133,12 +134,12 @@ export function TransactionForm({
                 descricao: formData.descricao,
                 valor: valor,
                 data: formData.data,
-                forma_pagamento: formData.forma_pagamento,
+                forma_pagamento: formData.forma_pagamento || null,
                 status: formData.status,
             }
 
-            if (type === 'receita' && formData.cliente_id !== 'null') {
-                payload.cliente_id = formData.cliente_id
+            if (type === 'receita') {
+                payload.cliente_id = formData.cliente_id === 'null' ? null : formData.cliente_id
             }
 
             if (transaction) {
@@ -293,13 +294,14 @@ export function TransactionForm({
                         <div className="space-y-2">
                             <Label>{txT.payment}</Label>
                             <Select
-                                value={formData.forma_pagamento}
-                                onValueChange={(val) => setFormData({ ...formData, forma_pagamento: val })}
+                                value={formData.forma_pagamento || 'null'}
+                                onValueChange={(val) => setFormData({ ...formData, forma_pagamento: val === 'null' ? '' : val })}
                             >
                                 <SelectTrigger className="bg-white border-gray-200 shadow-sm">
                                     <SelectValue placeholder={txT.select} />
                                 </SelectTrigger>
                                 <SelectContent>
+                                    <SelectItem value="null">{txT.paymentNone}</SelectItem>
                                     {FORMAS_PAGAMENTO.map(forma => (
                                         <SelectItem key={forma.value} value={forma.value}>
                                             {forma.label}

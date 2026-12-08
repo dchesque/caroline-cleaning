@@ -15,6 +15,7 @@ export const translations = {
             myAccount: 'Minha Conta',
             admin: 'Admin',
             loading: 'Carregando...',
+            tryAgain: 'Tentar novamente',
             error: 'Ocorreu um erro',
             save: 'Salvar',
             cancel: 'Cancelar',
@@ -85,7 +86,6 @@ export const translations = {
             leads: 'Leads',
             contracts: 'Contratos',
             finance: 'Financeiro',
-            messages: 'Mensagens',
             chatLogs: 'Chat Logs',
             trackingEvents: 'Eventos de Rastreamento',
             team: 'Equipe',
@@ -100,6 +100,7 @@ export const translations = {
             settingsPricing: 'Precificação',
             settingsSystem: 'Sistema',
             settingsTracking: 'Trackeamento',
+            settingsWebhooks: 'Webhooks',
             account: 'Minha Conta',
             menu: 'Menu de Navegação',
             beforeAfter: 'Antes e Depois',
@@ -248,6 +249,9 @@ export const translations = {
                 addons: 'Adicionais',
                 notes: 'Observações',
             },
+            undoFailed: 'Falha ao desfazer o agendamento parcial; confira a agenda',
+            recurrenceVisitsDeferred: 'Agendamento salvo. As visitas recorrentes serão geradas pela rotina noturna.',
+            recurrenceExists: 'Este cliente já tem uma recorrência ativa. Agende como avulso ou altere a recorrência no cadastro do cliente.',
         },
         leads: {
             title: 'Central de Leads',
@@ -444,9 +448,14 @@ export const translations = {
                     phoneInvalid: 'Telefone inválido',
                     emailInvalid: 'Email inválido',
                     addressRequired: 'Endereço é obrigatório',
+                    recurrenceTimeInvalid: 'Informe o horário da recorrência',
+                    recurrenceValueInvalid: 'Informe o valor da recorrência (maior que zero)',
+                    recurrenceDaysInvalid: 'Escolha pelo menos um dia da semana para a recorrência',
                 },
                 success: 'Cliente cadastrado com sucesso!',
                 error: 'Erro ao salvar cliente',
+                recurrenceNotSaved: 'Cliente salvo, mas a recorrência não foi salva. Abra o cliente e configure a recorrência.',
+                visitsDeferred: 'Cliente salvo. Os agendamentos serão gerados pela rotina noturna.',
             }
         },
         team: {
@@ -782,14 +791,6 @@ export const translations = {
                 statusDeactivated: 'Serviço desativado'
             }
         },
-        messages: {
-            title: 'Mensagens',
-            subtitle: 'Histórico de conversas com a Carol (IA)',
-            searchPlaceholder: 'Buscar por nome ou telefone...',
-            noConversations: 'Nenhuma conversa encontrada',
-            visitor: 'Visitante',
-            msgs: 'msgs',
-        },
         analytics: {
             title: 'Analytics',
             subtitle: 'Visão geral do desempenho do seu negócio',
@@ -844,6 +845,10 @@ export const translations = {
                 trackingCard: {
                     title: 'Trackeamento',
                     description: 'Pixels, tags e scripts de rastreamento',
+                },
+                webhooksCard: {
+                    title: 'Webhooks',
+                    description: 'Documentação técnica e integração com n8n',
                 },
             },
 
@@ -1274,6 +1279,8 @@ export const translations = {
                     notifications: 'Notificações'
                 }
             },
+            loadError: 'Não foi possível carregar as configurações. Nada foi alterado.',
+            reloadSettings: 'Recarregar configurações',
         },
         account: {
             title: 'Minha Conta',
@@ -1535,6 +1542,7 @@ export const translations = {
             clientOptional: 'Cliente (Opcional)',
             selectClient: 'Selecione um cliente',
             noneWalkIn: 'Nenhum / Avulso',
+            paymentNone: 'Não informada',
             category: 'Categoria',
             select: 'Selecione',
             value: 'Valor ($)',
@@ -1659,6 +1667,7 @@ export const translations = {
             myAccount: 'My Account',
             admin: 'Admin',
             loading: 'Loading...',
+            tryAgain: 'Try again',
             error: 'An error occurred',
             save: 'Save',
             cancel: 'Cancel',
@@ -1729,7 +1738,6 @@ export const translations = {
             leads: 'Leads',
             contracts: 'Contracts',
             finance: 'Finance',
-            messages: 'Messages',
             chatLogs: 'Chat Logs',
             trackingEvents: 'Tracking Events',
             team: 'Team',
@@ -1893,6 +1901,9 @@ export const translations = {
                 addons: 'Add-ons',
                 notes: 'Notes',
             },
+            undoFailed: 'Could not undo the partial appointment; please check the agenda',
+            recurrenceVisitsDeferred: 'Appointment saved. The recurring visits will be generated by the nightly job.',
+            recurrenceExists: 'This client already has an active recurrence. Book it as one-time or change the recurrence in the client record.',
         },
         leads: {
             title: 'Leads Hub',
@@ -2089,9 +2100,14 @@ export const translations = {
                     phoneInvalid: 'Invalid phone',
                     emailInvalid: 'Invalid email',
                     addressRequired: 'Address is required',
+                    recurrenceTimeInvalid: 'Enter the recurrence time',
+                    recurrenceValueInvalid: 'Enter the recurrence value (greater than zero)',
+                    recurrenceDaysInvalid: 'Choose at least one weekday for the recurrence',
                 },
                 success: 'Client registered successfully!',
                 error: 'Error saving client',
+                recurrenceNotSaved: 'Client saved, but the recurrence was not. Open the client and set the recurrence there.',
+                visitsDeferred: 'Client saved. The visits will be generated by the nightly job.',
             }
         },
         team: {
@@ -2281,6 +2297,78 @@ export const translations = {
                 editAddon: 'Edit Add-on',
                 newAddon: 'New Add-on',
                 addonDescription: 'Configure additional service details',
+                addons: {
+                    title: 'Add-on Services',
+                    subtitle: 'Set up the extras (add-ons) available for booking',
+                    newAddon: 'New Add-on',
+                    errorLoading: 'Error loading add-ons',
+                    successCreate: 'Add-on created!',
+                    successUpdate: 'Add-on updated!',
+                    successDelete: 'Add-on deleted!',
+                    successStatusUpdate: 'Add-on status updated!',
+                    confirmDelete: 'Are you sure you want to delete',
+                    noDescription: 'No description set',
+                    billingTypes: {
+                        fixed: 'Fixed Price',
+                        perUnit: 'Per Unit',
+                        perHour: 'Per Hour',
+                        hourShort: 'hour',
+                        unitShort: 'unit'
+                    },
+                    fields: {
+                        name: 'Name',
+                        code: 'Code (Slug)',
+                        description: 'Description',
+                        price: 'Price ($)',
+                        billingType: 'Billing Type',
+                        unitName: 'Unit Name',
+                        additionalTime: 'Additional Time (minutes)',
+                        additionalTimeHelp: 'Extra time added to the total service duration',
+                        active: 'Active',
+                        activeHelp: 'Available for selection'
+                    },
+                    validation: {
+                        addonRequired: 'Code and Name are required',
+                        codeFormat: 'Code must contain only lowercase letters and underscore'
+                    }
+                },
+                pricing: {
+                    title: 'Pricing Setup',
+                    subtitle: 'Manage the price ranges shown on the website',
+                    howItWorks: {
+                        title: 'How it works:',
+                        description: 'The prices set here appear in the "Pricing" section of the landing page. The final price is always set in the chat, based on the size of the home.'
+                    },
+                    table: {
+                        title: 'Services and Prices',
+                        description: 'Click edit to change the values',
+                        order: 'Order',
+                        service: 'Service',
+                        minPrice: 'Min Price',
+                        maxPrice: 'Max Price',
+                        badge: 'Badge',
+                        active: 'Active'
+                    },
+                    fields: {
+                        serviceName: 'Service Name',
+                        description: 'Description',
+                        minPrice: 'Minimum Price ($)',
+                        maxPrice: 'Maximum Price ($)',
+                        badge: 'Badge (optional)',
+                        badgePlaceholder: 'E.g. Most Popular, Best Value',
+                        displayOrder: 'Display Order',
+                        internalNotes: 'Internal Notes',
+                        notesPlaceholder: 'Notes visible to admins only...',
+                        activeOnSite: 'Active on site'
+                    },
+                    messages: {
+                        errorLoading: 'Error loading prices',
+                        errorSaving: 'Error saving',
+                        successUpdate: 'Price updated successfully!',
+                        statusActivated: 'Service activated',
+                        statusDeactivated: 'Service deactivated'
+                    }
+                },
                 fields: {
                     code: 'Code',
                     codeHelp: 'Lowercase letters and underscore only',
@@ -2318,13 +2406,42 @@ export const translations = {
                 successStatusUpdate: 'Status updated!',
             }
         },
-        messages: {
-            title: 'Messages',
-            subtitle: 'History of conversations with Carol (AI)',
-            searchPlaceholder: 'Search by name or phone...',
-            noConversations: 'No conversations found',
-            visitor: 'Visitor',
-            msgs: 'msgs',
+        pricing: {
+            title: 'Pricing Setup',
+            subtitle: 'Manage the price ranges shown on the website',
+            howItWorks: {
+                title: 'How it works:',
+                description: 'The prices set here appear in the "Pricing" section of the landing page. The final price is always set in the chat, based on the size of the home.'
+            },
+            table: {
+                title: 'Services and Prices',
+                description: 'Click edit to change the values',
+                order: 'Order',
+                service: 'Service',
+                minPrice: 'Min Price',
+                maxPrice: 'Max Price',
+                badge: 'Badge',
+                active: 'Active'
+            },
+            fields: {
+                serviceName: 'Service Name',
+                description: 'Description',
+                minPrice: 'Minimum Price ($)',
+                maxPrice: 'Maximum Price ($)',
+                badge: 'Badge (optional)',
+                badgePlaceholder: 'E.g. Most Popular, Best Value',
+                displayOrder: 'Display Order',
+                internalNotes: 'Internal Notes',
+                notesPlaceholder: 'Notes visible to admins only...',
+                activeOnSite: 'Active on site'
+            },
+            messages: {
+                errorLoading: 'Error loading prices',
+                errorSaving: 'Error saving',
+                successUpdate: 'Price updated successfully!',
+                statusActivated: 'Service activated',
+                statusDeactivated: 'Service deactivated'
+            }
         },
         analytics: {
             title: 'Analytics',
@@ -2814,6 +2931,8 @@ export const translations = {
                     notifications: 'Notifications'
                 }
             },
+            loadError: 'Could not load the settings. Nothing was changed.',
+            reloadSettings: 'Reload settings',
         },
         account: {
             title: 'My Account',
@@ -3075,6 +3194,7 @@ export const translations = {
             clientOptional: 'Client (Optional)',
             selectClient: 'Select a client',
             noneWalkIn: 'None / Walk-in',
+            paymentNone: 'Not specified',
             category: 'Category',
             select: 'Select',
             value: 'Value ($)',
@@ -3190,3 +3310,8 @@ export const translations = {
 };
 
 export type TranslationKeys = typeof translations['pt-BR'];
+
+// A key in one language and not in the other fails type-check (assignment checks missing keys both ways).
+type WidenStrings<T> = T extends string ? string : { [K in keyof T]: WidenStrings<T[K]> };
+export const enHasEveryPtKey: WidenStrings<typeof translations['pt-BR']> = translations['en-US'];
+export const ptHasEveryEnKey: WidenStrings<typeof translations['en-US']> = translations['pt-BR'];

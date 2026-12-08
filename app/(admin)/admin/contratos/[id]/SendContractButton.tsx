@@ -13,7 +13,7 @@ export function SendContractButton({ contractId }: { contractId: string }) {
         setLoading(true)
         try {
             const result = await requestContractSignature(contractId)
-            if (result?.error) {
+            if (!result.success) {
                 toast.error(result.error)
             } else {
                 toast.success('Contrato enviado com sucesso por SMS!')

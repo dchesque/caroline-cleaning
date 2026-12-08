@@ -27,6 +27,10 @@ import {
     US_STATES
 } from '@/lib/formatters'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
+import { formatCurrencyInput } from '@/lib/formatters'
+import { HORARIOS } from '@/components/agenda/appointment-form/constants'
+import { recurrenceChange, recurrenceFormFromRow, recurrenceInputError, type RecurrenceForm } from '@/lib/recurrence-form'
+import { runRecurrencesNow } from '@/lib/actions/recurrences'
 
 interface EditClientModalProps {
     open: boolean
@@ -97,6 +101,10 @@ export function EditClientModal({ open, onOpenChange, clientId, onSuccess }: Edi
     const [servicosDisponiveis, setServicosDisponiveis] = useState<ServicoTipo[]>([])
     const [addonsDisponiveis, setAddonsDisponiveis] = useState<Addon[]>([])
     const [activeTab, setActiveTab] = useState('info')
+    // The active recurrence as loaded (newest, if there are several); null when the customer has none.
+    const [loadedRecurrence, setLoadedRecurrence] = useState<{ id: string; form: RecurrenceForm } | null>(null)
+    // The five recurrence fields as the form opened, recurrence or not: tells whether the admin touched them.
+    const [initialRecurrence, setInitialRecurrence] = useState<RecurrenceForm | null>(null)
 
     const [formData, setFormData] = useState({
         // Info
@@ -115,6 +123,8 @@ export function EditClientModal({ open, onOpenChange, clientId, onSuccess }: Edi
         square_feet: '',
         // Serviços
         frequencia: 'biweekly',
+        horario: '',
+        valor: '',
         diasServicos: [] as DiaServico[],
         addonsSelecionados: [] as string[],
         // Acesso
@@ -151,15 +161,30 @@ export function EditClientModal({ open, onOpenChange, clientId, onSuccess }: Edi
 
                 if (clientError) throw clientError
 
-                // 3. Load Recurrence
-                const { data: recurrence } = await supabase
+                // 3. Load Recurrence (the newest active one)
+                const { data: recurrences, error: recurrenceReadError } = await supabase
                     .from('recorrencias')
                     .select('*')
                     .eq('cliente_id', clientId)
                     .eq('ativo', true)
-                    .single()
+                    .order('created_at', { ascending: false })
+                    .limit(1)
+                if (recurrenceReadError) throw recurrenceReadError
+
+                const recurrence = recurrences?.[0]
+                const loaded = recurrence ? recurrenceFormFromRow(recurrence) : null
+                setLoadedRecurrence(recurrence && loaded ? { id: recurrence.id, form: loaded } : null)
 
                 if (client) {
+                    // With a recurrence these come from it, not from the customer row or defaults.
+                    const recurrenceFields: RecurrenceForm = loaded ?? {
+                        frequencia: client.frequencia || 'biweekly',
+                        horario: '',
+                        valor: '',
+                        diasServicos: client.tipo_servico_padrao ? [{ dia: client.dia_preferido || 'monday', servico: client.tipo_servico_padrao }] : [],
+                        addonsSelecionados: [],
+                    }
+                    setInitialRecurrence(recurrenceFields)
                     setFormData({
                         nome: client.nome || '',
                         telefone: client.telefone || '',
@@ -172,9 +197,7 @@ export function EditClientModal({ open, onOpenChange, clientId, onSuccess }: Edi
                         bedrooms: client.bedrooms?.toString() || '3',
                         bathrooms: client.bathrooms?.toString() || '2',
                         square_feet: client.square_feet?.toString() || '',
-                        frequencia: client.frequencia || 'biweekly',
-                        diasServicos: recurrence?.servicos_por_dia || (client.tipo_servico_padrao ? [{ dia: client.dia_preferido || 'monday', servico: client.tipo_servico_padrao }] : []),
-                        addonsSelecionados: recurrence?.addons_selecionados || [],
+                        ...recurrenceFields,
                         acesso_tipo: client.acesso_tipo || 'client_home',
                         acesso_codigo: client.acesso_codigo || '',
                         acesso_instrucoes: client.acesso_instrucoes || '',
@@ -264,9 +287,51 @@ export function EditClientModal({ open, onOpenChange, clientId, onSuccess }: Edi
             toast.error(clientsT.modal.validation.phoneInvalid)
             return
         }
+        // No recurrence and the recurrence fields left as they opened (a customer made by Carol or a lead form, whose
+        // frequency is not one-time): nothing to validate or write there, so the rest of the customer can be edited.
+        const untouched = !loadedRecurrence && !!initialRecurrence && recurrenceChange(initialRecurrence, formData) === null
+        if (!untouched) {
+            const inputError = recurrenceInputError(loadedRecurrence?.form ?? null, formData)
+            if (inputError) {
+                setActiveTab('service')
+                toast.error(inputError === 'days' ? clientsT.modal.validation.recurrenceDaysInvalid : inputError === 'time' ? clientsT.modal.validation.recurrenceTimeInvalid : clientsT.modal.validation.recurrenceValueInvalid)
+                return
+            }
+        }
+        // The recurrence write: only what changed; null means no write; one-time deactivates the stored row.
+        const change = untouched ? null : recurrenceChange(loadedRecurrence?.form ?? null, formData)
         setIsSaving(true)
         try {
-            const diasSelecionados = formData.diasServicos.map(ds => ds.dia)
+            // Read first: a failed read or a recurrence that changed since the modal opened stops everything, so no second active row is made.
+            const { data: current, error: currentError } = await supabase
+                .from('recorrencias')
+                .select('id')
+                .eq('cliente_id', clientId)
+                .eq('ativo', true)
+                .order('created_at', { ascending: false })
+                .limit(1)
+            if (currentError) throw currentError
+            if ((current?.[0]?.id ?? null) !== (loadedRecurrence?.id ?? null)) {
+                toast.error('A recorrência deste cliente mudou. Feche e abra o cliente de novo.')
+                return
+            }
+
+            // A new recurrence for a customer who had one before (switched to one-time earlier): the newest old row is
+            // turned back on instead of inserting, so it keeps its ultimo_agendamento and data_inicio and the visits it
+            // already generated are not created a second time beside them.
+            let inactiveId: string | null = null
+            if (change && !loadedRecurrence && formData.frequencia !== 'one_time') {
+                const { data: inactive, error: inactiveError } = await supabase
+                    .from('recorrencias')
+                    .select('id')
+                    .eq('cliente_id', clientId)
+                    .eq('ativo', false)
+                    .order('created_at', { ascending: false })
+                    .limit(1)
+                if (inactiveError) throw inactiveError
+                inactiveId = inactive?.[0]?.id ?? null
+            }
+
             const servicoPrincipal = formData.diasServicos[0]?.servico || 'regular'
             const diaPrincipal = formData.diasServicos[0]?.dia || 'monday'
 
@@ -301,43 +366,31 @@ export function EditClientModal({ open, onOpenChange, clientId, onSuccess }: Edi
 
             if (updateError) throw updateError
 
-            // 2. Update/Create Recurrence
-            if (formData.frequencia !== 'one_time') {
-                const { data: existingRecurrence } = await supabase
-                    .from('recorrencias')
-                    .select('id')
-                    .eq('cliente_id', clientId)
-                    .eq('ativo', true)
-                    .single()
-
-                const recurrenceData = {
-                    cliente_id: clientId,
-                    frequencia: formData.frequencia,
-                    dia_preferido: diaPrincipal,
-                    tipo_servico: servicoPrincipal,
-                    dias_semana: diasSelecionados,
-                    servicos_por_dia: formData.diasServicos,
-                    addons_selecionados: formData.addonsSelecionados,
-                    ativo: true,
-                    horario: '08:00:00', // Default value to satisfy not-null constraint
-                    valor: 0 // Default value to satisfy not-null constraint
+            // 2. Recurrence
+            if (change) {
+                // data_inicio belongs to a new row only: a row turned back on keeps its own.
+                const { data_inicio: _newRowOnly, ...reactivate } = change
+                // Switching to one-time turns off EVERY active row of the customer, not only the one loaded.
+                const { error: recurrenceError } = formData.frequencia === 'one_time'
+                    ? await supabase.from('recorrencias').update(change).eq('cliente_id', clientId).eq('ativo', true)
+                    : loadedRecurrence
+                        ? await supabase.from('recorrencias').update(change).eq('id', loadedRecurrence.id)
+                        : inactiveId
+                            ? await supabase.from('recorrencias').update(reactivate).eq('id', inactiveId)
+                            : await supabase.from('recorrencias').insert([{ cliente_id: clientId, ...change }])
+                if (recurrenceError) {
+                    // The customer is already saved: say so, refresh the page behind and keep the modal open to retry.
+                    console.error('Error saving recurrence:', recurrenceError)
+                    toast.error(clientsT.modal.recurrenceNotSaved)
+                    onSuccess?.()
+                    return
                 }
 
-                if (existingRecurrence) {
-                    const { error: recurrenceError } = await supabase
-                        .from('recorrencias')
-                        .update(recurrenceData)
-                        .eq('id', existingRecurrence.id)
-                    if (recurrenceError) throw recurrenceError
-                } else {
-                    const { error: recurrenceError } = await supabase
-                        .from('recorrencias')
-                        .insert([recurrenceData])
-                    if (recurrenceError) throw recurrenceError
+                if (formData.frequencia !== 'one_time') {
+                    // The customer and recurrence are saved: a failure here only delays the visits to the nightly job.
+                    const generated = await runRecurrencesNow()
+                    if ('error' in generated) toast.warning(clientsT.modal.visitsDeferred)
                 }
-                
-                // Gatilho para gerar agendamentos futuros imediatamente
-                fetch('/api/cron/recurrences').catch(console.error)
             }
 
             toast.success('Cliente atualizado com sucesso!')
@@ -528,6 +581,34 @@ export function EditClientModal({ open, onOpenChange, clientId, onSuccess }: Edi
                                         </SelectContent>
                                     </Select>
                                 </div>
+
+                                {formData.frequencia !== 'one_time' && (
+                                    <div className="grid grid-cols-2 gap-4">
+                                        <div className="space-y-2">
+                                            <Label>{t('agenda').form?.startTime} *</Label>
+                                            <Select value={formData.horario} onValueChange={v => handleChange('horario', v)}>
+                                                <SelectTrigger className="bg-white border-gray-200 shadow-sm"><SelectValue /></SelectTrigger>
+                                                <SelectContent>
+                                                    {(HORARIOS.includes(formData.horario) || !formData.horario ? HORARIOS : [formData.horario, ...HORARIOS]).map(h => (
+                                                        <SelectItem key={h} value={h}>{h}</SelectItem>
+                                                    ))}
+                                                </SelectContent>
+                                            </Select>
+                                        </div>
+                                        <div className="space-y-2">
+                                            <Label>{t('agenda').form?.baseValue} *</Label>
+                                            <div className="relative">
+                                                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground">$</span>
+                                                <Input
+                                                    value={formData.valor}
+                                                    onChange={e => handleChange('valor', formatCurrencyInput(e.target.value))}
+                                                    placeholder="0.00"
+                                                    className="pl-7 bg-white border-gray-200 shadow-sm"
+                                                />
+                                            </div>
+                                        </div>
+                                    </div>
+                                )}
 
                                 <div className="space-y-2">
                                     <div className="flex items-center justify-between">

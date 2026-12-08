@@ -35,8 +35,9 @@ import {
     Trash2,
     Edit
 } from 'lucide-react'
-import { format, startOfMonth, endOfMonth } from 'date-fns'
+import { format, startOfMonth, endOfMonth, parseISO } from 'date-fns'
 import { toast } from 'sonner'
+import { todayNY } from '@/lib/utils'
 import { TransactionForm } from '@/components/financeiro/transaction-form'
 
 const STATUS_COLORS: Record<string, string> = {
@@ -97,7 +98,7 @@ export function TabFinanceiro({ clientId }: TabFinanceiroProps) {
 
         // Se for pago, define a data de pagamento
         if (newStatus === 'pago') {
-            updates.data_pagamento = format(new Date(), 'yyyy-MM-dd')
+            updates.data_pagamento = todayNY()
         }
         // Se for revertido de pago para outra coisa, limpa a data
         else {
@@ -204,7 +205,7 @@ export function TabFinanceiro({ clientId }: TabFinanceiroProps) {
                             {lastPayment ? `$${Number(lastPayment.valor).toFixed(0)}` : '-'}
                         </p>
                         <p className="text-xs text-muted-foreground">
-                            {lastPayment ? format(new Date(lastPayment.data), 'dd/MM/yyyy') : '-'}
+                            {lastPayment ? format(parseISO(lastPayment.data), 'dd/MM/yyyy') : '-'}
                         </p>
                     </CardContent>
                 </Card>
@@ -235,7 +236,7 @@ export function TabFinanceiro({ clientId }: TabFinanceiroProps) {
                             <TableBody>
                                 {pendingTransactions.map((t) => (
                                     <TableRow key={t.id}>
-                                        <TableCell>{format(new Date(t.data), 'dd/MM/yyyy')}</TableCell>
+                                        <TableCell>{format(parseISO(t.data), 'dd/MM/yyyy')}</TableCell>
                                         <TableCell>{t.descricao || t.categoria || 'Serviço'}</TableCell>
                                         <TableCell className="font-bold">${Number(t.valor).toFixed(2)}</TableCell>
                                         <TableCell>
@@ -307,7 +308,7 @@ export function TabFinanceiro({ clientId }: TabFinanceiroProps) {
                                 <TableBody>
                                     {transactions.map((t) => (
                                         <TableRow key={t.id}>
-                                            <TableCell>{format(new Date(t.data), 'dd/MM/yyyy')}</TableCell>
+                                            <TableCell>{format(parseISO(t.data), 'dd/MM/yyyy')}</TableCell>
                                             <TableCell>{t.descricao || t.categoria || '-'}</TableCell>
                                             <TableCell>
                                                 <Badge variant="outline" className="capitalize">

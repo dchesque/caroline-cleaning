@@ -44,7 +44,7 @@ import {
     AlertCircle,
     Ban
 } from 'lucide-react'
-import { format, startOfMonth, endOfMonth } from 'date-fns'
+import { format, startOfMonth, endOfMonth, parseISO } from 'date-fns'
 import { ptBR } from 'date-fns/locale'
 import { toast } from 'sonner'
 import { AppointmentModal } from '@/components/agenda/appointment-modal'
@@ -83,6 +83,12 @@ interface TabAgendamentosProps {
     clientName?: string
 }
 
+// valor_final is a generated column; fall back to the form's formula for rows that lack it
+const finalValue = (a: any): number =>
+    a.valor_final != null
+        ? Number(a.valor_final)
+        : ((Number(a.valor) || 0) + (Number(a.valor_addons) || 0)) * (1 - (Number(a.desconto_percentual) || 0) / 100)
+
 export function TabAgendamentos({ clientId, clientName }: TabAgendamentosProps) {
     const [appointments, setAppointments] = useState<any[]>([])
     const [isLoading, setIsLoading] = useState(true)
@@ -112,10 +118,10 @@ export function TabAgendamentos({ clientId, clientName }: TabAgendamentosProps) 
     const monthScheduled = monthAppointments.filter(a => ['agendado', 'confirmado'].includes(a.status))
 
     // Financeiro
-    const totalRevenue = completedAppointments.reduce((acc, a) => acc + (Number(a.valor) || 0), 0)
-    const monthRevenue = monthCompleted.reduce((acc, a) => acc + (Number(a.valor) || 0), 0)
-    const pendingRevenue = pendingAppointments.reduce((acc, a) => acc + (Number(a.valor) || 0), 0)
-    const monthPendingRevenue = monthScheduled.reduce((acc, a) => acc + (Number(a.valor) || 0), 0)
+    const totalRevenue = completedAppointments.reduce((acc, a) => acc + finalValue(a), 0)
+    const monthRevenue = monthCompleted.reduce((acc, a) => acc + finalValue(a), 0)
+    const pendingRevenue = pendingAppointments.reduce((acc, a) => acc + finalValue(a), 0)
+    const monthPendingRevenue = monthScheduled.reduce((acc, a) => acc + finalValue(a), 0)
 
     // Taxa de cancelamento
     const cancelRate = totalAppointments > 0
@@ -214,8 +220,8 @@ export function TabAgendamentos({ clientId, clientName }: TabAgendamentosProps) 
             agendamento_id: appointment.id,
             tipo: 'receita',
             categoria: 'servico',
-            descricao: `${TIPO_LABELS[appointment.tipo] || appointment.tipo} - ${format(new Date(appointment.data), 'dd/MM/yyyy')}`,
-            valor: appointment.valor || 0,
+            descricao: `${TIPO_LABELS[appointment.tipo] || appointment.tipo} - ${format(parseISO(appointment.data), 'dd/MM/yyyy')}`,
+            valor: finalValue(appointment),
             data: appointment.data,
             status: 'pendente'
         }])
@@ -367,7 +373,7 @@ export function TabAgendamentos({ clientId, clientName }: TabAgendamentosProps) 
                                     {upcoming.map((app) => (
                                         <TableRow key={app.id}>
                                             <TableCell className="font-medium">
-                                                {format(new Date(app.data), "dd/MM/yyyy")}
+                                                {format(parseISO(app.data), "dd/MM/yyyy")}
                                             </TableCell>
                                             <TableCell>
                                                 {app.horario_inicio?.slice(0, 5)} - {calcEndTime(app.horario_inicio, app.duracao_minutos || 180)}
@@ -376,7 +382,7 @@ export function TabAgendamentos({ clientId, clientName }: TabAgendamentosProps) 
                                                 {TIPO_LABELS[app.tipo] || app.tipo}
                                             </TableCell>
                                             <TableCell>
-                                                {app.valor ? `$${Number(app.valor).toFixed(2)}` : '-'}
+                                                {finalValue(app) ? `$${finalValue(app).toFixed(2)}` : '-'}
                                             </TableCell>
                                             <TableCell>
                                                 <Badge className={STATUS_COLORS[app.status]}>
@@ -451,10 +457,10 @@ export function TabAgendamentos({ clientId, clientName }: TabAgendamentosProps) 
                                 <TableBody>
                                     {history.slice(0, 10).map((app) => (
                                         <TableRow key={app.id}>
-                                            <TableCell>{format(new Date(app.data), "dd/MM/yyyy")}</TableCell>
+                                            <TableCell>{format(parseISO(app.data), "dd/MM/yyyy")}</TableCell>
                                             <TableCell>{TIPO_LABELS[app.tipo] || app.tipo}</TableCell>
                                             <TableCell>
-                                                {app.valor ? `$${Number(app.valor).toFixed(2)}` : '-'}
+                                                {finalValue(app) ? `$${finalValue(app).toFixed(2)}` : '-'}
                                             </TableCell>
                                             <TableCell>
                                                 <Badge variant="outline" className="capitalize">

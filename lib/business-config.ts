@@ -558,24 +558,35 @@ const CONFIG_METADATA: Record<string, { grupo: string; categoria: string }> = {
 
 const REVERSE_KEY_MAP: Record<string, string> = Object.entries(KEY_MAP).reduce((acc, [k, v]) => ({ ...acc, [v]: k }), {});
 
-function parseValue(value: any): any {
-    if (typeof value === 'string') {
-        if (value.startsWith('"') && value.endsWith('"')) {
-            return value.slice(1, -1);
-        }
-        if (value === 'true') return true;
-        if (value === 'false') return false;
-        if (!isNaN(Number(value)) && value.trim() !== '') return Number(value);
+// A row stored under an app-key name that is saved under another chave (e.g. 'booking_buffer_minutes', whose
+// real row is 'buffer_deslocamento') is an orphan: read as that key it would override the real row by row order.
+const isOrphanRow = (chave: string) => !!KEY_MAP[chave] && KEY_MAP[chave] !== chave;
+
+/** Converts a stored value to the type of its default; anything else comes back as it came. */
+export function parseValue(value: unknown, defaultValue: unknown): unknown {
+    if (typeof value !== 'string') return value;
+    const text = value.length > 1 && value.startsWith('"') && value.endsWith('"') ? value.slice(1, -1) : value;
+    if (typeof defaultValue === 'number') {
+        return text.trim() !== '' && !isNaN(Number(text)) ? Number(text) : text;
     }
-    return value;
+    if (typeof defaultValue === 'boolean') {
+        if (text === 'true') return true;
+        if (text === 'false') return false;
+        return text;
+    }
+    if (defaultValue !== null && typeof defaultValue === 'object') {
+        try { return JSON.parse(value); } catch { return text; }
+    }
+    return text;
 }
 
 export function mapDbToSettings(rows: any[]): BusinessSettings {
     const settings: any = { ...DEFAULT_SETTINGS };
 
     rows.forEach(row => {
+        if (isOrphanRow(row.chave)) return;
         const key = REVERSE_KEY_MAP[row.chave] || row.chave;
-        const parsedValue = parseValue(row.valor);
+        const parsedValue = parseValue(row.valor, (DEFAULT_SETTINGS as any)[key]);
         settings[key] = parsedValue;
 
         // Ensure compatibility between ai_name and chat_bot_name
@@ -603,26 +614,24 @@ export async function getBusinessSettingsClient(): Promise<BusinessSettings> {
     }
 }
 
+/** Throws when the read fails, so callers never mistake a failure for "no settings". */
 export async function getBusinessSettingsByGrupo(grupo: string): Promise<Partial<BusinessSettings>> {
-    try {
-        const supabase = createClient();
-        const { data } = await supabase
-            .from('configuracoes')
-            .select('chave, valor')
-            .eq('grupo', grupo);
+    const supabase = createClient();
+    const { data, error } = await supabase
+        .from('configuracoes')
+        .select('chave, valor')
+        .eq('grupo', grupo);
 
-        if (!data) return {};
+    if (error) throw error;
+    if (!data) return {};
 
-        const settings: any = {};
-        data.forEach(row => {
-            const key = REVERSE_KEY_MAP[row.chave] || row.chave;
-            settings[key] = parseValue(row.valor);
-        });
-        return settings;
-    } catch (error) {
-        console.error(`Error fetching settings for group ${grupo}:`, error);
-        return {};
-    }
+    const settings: any = {};
+    data.forEach(row => {
+        if (isOrphanRow(row.chave)) return;
+        const key = REVERSE_KEY_MAP[row.chave] || row.chave;
+        settings[key] = parseValue(row.valor, (DEFAULT_SETTINGS as any)[key]);
+    });
+    return settings;
 }
 
 export async function saveBusinessSettings(settings: Partial<BusinessSettings>, grupoInput?: string) {

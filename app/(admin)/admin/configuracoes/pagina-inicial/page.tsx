@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { useRouter } from 'next/navigation'
 import { createClient } from '@/lib/supabase/client'
 import { Button } from '@/components/ui/button'
@@ -37,26 +37,38 @@ import {
     DollarSign
 } from 'lucide-react'
 import { toast } from 'sonner'
+import { SettingsLoadError } from '@/components/admin/settings-load-error'
 import { cn } from '@/lib/utils'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
 import { getBusinessSettingsByGrupo, saveBusinessSettings, DEFAULT_SETTINGS } from '@/lib/business-config'
 import { revalidateLandingPage } from '@/lib/actions/revalidate'
+import { imageExtFromMime, pendingToRemove, removeStoredImage } from '@/lib/storage-upload'
+
+const BUCKET = 'company-assets'
+const IMAGE_FIELDS = ['about_image'] as const
 
 export default function PaginaInicialConfigPage() {
     const { t } = useAdminI18n()
     const settingsT = t('settings')
     const router = useRouter()
-    const [isLoading, setIsLoading] = useState(false)
+    const [isLoading, setIsLoading] = useState(true)
+    const [loadFailed, setLoadFailed] = useState(false)
     const [isSaving, setIsSaving] = useState(false)
     const [isUploading, setIsUploading] = useState<string | null>(null)
     const [config, setConfig] = useState<any>(DEFAULT_SETTINGS)
 
     const supabase = createClient()
+    // image URLs stored in the database, and files uploaded in this edit that are not saved yet
+    const savedImagesRef = useRef<Record<string, string>>({})
+    const pendingImagesRef = useRef<Record<string, string>>({})
+    const savingRef = useRef(false) // a save in flight is about to reference the pending files
+    const uploadingRef = useRef(false) // save and upload never run together (refs: the handlers must not read stale state)
+    const mountedRef = useRef(true)
     const inputClasses = "bg-white border-gray-200 shadow-sm focus:border-brandy-rose-400 focus:ring-brandy-rose-400"
 
-    useEffect(() => {
-        const loadConfig = async () => {
-            setIsLoading(true)
+    const loadConfig = useCallback(async () => {
+        setIsLoading(true)
+        try {
             // Fetch both 'pagina_inicial' and 'empresa' groups because 
             // the about section and some global settings might be in 'empresa'
             const [lpData, empresaData] = await Promise.all([
@@ -70,21 +82,57 @@ export default function PaginaInicialConfigPage() {
                 ...empresaData, 
                 ...lpData 
             }))
+            const stored: any = { ...empresaData, ...lpData }
+            for (const field of IMAGE_FIELDS) savedImagesRef.current[field] = stored[field] ?? ''
+            setLoadFailed(false)
+        } catch (error) {
+            console.error('Error loading settings:', error)
+            setLoadFailed(true)
+            toast.error(settingsT.loadError)
+        } finally {
             setIsLoading(false)
         }
+    }, [])
+
+    useEffect(() => {
         loadConfig()
+    }, [loadConfig])
+
+    // leaving the page without saving: drop the files uploaded in this edit
+    // (a save still in flight keeps its files; if that save fails they stay as harmless orphans)
+    useEffect(() => {
+        mountedRef.current = true
+        return () => {
+            mountedRef.current = false
+            for (const url of pendingToRemove(Object.values(pendingImagesRef.current), [], savingRef.current)) void removeStoredImage(supabase, BUCKET, url)
+        }
     }, [])
 
     const handleSave = async () => {
+        if (savingRef.current || uploadingRef.current) return
         setIsSaving(true)
+        savingRef.current = true
         try {
-            await saveBusinessSettings(config, 'pagina_inicial')
+            // fields with no input on this screen keep their stored values: leave them out of what is saved
+            const { ai_avatar, testimonials_subtitle, chat_position, hero_image, services_cta_text, ...toSave } = config
+            await saveBusinessSettings(toSave, 'pagina_inicial')
+            // saved: previous files (and uploads that were replaced) are no longer used
+            const previous = { ...savedImagesRef.current }
+            const pending = { ...pendingImagesRef.current }
+            pendingImagesRef.current = {}
+            for (const field of IMAGE_FIELDS) {
+                const current = config[field] ?? ''
+                savedImagesRef.current[field] = current
+                if (previous[field] && previous[field] !== current) await removeStoredImage(supabase, BUCKET, previous[field])
+                if (pending[field] && pending[field] !== current) await removeStoredImage(supabase, BUCKET, pending[field])
+            }
             await revalidateLandingPage()
             toast.success(settingsT.saved)
         } catch (error) {
             console.error('Error saving landing config:', error)
             toast.error(settingsT.error)
         } finally {
+            savingRef.current = false
             setIsSaving(false)
         }
     }
@@ -92,29 +140,52 @@ export default function PaginaInicialConfigPage() {
     const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>, field: string) => {
         const file = e.target.files?.[0]
         if (!file) return
+        if (savingRef.current || uploadingRef.current) {
+            e.target.value = ''
+            return
+        }
 
+        const fileExt = imageExtFromMime(file.type)
+        if (!fileExt) {
+            toast.error('Error uploading image')
+            e.target.value = ''
+            return
+        }
+
+        uploadingRef.current = true
         setIsUploading(field)
         try {
-            const fileExt = file.name.split('.').pop()
-            const fileName = `${field}-${Math.random()}.${fileExt}`
-            const filePath = `landing/${fileName}`
+            const filePath = `landing/${field}-${Date.now()}.${fileExt}`
 
             const { error: uploadError } = await supabase.storage
-                .from('company-assets')
-                .upload(filePath, file)
+                .from(BUCKET)
+                .upload(filePath, file, { upsert: false, contentType: file.type })
 
             if (uploadError) throw uploadError
 
             const { data: { publicUrl } } = supabase.storage
-                .from('company-assets')
+                .from(BUCKET)
                 .getPublicUrl(filePath)
 
+            // the page was left while uploading: nobody will save this file
+            if (!mountedRef.current) {
+                await removeStoredImage(supabase, BUCKET, publicUrl)
+                return
+            }
+
+            // a second pick in the same edit: the first upload will never be saved
+            const previous = pendingImagesRef.current[field]
+            pendingImagesRef.current[field] = publicUrl
+            for (const url of pendingToRemove([previous], [publicUrl], savingRef.current)) {
+                await removeStoredImage(supabase, BUCKET, url)
+            }
             setConfig((prev: any) => ({ ...prev, [field]: publicUrl }))
             toast.success('Image uploaded successfully')
         } catch (error) {
             console.error(`Error uploading ${field}:`, error)
             toast.error('Error uploading image')
         } finally {
+            uploadingRef.current = false
             setIsUploading(null)
         }
     }
@@ -125,6 +196,10 @@ export default function PaginaInicialConfigPage() {
                 <Loader2 className="w-8 h-8 animate-spin text-brandy-rose-500" />
             </div>
         )
+    }
+
+    if (loadFailed) {
+        return <SettingsLoadError message={settingsT.loadError} retryLabel={settingsT.reloadSettings} onRetry={loadConfig} />
     }
 
     return (
@@ -152,7 +227,7 @@ export default function PaginaInicialConfigPage() {
                             {settingsT.landing.preview}
                         </a>
                     </Button>
-                    <Button onClick={handleSave} disabled={isSaving} className="gap-2 bg-brandy-rose-500 hover:bg-brandy-rose-600">
+                    <Button onClick={handleSave} disabled={isSaving || isUploading !== null} className="gap-2 bg-brandy-rose-500 hover:bg-brandy-rose-600">
                         {isSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
                         {settingsT.saveChanges}
                     </Button>
@@ -262,14 +337,6 @@ export default function PaginaInicialConfigPage() {
                                         <Input
                                             value={config.hero_cta_text}
                                             onChange={(e) => setConfig({ ...config, hero_cta_text: e.target.value })}
-                                            className={inputClasses}
-                                        />
-                                    </div>
-                                    <div className="space-y-2">
-                                        <Label>Secondary CTA Text</Label>
-                                        <Input
-                                            value={config.hero_cta_secondary}
-                                            onChange={(e) => setConfig({ ...config, hero_cta_secondary: e.target.value })}
                                             className={inputClasses}
                                         />
                                     </div>
@@ -649,14 +716,6 @@ export default function PaginaInicialConfigPage() {
                                             className={inputClasses}
                                         />
                                     </div>
-                                    <div className="space-y-2">
-                                        <Label>Section Subtitle</Label>
-                                        <Input
-                                            value={config.testimonials_subtitle}
-                                            onChange={(e) => setConfig({ ...config, testimonials_subtitle: e.target.value })}
-                                            className={inputClasses}
-                                        />
-                                    </div>
                                 </div>
                             </div>
                         </AccordionContent>
@@ -822,6 +881,7 @@ export default function PaginaInicialConfigPage() {
                                                             type="file"
                                                             accept="image/*"
                                                             className="hidden"
+                                                            disabled={isSaving || isUploading !== null}
                                                             onChange={(e) => handleFileUpload(e, 'about_image')}
                                                         />
                                                     </label>
@@ -988,14 +1048,6 @@ export default function PaginaInicialConfigPage() {
                                             className={inputClasses}
                                         />
                                     </div>
-                                    <div className="space-y-2">
-                                        <Label>Avatar URL</Label>
-                                        <Input
-                                            value={config.ai_avatar}
-                                            onChange={(e) => setConfig({ ...config, ai_avatar: e.target.value })}
-                                            className={inputClasses}
-                                        />
-                                    </div>
                                 </div>
                                 <div className="space-y-2">
                                     <Label>Greeting Message</Label>
@@ -1059,7 +1111,7 @@ export default function PaginaInicialConfigPage() {
             <div className="fixed bottom-4 right-4 sm:hidden">
                 <Button
                     onClick={handleSave}
-                    disabled={isSaving}
+                    disabled={isSaving || isUploading !== null}
                     size="lg"
                     className="gap-2 bg-brandy-rose-500 hover:bg-brandy-rose-600 shadow-lg"
                 >
