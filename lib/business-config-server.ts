@@ -15,11 +15,14 @@ export interface PublicServiceArea { nome: string; cidade: string; estado: strin
 // revalidateLandingPage() drops every entry below; admin screens call it after each save.
 const PUBLIC_CACHE = { revalidate: 300, tags: ['public-config'] }
 
+// Second barrier after the anon RLS whitelist (same rule as migration 32): these settings go to the browser
+const SECRET_KEY = /access_token|secret|api_key|private/i
+
 // Inside the cache a failed read throws, so "empty" is never stored for 5 minutes.
 const cachedSettings = unstable_cache(async (): Promise<BusinessSettings> => {
     const { data, error } = await createStaticClient().from('configuracoes').select('chave, valor')
     if (error) throw error
-    return mapDbToSettings(data ?? [])
+    return mapDbToSettings((data ?? []).filter((row) => !SECRET_KEY.test(row.chave)))
 }, ['public-settings'], PUBLIC_CACHE)
 
 const cachedBeforeAfter = unstable_cache(async (): Promise<BeforeAfterItem[]> => {
