@@ -1,3 +1,5 @@
+import type { Metadata } from 'next'
+
 import { ChatWidget } from '@/components/chat/chat-widget'
 import { AnnouncementBar } from '@/components/landing/announcement-bar'
 import { Header } from '@/components/landing/header'
@@ -5,7 +7,25 @@ import { TrackingProvider } from '@/components/tracking/tracking-provider'
 
 import { getBusinessSettingsServer } from '@/lib/business-config-server'
 import { BusinessSettingsProvider } from '@/lib/context/business-settings-context'
+import { getSiteUrl } from '@/lib/site-url'
 import type { TrackingConfig } from '@/lib/tracking/types'
+
+// Cookie-less settings read only, so /privacy and /terms stay static.
+export async function generateMetadata(): Promise<Metadata> {
+    const s = await getBusinessSettingsServer()
+    const base = getSiteUrl()
+    const title = s.seo_title || undefined
+    const description = s.seo_description || undefined
+    const image = s.seo_og_image || s.business_logo || undefined
+    return {
+        metadataBase: new URL(base),
+        title,
+        description,
+        alternates: { canonical: './' },
+        openGraph: { title, description, url: base, images: image ? [image] : undefined },
+        twitter: { card: 'summary_large_image', title, description, images: image ? [image] : undefined },
+    }
+}
 
 export default async function PublicLayout({
     children,
