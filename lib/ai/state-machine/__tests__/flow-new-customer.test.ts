@@ -262,6 +262,20 @@ describe('new customer books a visit', () => {
     expect(services.createAppointment).toHaveBeenCalledWith(expect.objectContaining({ client_ip: '203.0.113.7' }))
   })
 
+  it('a name the customer did not type is not stored: the name is asked again', async () => {
+    const { llm, say, context } = setup() // this model answers "John Smith" to anything
+    await say('hi')
+    await say('704-555-1234')
+    await say('yes')
+    expect(await say('why do you need it?')).toBe(REPLIES.ask_name({}))
+    expect(context()).toMatchObject({ state: 'NEW_CUSTOMER_NAME', cliente_nome: null })
+
+    // Case and accents aside, the typed name is the model's
+    ;(llm.extract as jest.Mock).mockResolvedValueOnce({ name: 'Jose Garcia' })
+    expect(await say('it is josé GARCÍA')).toBe(REPLIES.explain_first_visit({ name: 'Jose Garcia' }))
+    expect(context().cliente_nome).toBe('Jose Garcia')
+  })
+
   it('a wrong phone is asked again', async () => {
     const { say, context } = setup()
     await say('hi')

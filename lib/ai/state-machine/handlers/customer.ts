@@ -15,7 +15,10 @@ import { getServiceAreaCities } from '../../coverage'
  */
 export const handleNewCustomerName: StateHandler = async (message, context, _services, llm) => {
   const extracted = await llm.extract('name', message)
-  const name = extracted?.name ?? null
+  // Only a name the customer typed (case and accents aside): one the model made up is asked for again
+  const fold = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
+  const typed = fold(message)
+  const name = extracted?.name && fold(extracted.name).split(/\s+/).every(word => typed.includes(word)) ? extracted.name : null
 
   if (!name || name.length < 2) {
     const retries = (context.retry_count || 0) + 1
