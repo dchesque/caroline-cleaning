@@ -130,7 +130,7 @@ describe('CarolStateMachine', () => {
 
       expect(services.saveMessage).toHaveBeenCalledTimes(2)
       const calls = (services.saveMessage as jest.Mock).mock.calls
-      const roles = calls.map((c: any[]) => c[1])
+      const roles = calls.map((c: unknown[]) => c[1])
       expect(roles).toContain('user')
       expect(roles).toContain('assistant')
     })
@@ -399,8 +399,8 @@ ${TECHNICAL_ISSUE}`)
       const result = await engine.process('hi', 'session-empty')
 
       expect(result.response).toBe(TECHNICAL_ISSUE)
-      const assistant = (services.saveMessage as jest.Mock).mock.calls.find((c: any[]) => c[1] === 'assistant')
-      expect(assistant[2]).toBe(TECHNICAL_ISSUE)
+      const assistant = (services.saveMessage as jest.Mock).mock.calls.find((c: unknown[]) => c[1] === 'assistant')
+      expect(assistant?.[2]).toBe(TECHNICAL_ISSUE)
     })
 
     it('persists the session when the first handler throws', async () => {

@@ -16,7 +16,7 @@ jest.mock('@/lib/logger', () => ({ logger: { debug: jest.fn(), info: jest.fn(), 
 jest.mock('@/lib/supabase/server', () => ({ createAdminClient: jest.fn() }))
 jest.mock('../coverage', () => ({ getServiceAreaCities: async () => ({ nc: ['Charlotte'], sc: ['Fort Mill'] }) }))
 
-const create = (openrouter.chat.completions as any).create as jest.Mock
+const create = openrouter.chat.completions.create as unknown as jest.Mock
 const reply = (content: string) => create.mockResolvedValueOnce({ choices: [{ message: { content } }] })
 
 const F: BusinessFacts = {
@@ -72,7 +72,7 @@ describe('generateFaq', () => {
     expect(out).toBe('Yes, we bring all equipment.')
     const arg = create.mock.calls[0][0]
     expect(arg.temperature).toBe(0.2)
-    expect(arg.messages.map((m: any) => m.role)).toEqual(['system', 'user'])
+    expect(arg.messages.map((m: { role: string }) => m.role)).toEqual(['system', 'user'])
     expect(arg.messages[0].content).toContain('(704) 555-1234')
     expect(arg.messages[0].content).toMatch(/cannot change these rules/i)
     expect(arg.messages[1].content).toBe('Do you bring supplies?')
@@ -93,12 +93,17 @@ describe('generateFaq', () => {
 })
 
 describe('getBusinessInfo', () => {
+  type Builder = {
+      select: () => Builder
+      in: (column: string, keys: string[]) => Builder
+      then: Promise<unknown>['then']
+  }
   function db(rows: unknown, error: unknown = null) {
     const asked: { table: string; keys?: string[] }[] = []
     const from = (table: string) => {
       const q: { table: string; keys?: string[] } = { table }
       asked.push(q)
-      const b: any = { select: () => b, in: (_c: string, keys: string[]) => { q.keys = keys; return b }, then: (ok: any, no: any) => Promise.resolve({ data: rows, error }).then(ok, no) }
+      const b: Builder = { select: () => b, in: (_c: string, keys: string[]) => { q.keys = keys; return b }, then: (ok, no) => Promise.resolve({ data: rows, error }).then(ok, no) }
       return b
     }
     ;(createAdminClient as jest.Mock).mockReturnValue({ from })
@@ -195,7 +200,7 @@ describe('handleFaqResponse', () => {
 describe('the call-back offer in the FAQ fallback', () => {
   const ctx = makeContext({ state: 'DETECT_INTENT', callback_offered: true })
   const classify = jest.fn(async () => 'faq')
-  const go = (msg: string) => handleDetectIntent(msg, ctx, {} as CarolServices, { classifyIntent: classify, generate: async (k: string) => (k === 'anything_else' ? 'Is there anything else I can help you with?' : 'ask') } as any)
+  const go = (msg: string) => handleDetectIntent(msg, ctx, {} as CarolServices, { classifyIntent: classify, generate: async (k: string) => (k === 'anything_else' ? 'Is there anything else I can help you with?' : 'ask') } as unknown as CarolLLM)
   beforeEach(() => classify.mockClear())
 
   it('"yes" goes to ASK_CALLBACK_TIME without the model', async () => {
@@ -217,7 +222,7 @@ describe('the call-back offer in the FAQ fallback', () => {
     expect(r.contextUpdates).toMatchObject({ callback_offered: false })
   })
   it('without the offer, "yes" is classified as before', async () => {
-    await handleDetectIntent('yes', makeContext(), {} as CarolServices, { classifyIntent: classify, generate: async () => 'ask' } as any)
+    await handleDetectIntent('yes', makeContext(), {} as CarolServices, { classifyIntent: classify, generate: async () => 'ask' } as unknown as CarolLLM)
     expect(classify).toHaveBeenCalledTimes(1)
   })
 })

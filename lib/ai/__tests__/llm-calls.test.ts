@@ -7,7 +7,7 @@ jest.mock('../openrouter', () => ({ openrouter: { chat: { completions: { create:
 jest.mock('@/lib/env', () => ({ env: { defaultModel: 'mock-model' } }))
 jest.mock('@/lib/logger', () => ({ logger: { debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn() } }))
 
-const create = (openrouter.chat.completions as any).create as jest.Mock
+const create = openrouter.chat.completions.create as unknown as jest.Mock
 const answer = (content: string, total = 30) => ({
   choices: [{ message: { content } }],
   usage: { total_tokens: total, prompt_tokens: total - 5, completion_tokens: 5 },
@@ -37,7 +37,8 @@ describe('call records', () => {
     create.mockResolvedValueOnce(answer('We can help.'))
     const calls = await llm.runTurn(async () => {
       await llm.generateFaq('Do you bring supplies?', facts)
-      await llm.generate('FAQ_FALLBACK' as any, undefined as any).catch(() => undefined)
+      // @ts-expect-error -- not a reply key on purpose: a call that is no template must not be recorded either
+      await llm.generate('FAQ_FALLBACK', undefined).catch(() => undefined)
       return llm.drainCalls()
     })
     expect(calls.map(c => c.type)).toEqual(['faq'])
