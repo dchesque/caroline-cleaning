@@ -3,8 +3,9 @@
 import { useState, useEffect } from 'react'
 import { Card, CardContent } from '@/components/ui/card'
 import { Calendar, Users, DollarSign, Star, Loader2, AlertCircle } from 'lucide-react'
-import { startOfDay, endOfDay, startOfWeek, endOfWeek, startOfMonth, endOfMonth } from 'date-fns'
+import { startOfDay, endOfDay, startOfWeek, endOfWeek } from 'date-fns'
 import { createClient } from '@/lib/supabase/client'
+import { fetchRevenueTotal } from '@/lib/date-range'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
 
 function formatCurrencyLocale(value: number, locale: string) {
@@ -42,7 +43,7 @@ export function StatsCards() {
                     agendamentosRes,
                     confirmadosRes,
                     leadsRes,
-                    financeiroRes,
+                    revenueRes,
                     ratingsRes,
                 ] = await Promise.all([
                     supabase
@@ -62,19 +63,15 @@ export function StatsCards() {
                         .gte('created_at', startOfWeek(today).toISOString())
                         .lte('created_at', endOfWeek(today).toISOString())
                         .eq('status', 'lead'),
-                    supabase
-                        .from('financeiro')
-                        .select('valor')
-                        .gte('data_pagamento', startOfMonth(today).toISOString())
-                        .lte('data_pagamento', endOfMonth(today).toISOString())
-                        .eq('status', 'pago'),
+                    fetchRevenueTotal(supabase, 'month'),
                     supabase
                         .from('feedback')
                         .select('rating')
                         .gte('created_at', new Date(today.getTime() - 90 * 24 * 60 * 60 * 1000).toISOString()),
                 ])
 
-                const receitaMes = financeiroRes.data?.reduce((acc, curr) => acc + Number(curr.valor), 0) || 0
+                if (revenueRes.error) throw new Error(revenueRes.error)
+                const receitaMes = revenueRes.total
                 const ratings = ratingsRes.data
                 const ratingMedio = ratings?.length
                     ? (ratings.reduce((acc, curr) => acc + curr.rating, 0) / ratings.length).toFixed(1)

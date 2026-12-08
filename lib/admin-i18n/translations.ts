@@ -15,6 +15,7 @@ export const translations = {
             myAccount: 'Minha Conta',
             admin: 'Admin',
             loading: 'Carregando...',
+            tryAgain: 'Tentar novamente',
             error: 'Ocorreu um erro',
             save: 'Salvar',
             cancel: 'Cancelar',
@@ -85,7 +86,6 @@ export const translations = {
             leads: 'Leads',
             contracts: 'Contratos',
             finance: 'Financeiro',
-            messages: 'Mensagens',
             chatLogs: 'Chat Logs',
             trackingEvents: 'Eventos de Rastreamento',
             team: 'Equipe',
@@ -249,6 +249,7 @@ export const translations = {
                 addons: 'Adicionais',
                 notes: 'Observações',
             },
+            undoFailed: 'Falha ao desfazer o agendamento parcial; confira a agenda',
         },
         leads: {
             title: 'Central de Leads',
@@ -786,14 +787,6 @@ export const translations = {
                 statusActivated: 'Serviço ativado',
                 statusDeactivated: 'Serviço desativado'
             }
-        },
-        messages: {
-            title: 'Mensagens',
-            subtitle: 'Histórico de conversas com a Carol (IA)',
-            searchPlaceholder: 'Buscar por nome ou telefone...',
-            noConversations: 'Nenhuma conversa encontrada',
-            visitor: 'Visitante',
-            msgs: 'msgs',
         },
         analytics: {
             title: 'Analytics',
@@ -1546,6 +1539,7 @@ export const translations = {
             clientOptional: 'Cliente (Opcional)',
             selectClient: 'Selecione um cliente',
             noneWalkIn: 'Nenhum / Avulso',
+            paymentNone: 'Não informada',
             category: 'Categoria',
             select: 'Selecione',
             value: 'Valor ($)',
@@ -1670,6 +1664,7 @@ export const translations = {
             myAccount: 'My Account',
             admin: 'Admin',
             loading: 'Loading...',
+            tryAgain: 'Try again',
             error: 'An error occurred',
             save: 'Save',
             cancel: 'Cancel',
@@ -1740,7 +1735,6 @@ export const translations = {
             leads: 'Leads',
             contracts: 'Contracts',
             finance: 'Finance',
-            messages: 'Messages',
             chatLogs: 'Chat Logs',
             trackingEvents: 'Tracking Events',
             team: 'Team',
@@ -1904,6 +1898,7 @@ export const translations = {
                 addons: 'Add-ons',
                 notes: 'Notes',
             },
+            undoFailed: 'Could not undo the partial appointment; please check the agenda',
         },
         leads: {
             title: 'Leads Hub',
@@ -2441,14 +2436,6 @@ export const translations = {
                 statusActivated: 'Service activated',
                 statusDeactivated: 'Service deactivated'
             }
-        },
-        messages: {
-            title: 'Messages',
-            subtitle: 'History of conversations with Carol (AI)',
-            searchPlaceholder: 'Search by name or phone...',
-            noConversations: 'No conversations found',
-            visitor: 'Visitor',
-            msgs: 'msgs',
         },
         analytics: {
             title: 'Analytics',
@@ -3201,6 +3188,7 @@ export const translations = {
             clientOptional: 'Client (Optional)',
             selectClient: 'Select a client',
             noneWalkIn: 'None / Walk-in',
+            paymentNone: 'Not specified',
             category: 'Category',
             select: 'Select',
             value: 'Value ($)',
