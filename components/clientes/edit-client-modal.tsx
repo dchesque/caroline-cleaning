@@ -29,6 +29,7 @@ import { formatCurrencyInput } from '@/lib/formatters'
 import { HORARIOS } from '@/components/agenda/appointment-form/constants'
 import { readInactiveRecurrences, recurrenceActivation, recurrenceChange, recurrenceFormFromRow, recurrenceInputError, type RecurrenceForm, type RecurrenceWrite } from '@/lib/recurrence-form'
 import { runRecurrencesNow } from '@/lib/actions/recurrences'
+import { editedClientColumns } from './client-columns'
 
 interface EditClientModalProps {
     open: boolean
@@ -179,6 +180,7 @@ export function EditClientModal({ open, onOpenChange, clientId, onSuccess }: Edi
                 setLoadedRecurrence(recurrence && loaded ? { id: recurrence.id, form: loaded } : null)
 
                 if (client) {
+                    // What is empty in the database opens empty: a default shown here would be saved as if the customer had said it.
                     // With a recurrence these come from it, not from the customer row or defaults.
                     const recurrenceFields: RecurrenceForm = loaded ?? {
                         frequencia: client.frequencia || 'biweekly',
@@ -194,14 +196,14 @@ export function EditClientModal({ open, onOpenChange, clientId, onSuccess }: Edi
                         email: client.email || '',
                         endereco_completo: client.endereco_completo || '',
                         cidade: client.cidade || '',
-                        estado: client.estado || 'FL',
+                        estado: client.estado || '',
                         zip_code: client.zip_code || '',
-                        tipo_residencia: client.tipo_residencia || 'house',
-                        bedrooms: client.bedrooms?.toString() || '3',
-                        bathrooms: client.bathrooms?.toString() || '2',
+                        tipo_residencia: client.tipo_residencia || '',
+                        bedrooms: client.bedrooms?.toString() || '',
+                        bathrooms: client.bathrooms?.toString() || '',
                         square_feet: client.square_feet?.toString() || '',
                         ...recurrenceFields,
-                        acesso_tipo: client.acesso_tipo || 'client_home',
+                        acesso_tipo: client.acesso_tipo || '',
                         acesso_codigo: client.acesso_codigo || '',
                         acesso_instrucoes: client.acesso_instrucoes || '',
                         tem_pets: client.tem_pets || false,
@@ -334,31 +336,8 @@ export function EditClientModal({ open, onOpenChange, clientId, onSuccess }: Edi
                 activation = recurrenceActivation(read.inactive, read.liveAhead, change)
             }
 
-            const servicoPrincipal = formData.diasServicos[0]?.servico || 'regular'
-            const diaPrincipal = formData.diasServicos[0]?.dia || 'monday'
-
-            const clientData = {
-                nome: formData.nome.trim(),
-                telefone,
-                email: formData.email.trim() || null,
-                endereco_completo: formData.endereco_completo.trim(),
-                cidade: formData.cidade.trim() || null,
-                estado: formData.estado,
-                zip_code: formData.zip_code.trim() || null,
-                tipo_residencia: formData.tipo_residencia,
-                bedrooms: parseInt(formData.bedrooms) || null,
-                bathrooms: parseFloat(formData.bathrooms) || null,
-                square_feet: parseInt(formData.square_feet) || null,
-                tipo_servico_padrao: servicoPrincipal,
-                frequencia: formData.frequencia,
-                dia_preferido: diaPrincipal,
-                acesso_tipo: formData.acesso_tipo,
-                acesso_codigo: formData.acesso_codigo.trim() || null,
-                acesso_instrucoes: formData.acesso_instrucoes.trim() || null,
-                tem_pets: formData.tem_pets,
-                pets_detalhes: formData.pets_detalhes.trim() || null,
-                notas_internas: formData.notas_internas.trim() || null,
-            }
+            // Empty fields go as NULL; the service columns only when the service section was used (editedClientColumns).
+            const clientData = editedClientColumns(formData, telefone, !untouched)
 
             // 1. Update Client
             const { error: updateError } = await supabase
