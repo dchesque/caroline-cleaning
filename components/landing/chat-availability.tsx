@@ -7,7 +7,10 @@ export type ChatAvailability = 'off' | 'lead' | 'full'
 
 const ChatAvailabilityContext = createContext<ChatAvailability>('full')
 
-export const ChatAvailabilityProvider = ChatAvailabilityContext.Provider
+// A real component: a server component (the layout) cannot render a bare Context.Provider exported from a client file.
+export function ChatAvailabilityProvider({ value, children }: { value: ChatAvailability; children: React.ReactNode }) {
+    return <ChatAvailabilityContext.Provider value={value}>{children}</ChatAvailabilityContext.Provider>
+}
 
 /** Site text promises "schedule in the chat" only when this is 'full'. */
 export function useChatAvailability() {
