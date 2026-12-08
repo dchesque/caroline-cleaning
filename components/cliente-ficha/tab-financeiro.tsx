@@ -40,6 +40,7 @@ import { toast } from 'sonner'
 import { todayNY } from '@/lib/utils'
 import { TransactionForm } from '@/components/financeiro/transaction-form'
 import type { FinanceTransaction } from '@/components/financeiro/types'
+import { alertsPaymentReceived } from './payment-alert'
 
 const STATUS_COLORS: Record<string, string> = {
     pendente: 'bg-yellow-100 text-yellow-700',
@@ -110,9 +111,9 @@ export function TabFinanceiro({ clientId }: TabFinanceiroProps) {
         const { data, error } = await (newStatus === 'pago' ? write.neq('status', 'pago') : write).select('id')
 
         if (!error) {
-            if (newStatus === 'pago' && data?.length) {
-                // WhatsApp alert to the owners, the same one the Receitas screen sends. Fire-and-forget: it never fails the save.
-                const paid = transactions.find((t) => t.id === id)
+            const paid = transactions.find((t) => t.id === id)
+            if (alertsPaymentReceived(newStatus, data?.length ?? 0, paid?.tipo)) {
+                // WhatsApp alert to the owners, the same one the Receitas screen sends (income only). Fire-and-forget: it never fails the save.
                 fetch('/api/notify', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
