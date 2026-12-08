@@ -428,16 +428,13 @@ export class CarolServices {
     async getAvailableSlots(date: string, durationMinutes: number, equipeId?: string | null): Promise<SlotsResult> {
         logger.debug('getAvailableSlots', { date, durationMinutes, equipeId })
 
-        // Always pass p_equipe_id (null if unset) to disambiguate between the
-        // 2-arg and 3-arg overloads of get_available_slots in Postgres — otherwise
-        // PostgREST returns "function is not unique" and the call fails silently.
-        const rpcParams: Record<string, unknown> = {
+        // One function since migration 39; PostgREST finds it by these argument names.
+        // It applies the travel buffer itself: `disponivel` already accounts for it.
+        const { data, error } = await this.supabase.rpc('get_available_slots', {
             p_data: date,
-            p_duracao_minutos: durationMinutes,
+            p_duracao: durationMinutes,
             p_equipe_id: equipeId ?? null,
-        }
-
-        const { data, error } = await this.supabase.rpc('get_available_slots', rpcParams)
+        })
 
         if (error) {
             logger.error('getAvailableSlots RPC error', { error, date, durationMinutes, equipeId })
@@ -769,12 +766,11 @@ export class CarolServices {
             }
         }
 
-        // 2. Limite por cliente: visitas futuras não canceladas (as linhas antigas de 'deslocamento' não são visitas)
+        // 2. Limite por cliente: visitas futuras não canceladas
         const { count: futureVisits, error: countError } = await this.supabase
             .from('agendamentos')
             .select('id', { count: 'exact', head: true })
             .eq('cliente_id', params.client_id)
-            .neq('tipo', 'deslocamento')
             .not('status', 'in', '("cancelado","reagendado")')
             .gte('data', getTodayStr())
 
@@ -905,13 +901,6 @@ export class CarolServices {
             logger.error('cancelAppointment error', { error })
             return { status: 'error', appointment_id: appointmentId, message: error.message }
         }
-
-        // Also cancel the linked deslocamento block (if one was created for this appointment)
-        await this.supabase
-            .from('agendamentos')
-            .update({ status: 'cancelado' })
-            .eq('tipo', 'deslocamento')
-            .like('notas', `%${appointmentId}%`)
 
         return {
             status: 'cancelled',

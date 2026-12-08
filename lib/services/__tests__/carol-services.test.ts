@@ -66,7 +66,7 @@ describe('createAppointment', () => {
       status: 'created', appointment_id: 'appt-1',
       details: { client_name: 'John Smith', service: 'regular', date: '2099-06-15', time: '14:00', duration: 120, address: CLIENT.endereco_completo },
     })
-    expect(rpc).toHaveBeenCalledWith('get_available_slots', { p_data: '2099-06-15', p_duracao_minutos: 120, p_equipe_id: null })
+    expect(rpc).toHaveBeenCalledWith('get_available_slots', { p_data: '2099-06-15', p_duracao: 120, p_equipe_id: null })
     expect(inserts()).toHaveLength(1)
     expect(inserts()[0].payload).toMatchObject({
       cliente_id: 'c1', tipo: 'regular', data: '2099-06-15', horario_inicio: '14:00', horario_fim_estimado: '16:00', status: 'agendado',
@@ -165,5 +165,49 @@ describe('createAppointment', () => {
       'createAppointment: clash after insert and the undo failed',
       { appointmentId: 'appt-1', date: '2099-06-15', time: '14:00', code: '42501' },
     )
+  })
+})
+
+describe('getAvailableSlots', () => {
+  const RPC_ERROR = { data: null, error: { code: 'PGRST202', message: 'Could not find the function' } } as any
+
+  it('calls the one slots function with exactly its three named arguments and keeps the free starts', async () => {
+    const { rpc } = db()
+    rpc.mockResolvedValueOnce({
+      data: [
+        { slot_inicio: '08:00:00', slot_fim: '10:00:00', disponivel: false }, // inside a visit or its travel buffer
+        { slot_inicio: '13:00:00', slot_fim: '15:00:00', disponivel: true },
+      ],
+      error: null,
+    })
+    const services = new CarolServices()
+
+    expect(await services.getAvailableSlots('2099-06-15', 120)).toEqual({
+      date: '2099-06-15', slots: [{ time: '13:00', end_time: '15:00' }], total: 1,
+    })
+    await services.getAvailableSlots('2099-06-16', 180, 'team-1')
+    expect(rpc.mock.calls).toEqual([
+      ['get_available_slots', { p_data: '2099-06-15', p_duracao: 120, p_equipe_id: null }],
+      ['get_available_slots', { p_data: '2099-06-16', p_duracao: 180, p_equipe_id: 'team-1' }],
+    ])
+  })
+
+  it('RPC error: it rejects, so "could not check" never reads as "no free time"', async () => {
+    db().rpc.mockResolvedValueOnce(RPC_ERROR)
+    await expect(new CarolServices().getAvailableSlots('2099-06-15', 120)).rejects.toThrow('getAvailableSlots failed')
+  })
+
+  it('RPC error while booking: error, nothing written, no throw', async () => {
+    const { rpc, inserts } = db()
+    rpc.mockResolvedValueOnce(RPC_ERROR)
+    expect(await new CarolServices().createAppointment(PARAMS)).toEqual({ status: 'error' })
+    expect(inserts()).toHaveLength(0)
+  })
+
+  it('RPC error while listing several days: no days, no throw', async () => {
+    db().rpc.mockResolvedValue(RPC_ERROR)
+    expect(await new CarolServices().getAvailableSlotsMultiDay('2099-06-15', 3, 120)).toEqual({
+      days: [], duration_requested: 120, total_available: 0,
+    })
   })
 })

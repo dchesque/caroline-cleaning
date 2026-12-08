@@ -185,7 +185,8 @@ async function queryAvailableSlots(supabase: any, params: any) {
         // ✅ USAR RPC get_available_slots para precisão total
         const { data, error } = await supabase.rpc('get_available_slots', {
             p_data: dateStr,
-            p_duracao_minutos: duration
+            p_duracao: duration,
+            p_equipe_id: null
         })
 
         if (!error && data) {
