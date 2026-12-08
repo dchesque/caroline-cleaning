@@ -114,6 +114,8 @@ export function startConversation(services: jest.Mocked<CarolServices>, llm: jes
   return {
     say: async (message: string, ip?: string) =>
       (await engine.process(message, sessionId, ip ? { clientIp: ip } : undefined)).response,
+    /** The whole turn result: what is logged, and what the route answers from. */
+    turn: (message: string) => engine.process(message, sessionId),
     /** The session as last persisted. */
     context: (): SessionContext => (services.updateSession as jest.Mock).mock.calls.at(-1)?.[1],
   }

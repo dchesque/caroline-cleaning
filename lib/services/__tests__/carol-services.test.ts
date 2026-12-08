@@ -484,11 +484,17 @@ describe('logs carry ids and error codes only', () => {
     clean()
   })
 
-  it('updateSession: the code only when the write fails', async () => {
+  it('updateSession: a write that fails is thrown to the caller, with the code only (in the log and in the error)', async () => {
     db({ tableErrors: { chat_sessions: PG } })
-    await new CarolServices().updateSession('s1', { ...new CarolServices().getDefaultContext(), cliente_nome: 'John Smith', cliente_telefone: '7045551234' })
+    const write = new CarolServices().updateSession('s1', { ...new CarolServices().getDefaultContext(), cliente_nome: 'John Smith', cliente_telefone: '7045551234' })
+    await expect(write).rejects.toMatchObject({ code: '57014', message: 'updateSession failed' })
     expect(logged()).toContain('57014')
     clean()
+  })
+
+  it('updateSession: a write that works resolves', async () => {
+    db()
+    await expect(new CarolServices().updateSession('s1', new CarolServices().getDefaultContext())).resolves.toBeUndefined()
   })
 })
 

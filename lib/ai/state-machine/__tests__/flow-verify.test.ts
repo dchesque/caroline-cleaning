@@ -7,7 +7,8 @@
 //     → 3 wrong codes, or no SMS → the call-back offer; the account stays closed for the rest of the session
 
 import { REPLIES } from '@/lib/ai/replies'
-import { CarolStateMachine } from '../engine'
+import { CarolStateMachine, TECHNICAL_ISSUE } from '../engine'
+import { handleCreateLead } from '../handlers/customer'
 import { registerAllHandlers } from '../handlers/index'
 import { hashVerificationCode } from '../validators'
 import { buildMockLlm, buildMockServices, makeContext, startConversation, SMS_CODE } from './helpers'
@@ -132,7 +133,10 @@ describe('an existing account opens only with the texted code', () => {
 
     replies.push(await say(WRONG))
     expect(replies.at(-1)).toBe(REPLIES.verify_wrong_code({}))
-    replies.push(await say('what code?')) // no code in it: a wrong attempt like any other
+    replies.push(await say('what code?')) // no digits in it: not a guess, the code is asked again
+    expect(replies.at(-1)).toBe(REPLIES.verify_ask_code({}))
+    expect(context()).toMatchObject({ state: 'VERIFY_PHONE', verify_attempts: 1 })
+    replies.push(await say('12345')) // digits that are not a 6-digit code: a guess
     expect(replies.at(-1)).toBe(REPLIES.verify_wrong_code({}))
     expect(context()).toMatchObject({ state: 'VERIFY_PHONE', verify_attempts: 2 })
     replies.push(await say('111111'))
@@ -239,6 +243,37 @@ describe('an existing account opens only with the texted code', () => {
     expect(context()).toMatchObject({ state: 'ASK_CALLBACK_TIME', verify_code_hash: null, phone_verified: false })
   })
 
+  it.each([
+    "I didn't get it", "didn't receive", 'no text', 'new code', 'I did not receive the code', "didn't get the text", 'no text yet', 'No code.', 'I never got the text',
+    'nothing came', 'send again', 'Can you send it again?', 'please resend the code', 're-send', 'new code please', 'I need a new code',
+    'send me another code',
+  ])('"%s" asks for a new code', async words => {
+    const { services, say, context } = setup()
+    await toCodeStep(say)
+    expect(await say(words)).toBe(REPLIES.verify_code_resent({}))
+    expect(services.sendVerificationCode).toHaveBeenCalledTimes(2)
+    expect(context()).toMatchObject({ state: 'VERIFY_PHONE', verify_sends: 2, verify_attempts: 0 })
+  })
+
+  it.each(['send me the address again', 'what is this code for?', 'who is this', 'I did not get that, what do you mean?'])(
+    '"%s" is neither a guess nor a resend: the code is asked again, no SMS, no attempt', async words => {
+      const { services, say, context } = setup()
+      await toCodeStep(say)
+      expect(await say(words)).toBe(REPLIES.verify_ask_code({}))
+      expect(services.sendVerificationCode).toHaveBeenCalledTimes(1)
+      expect(context()).toMatchObject({ state: 'VERIFY_PHONE', verify_attempts: 0, verify_sends: 1 })
+    })
+
+  it('three messages with no digits end in the call-back offer, and the account is not locked by them', async () => {
+    const { say, context } = setup()
+    await toCodeStep(say)
+    expect(await say('hello?')).toBe(REPLIES.verify_ask_code({}))
+    expect(await say('what')).toBe(REPLIES.verify_ask_code({}))
+    expect(await say('ok')).toBe(REPLIES.callback_offer({}))
+    expect(context()).toMatchObject({ state: 'ASK_CALLBACK_TIME', verify_attempts: 0, phone_verified: false, cliente_id: null })
+    expect(context().verify_code_hash).toEqual(expect.any(String))
+  })
+
   it('"the number is wrong" at the code step is a wrong attempt: no way back to another number', async () => {
     const { say, context } = setup()
     await toCodeStep(say)
@@ -257,6 +292,88 @@ describe('an existing account opens only with the texted code', () => {
   })
 })
 
+describe('the wrong-code count when the session cannot be written', () => {
+  const VERDICT = [REPLIES.verify_wrong_code({}), REPLIES.verify_failed({}), REPLIES.verify_expired({})]
+  const down = () => Promise.reject(Object.assign(new Error('invalid byte sequence'), { code: '22P05' }))
+
+  /** At the code step, with the working write kept so a test can break it and put it back. */
+  async function atCodeStep() {
+    const s = setup()
+    await toCodeStep(s.say)
+    const write = s.services.updateSession.getMockImplementation() as (id: string, ctx: SessionContext) => Promise<void>
+    return { ...s, write, stored: () => s.services.getSession(s.sessionId) }
+  }
+
+  it('a wrong code gives no verdict while the write fails; the count is stored before the first verdict', async () => {
+    const { services, say, write, stored } = await atCodeStep()
+
+    services.updateSession.mockImplementation(down)
+    for (const guess of [WRONG, '111111', '222222', '333333', '444444']) {
+      const reply = await say(guess)
+      expect(reply).toBe(TECHNICAL_ISSUE)
+      expect(VERDICT).not.toContain(reply)
+    }
+    // Nothing was learned from those five, so none of them is owed to the count; the first verdict is counted
+    expect(await stored()).toMatchObject({ state: 'VERIFY_PHONE', verify_attempts: 0, phone_verified: false })
+    services.updateSession.mockImplementation(write)
+    expect(await say(WRONG)).toBe(REPLIES.verify_wrong_code({}))
+    expect(await stored()).toMatchObject({ state: 'VERIFY_PHONE', verify_attempts: 1, phone_verified: false, cliente_id: null })
+  })
+
+  it('the count is written before the compare: a verdict whose turn is then lost is still counted', async () => {
+    const { services, say, write, stored } = await atCodeStep()
+
+    services.updateSession.mockImplementationOnce(write).mockImplementationOnce(down) // the count is saved, the turn is not
+    expect(await say(WRONG)).toBe(REPLIES.verify_wrong_code({}))
+    expect(await stored()).toMatchObject({ verify_attempts: 1, state: 'VERIFY_PHONE' })
+    services.updateSession.mockImplementationOnce(write).mockImplementationOnce(down)
+    expect(await say(WRONG)).toBe(REPLIES.verify_wrong_code({}))
+    expect(await stored()).toMatchObject({ verify_attempts: 2 })
+    // The third verdict locks; its turn is lost too, so the stored row still has the hash — and opens nothing
+    services.updateSession.mockImplementationOnce(write).mockImplementationOnce(down)
+    expect(await say(WRONG)).toBe(REPLIES.verify_failed({}))
+    expect(await stored()).toMatchObject({ verify_attempts: 3 })
+    expect((await stored()).verify_code_hash).toEqual(expect.any(String))
+    expect(await say(SMS_CODE)).toBe(REPLIES.verify_failed({}))
+    expect((await stored()).phone_verified).toBe(false)
+    expect(services.findCustomerByPhone).toHaveBeenCalledTimes(1) // the lookup only: the account was never read
+  })
+
+  it('the right code under a failing write returns no account data', async () => {
+    const { services, turn, write, stored, say } = await atCodeStep()
+
+    services.updateSession.mockImplementation(down)
+    const result = await turn(SMS_CODE)
+    expect(result.response).toBe(TECHNICAL_ISSUE)
+    expect(JSON.stringify(result)).not.toMatch(ACCOUNT)
+    expect(result.cliente_id).toBeUndefined()
+    expect(services.findCustomerByPhone).toHaveBeenCalledTimes(1) // not even read
+    expect(await stored()).toMatchObject({ phone_verified: false, cliente_id: null })
+
+    services.updateSession.mockImplementation(write)
+    expect(await say(SMS_CODE)).toBe(REPLIES.greet_returning({ name: 'John Smith' }))
+  })
+
+  it('the right code whose turn cannot be saved: no welcome, no account data, the session is not verified', async () => {
+    const { services, turn, write, stored, say } = await atCodeStep()
+
+    services.updateSession.mockImplementationOnce(write).mockImplementationOnce(down)
+    const result = await turn(SMS_CODE)
+    expect(result.response).toBe(TECHNICAL_ISSUE)
+    expect(JSON.stringify(result)).not.toMatch(ACCOUNT)
+    expect(result.cliente_id).toBeUndefined()
+    expect(result.state).toBe('VERIFY_PHONE')
+    expect(result.metrics.extractedData).toEqual({})
+    expect(await stored()).toMatchObject({ state: 'VERIFY_PHONE', phone_verified: false, cliente_id: null, cliente_nome: null, verify_attempts: 1 })
+    const assistant = (services.saveMessage as jest.Mock).mock.calls.filter(c => c[1] === 'assistant').at(-1)
+    expect(assistant?.[2]).toBe(TECHNICAL_ISSUE) // the transcript does not keep the welcome either
+
+    // The code still works on the next try
+    expect(await say(SMS_CODE)).toBe(REPLIES.greet_returning({ name: 'John Smith' }))
+    expect(await stored()).toMatchObject({ phone_verified: true, verify_attempts: 0 })
+  })
+})
+
 describe('engine guard', () => {
   const FORCED: Partial<SessionContext> = {
     // What an attacker would need in the session; none of it gets a handler to run
@@ -272,8 +389,8 @@ describe('engine guard', () => {
     const { services, llm, say, context } = parked(state, FORCED)
     llm.classifyIntent.mockResolvedValue('cancel')
 
-    expect(await say('yes')).toBe(REPLIES.verify_wrong_code({}))
-    expect(context()).toMatchObject({ state: 'VERIFY_PHONE', phone_verified: false, verify_attempts: 1 })
+    expect(await say('yes')).toBe(REPLIES.verify_ask_code({})) // no digits: the code is asked for, nothing is counted
+    expect(context()).toMatchObject({ state: 'VERIFY_PHONE', phone_verified: false, verify_attempts: 0 })
     expect(services.cancelAppointment).not.toHaveBeenCalled()
     expect(services.createAppointment).not.toHaveBeenCalled()
     expect(services.getClientHistory).not.toHaveBeenCalled()
@@ -353,6 +470,18 @@ describe('new phone numbers', () => {
     expect(services.updateLead).not.toHaveBeenCalled()
     expect(context()).toMatchObject({ state: 'VERIFY_PHONE', pending_cliente_id: 'client-001', cliente_id: null, phone_verified: false })
   })
+
+  it('a verified session never adopts a different existing account at CREATE_LEAD: back to the lookup and the code', async () => {
+    const services = buildMockServices()
+    services.createLead.mockResolvedValue({ status: 'existing', client_id: 'client-B', client_name: 'Other Person', message: '' })
+    const result = await handleCreateLead('', makeContext({
+      state: 'CREATE_LEAD', cliente_id: 'client-A', phone_verified: true, is_returning: true, cliente_nome: 'John Smith',
+      cliente_telefone: '7045551234', cliente_endereco: '9 Oak Ave, Charlotte, NC 28202', cliente_zip: '28202',
+    }), services, buildMockLlm())
+    expect(result).toMatchObject({ nextState: 'LOOKUP_CUSTOMER', response: '', silent: true })
+    expect(result.contextUpdates?.cliente_id).toBeUndefined()
+    expect(services.updateLead).not.toHaveBeenCalled()
+  })
 })
 
 describe('what leaves the server', () => {
@@ -400,6 +529,17 @@ describe('what leaves the server', () => {
       await toCodeStep(locked.say)
       for (const guess of [WRONG, '111 111', '222-222']) await locked.say(guess)
       await locked.say('3pm')
+
+      // The account cannot be read after the right code (the service answers "not found" on a database error too)
+      const unread = setup('log-unread')
+      await toCodeStep(unread.say)
+      unread.services.findCustomerByPhone.mockResolvedValue({ found: false })
+      await unread.say(SMS_CODE)
+      // …and the session write failing on a guess
+      const unsaved = setup('log-unsaved')
+      await toCodeStep(unsaved.say)
+      unsaved.services.updateSession.mockRejectedValue(new Error('row with 7045551234 and code 654321 rejected'))
+      await unsaved.say(WRONG)
     } finally {
       spies.forEach(s => s.mockRestore())
     }
@@ -408,5 +548,8 @@ describe('what leaves the server', () => {
     expect(all).not.toMatch(/123456|654321|111 ?111|222-?222/)
     expect(all).not.toMatch(/704\D{0,2}555\D?1234/)
     expect(all).not.toMatch(/John|Smith|123 Main/)
+    // A read that failed is not reported as an account that changed hands
+    expect(all).toContain('[verify] account not readable after the right code')
+    expect(all).not.toContain('the account changed')
   })
 })

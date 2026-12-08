@@ -1175,6 +1175,9 @@ export class CarolServices {
 
         if (error) {
             logger.error('updateSession error', { sessionId, code: error.code })
+            // The caller must know: a count that was not stored is a count that does not exist.
+            // The code only: Postgres quotes the row in its message.
+            throw Object.assign(new Error('updateSession failed'), { code: error.code })
         }
     }
 

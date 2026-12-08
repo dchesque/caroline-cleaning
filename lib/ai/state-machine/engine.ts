@@ -171,6 +171,8 @@ export class CarolStateMachine {
       context = this.initializeContext()
     }
 
+    const wasVerified = context.phone_verified === true
+
     // Merge incoming browser context (from request) on top of whatever was
     // persisted from previous turns. Client won't always resend (e.g. fbc only
     // available on the first visit), so the stored values act as fallback.
@@ -363,8 +365,8 @@ export class CarolStateMachine {
     }
 
     const joined = responses.join('\n\n')
-    const finalResponse = joined.trim() ? joined : TECHNICAL_ISSUE
-    const finalState = context.state
+    let finalResponse = joined.trim() ? joined : TECHNICAL_ISSUE
+    let finalState = context.state
 
     // Capture final context snapshot
     metrics.contextSnapshot = {
@@ -387,10 +389,11 @@ export class CarolStateMachine {
     // Extract pending_conversion so we can forward it to the client, then
     // clear it from the persisted context to prevent duplicate fires on the
     // next turn.
-    const conversion = context.pending_conversion ?? undefined
+    let conversion = context.pending_conversion ?? undefined
     context.pending_conversion = null
 
     // 5. Persist context
+    let clienteId = context.cliente_id || undefined
     try {
       await this.services.updateSession(sessionId, context)
     } catch (err) {
@@ -400,6 +403,17 @@ export class CarolStateMachine {
         type: 'warning',
         message: `Failed to persist session context: ${errorMessage}`,
       })
+      // The phone was verified in this turn and the session did not keep it: the stored session is still closed,
+      // so nothing read from the account is returned by this turn either: not the reply, not the extracted
+      // data, not the id, and the transcript keeps the technical-problem reply.
+      if (!wasVerified && context.phone_verified === true) {
+        finalResponse = TECHNICAL_ISSUE
+        finalState = stateBefore
+        metrics.extractedData = {}
+        metrics.contextSnapshot = { state: stateBefore }
+        clienteId = undefined
+        conversion = undefined
+      }
     }
 
     // 6. Save messages (user + assistant)
@@ -436,7 +450,7 @@ export class CarolStateMachine {
       state: finalState,
       state_before: stateBefore,
       metrics,
-      cliente_id: context.cliente_id || undefined,
+      cliente_id: clienteId,
       conversion: conversion ?? undefined,
     }
   }

@@ -14,7 +14,21 @@ import { logger } from '@/lib/logger'
 /** Codes texted in one session: the first one and two resends. */
 const MAX_CODE_SENDS = 3
 
-const RESEND = /\bre-?send\b|\bsend\b.*\bagain\b|\b(?:new|another) code\b/i
+// A closed list, matched against the WHOLE message (lower case, no apostrophes, punctuation as spaces): a longer
+// sentence that happens to contain "send" or "again" is not a request for a new code.
+const WHAT = '(?:it|one|the code|the text|the sms|the message|a code|a text|my code|any code|any text|anything)'
+const NEW_ONE = '(?:a |the )?(?:new|another) (?:code|one|text)'
+const RESEND = new RegExp('^(?:' + [
+  `(?:please |can you |could you |would you )?(?:re ?send|send)(?: me)?(?: ${WHAT}| ${NEW_ONE})?(?: again)?(?: please)?`,
+  `(?:i need |i want |can i get |can i have |give me |get me )?${NEW_ONE}(?: please)?`,
+  `(?:i )?(?:didnt|did not|dont|do not|havent|have not|never) (?:get|got|gotten|receive|received|see|have)(?: ${WHAT})?(?: yet)?`,
+  'no (?:code|text|sms|message)(?: yet| came| arrived| received)?',
+  'nothing (?:came|arrived|yet|came through)',
+  '(?:it|the code|the text) (?:didnt|did not|never|hasnt|has not) (?:come|came|arrive|arrived)(?: through)?(?: yet)?',
+].join('|') + ')$')
+const asksForNewCode = (message: string) =>
+  RESEND.test(message.toLowerCase().replace(/['\u2019]/g, '').replace(/[^a-z0-9]+/g, ' ').trim())
+
 /** The first run of exactly 6 digits; `123 456` and `123-456` are the same code. */
 const CODE = /(?<!\d)\d{3}[ -]?\d{3}(?!\d)/
 
@@ -30,7 +44,7 @@ const offerCallBack = (response: string, updates: Partial<SessionContext> = {}):
 
 /**
  * Texts a new code and keeps only its hash; the wrong-code count starts again. Refused (3 codes in this
- * session, 3 this hour for the phone, or the SMS cannot be sent): the call-back offer.
+ * session, 3 this hour for the phone, 30 this hour for everyone, or the SMS cannot be sent): the call-back offer.
  */
 export async function sendCode(
   context: SessionContext,
@@ -68,13 +82,16 @@ function sameHash(a: string, b: string): boolean {
 
 /**
  * VERIFY_PHONE: the customer types the texted code. Right and in time: the account is read into the session.
- * Anything else that is not a resend request is a wrong attempt; the third one ends in the call-back offer.
+ * Only a message with digits in it is a guess, and a guess is counted in the stored session BEFORE it is compared;
+ * the third wrong one ends in the call-back offer. Words alone ask for the code again and cost no guess.
  */
 export const handleVerifyPhone: StateHandler = async (message, context, services, llm) => {
   const { cliente_telefone: phone, session_id: sessionId, verify_code_hash: hash, verify_expires_at: expiresAt } = context
+  const guesses = context.verify_attempts ?? 0
 
-  // No code is out (three wrong ones, or none could be texted): this session does not open the account
-  if (!context.pending_cliente_id || !phone || !sessionId || !hash || !expiresAt) {
+  // No code is out (three wrong ones, or none could be texted): this session does not open the account.
+  // The count alone closes it too: the turn of the third wrong code may not have been saved, and its hash is still stored.
+  if (!context.pending_cliente_id || !phone || !sessionId || !hash || !expiresAt || guesses >= MAX_COLLECTION_RETRIES) {
     return offerCallBack(await llm.generate('verify_failed', {}))
   }
 
@@ -83,31 +100,46 @@ export const handleVerifyPhone: StateHandler = async (message, context, services
     return { nextState: 'VERIFY_PHONE', response: await llm.generate('verify_ask_code', {}) }
   }
 
-  // "the new code is 123456" is a code, not a request for another one
-  const typed = CODE.exec(message)?.[0].replace(/\D/g, '')
-  if (!typed && RESEND.test(message)) return sendCode(context, services, llm, 'verify_code_resent')
+  if (asksForNewCode(message)) return sendCode(context, services, llm, 'verify_code_resent')
 
   // Too late (or an expiry that cannot be read): not a wrong attempt, whatever was typed
   if (!(Date.now() <= Date.parse(expiresAt))) {
     return askAgain(context, 'VERIFY_PHONE', await llm.generate('verify_expired', {}))
   }
 
+  // No digits: not a guess. The code is asked for again (three of these in a row end in the call-back offer).
+  if (!/\d/.test(message)) {
+    return askAgain(context, 'VERIFY_PHONE', await llm.generate('verify_ask_code', {}))
+  }
+
+  // The guess is counted where the next turn will read it BEFORE it is compared. A write that fails gives no
+  // verdict at all, right or wrong: the engine answers its technical-problem reply and the step stays here.
+  // Set on the context itself (not in contextUpdates) so no later save of this turn can store a lower count.
+  const attempts = guesses + 1
+  context.verify_attempts = attempts
+  try {
+    await services.updateSession(sessionId, context)
+  } catch {
+    throw Object.assign(new Error('verify: the attempt could not be saved'), { code: 'VERIFY_ATTEMPT_NOT_SAVED' })
+  }
+
+  const typed = CODE.exec(message)?.[0].replace(/\D/g, '')
   if (!typed || !sameHash(hashVerificationCode(typed, sessionId), hash)) {
-    const attempts = (context.verify_attempts ?? 0) + 1
     if (attempts >= MAX_COLLECTION_RETRIES) {
       logger.warn('[verify] three wrong codes, account stays closed', { sessionId })
-      return offerCallBack(await llm.generate('verify_failed', {}), { verify_attempts: attempts })
+      return offerCallBack(await llm.generate('verify_failed', {}))
     }
-    return {
-      nextState: 'VERIFY_PHONE',
-      response: await llm.generate('verify_wrong_code', {}),
-      contextUpdates: { verify_attempts: attempts },
-    }
+    return { nextState: 'VERIFY_PHONE', response: await llm.generate('verify_wrong_code', {}) }
   }
 
   // The code is right: only now is the account read. It must still be the one the code was texted for.
   const result = await services.findCustomerByPhone(phone)
-  if (!result.found || !result.customer || !result.client_id || result.client_id !== context.pending_cliente_id) {
+  if (!result.found || !result.customer || !result.client_id) {
+    // "not found" is also what the service answers when the read itself failed
+    logger.warn('[verify] account not readable after the right code', { sessionId })
+    return offerCallBack(await llm.generate('verify_failed', {}))
+  }
+  if (result.client_id !== context.pending_cliente_id) {
     logger.warn('[verify] the account changed after the code was texted', { sessionId })
     return offerCallBack(await llm.generate('verify_failed', {}))
   }
@@ -116,6 +148,7 @@ export const handleVerifyPhone: StateHandler = async (message, context, services
     phone_verified: true,
     verify_code_hash: null,
     verify_expires_at: null,
+    verify_attempts: 0,
     cliente_id: result.client_id,
     cliente_nome: result.customer.name,
     cliente_endereco: result.customer.address,

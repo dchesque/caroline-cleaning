@@ -320,7 +320,8 @@ export const handleCreateLead: StateHandler = async (_message, context, services
 
   // The number became an account after this chat looked it up (the lookup found none, so no code was asked).
   // This session neither created that account nor opened it with the code: the lookup runs again and texts one.
-  if (result.status === 'existing' && clientId !== context.cliente_id && !context.phone_verified) {
+  // A session verified for ANOTHER account does not adopt this one either.
+  if (result.status === 'existing' && clientId !== context.cliente_id) {
     return { nextState: 'LOOKUP_CUSTOMER', response: '', silent: true }
   }
 
