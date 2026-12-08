@@ -16,6 +16,7 @@ import type { ToolCallRecord } from '@/lib/services/chat-logger'
 import { fireServerConversion, type ServerConversionResult } from '@/lib/tracking/server'
 import type { BrowserContext } from '@/lib/tracking/browser-context'
 import { getServiceAreaCities, formatCoverageForPrompt, type CoverageCities } from '@/lib/ai/coverage'
+import { checkRateLimit, isRateLimited, type RateLimitConfig } from '@/lib/rate-limit'
 
 export type { LeadContext }
 export { defaultLeadContext }
@@ -62,7 +63,8 @@ const SAVE_LEAD_TOOL = {
 
 // ─── ZIP coverage check ───────────────────────────────────────────────────────
 
-async function isZipCovered(zip: string): Promise<boolean> {
+/** true: covered. false: not covered. null: the check itself failed, which says nothing about the ZIP. */
+async function isZipCovered(zip: string): Promise<boolean | null> {
   logger.info('[lead-chat] isZipCovered checking', { zip })
 
   try {
@@ -89,18 +91,18 @@ async function isZipCovered(zip: string): Promise<boolean> {
       const { data: rpcData, error: rpcError } = await supabase
         .rpc('check_zip_code_coverage', { p_zip_code: zip })
 
-      if (!rpcError && rpcData && rpcData.length > 0) {
+      if (!rpcError && Array.isArray(rpcData)) {
         logger.info('[lead-chat] isZipCovered RPC fallback success', { zip, found: rpcData.length })
-        return true
+        return rpcData.length > 0
       }
 
-      // If both fail, fail CLOSED (safer for lead capture - better to ask for another ZIP than to lose a lead)
-      logger.error('[lead-chat] isZipCovered RPC fallback also failed, ZIP will be REJECTED', {
+      // Both failed: no answer. The caller asks to try again; nobody is told "not in our area".
+      logger.error('[lead-chat] isZipCovered RPC fallback also failed, ZIP not checked', {
         rpcError: rpcError?.message,
         rpcCode: rpcError?.code,
         zip,
       })
-      return false
+      return null
     }
 
     const covered = !!(data && data.length > 0)
@@ -117,11 +119,11 @@ async function isZipCovered(zip: string): Promise<boolean> {
 
     return covered
   } catch (err) {
-    logger.error('[lead-chat] isZipCovered exception, ZIP will be REJECTED', {
+    logger.error('[lead-chat] isZipCovered exception, ZIP not checked', {
       error: String(err),
       zip,
     })
-    return false // Fail closed on exception too
+    return null
   }
 }
 
@@ -286,9 +288,10 @@ async function extractPartialContext(
   history: Array<{ role: 'user' | 'assistant'; content: string }>,
   currentMessage: string,
   existing: LeadContext,
-): Promise<{ updates: Partial<LeadContext>; zipRejected: boolean }> {
+): Promise<{ updates: Partial<LeadContext>; zipRejected: boolean; zipCheckFailed: boolean }> {
   const updates: Partial<LeadContext> = {}
   let zipRejected = false
+  let zipCheckFailed = false
   const userTexts = [
     ...history.filter((m) => m.role === 'user').map((m) => m.content),
     currentMessage,
@@ -327,12 +330,15 @@ async function extractPartialContext(
     const zipTexts = [...userTexts].reverse().map((t) => t.trim())
     const idx = zipTexts.findIndex((t) => /^\d{5}$/.test(t))
     if (idx >= 0) {
-      if (await isZipCovered(zipTexts[idx])) {
+      const covered = await isZipCovered(zipTexts[idx])
+      if (covered) {
         updates.zip = zipTexts[idx]
         updates.zipConfirmed = true
       } else if (idx === 0) {
-        // only the current message rejects; an older rejected ZIP must not count again
-        zipRejected = true
+        // only the current message rejects; an older rejected ZIP must not count again.
+        // A check that failed is not a rejection.
+        if (covered === null) zipCheckFailed = true
+        else zipRejected = true
       }
     }
   }
@@ -342,7 +348,7 @@ async function extractPartialContext(
     if (name) updates.name = name
   }
 
-  return { updates, zipRejected }
+  return { updates, zipRejected, zipCheckFailed }
 }
 
 // ─── Input sanitization ───────────────────────────────────────────────────────
@@ -418,10 +424,12 @@ const GOODBYE_KEYWORDS = [
   'reach out soon',
 ] as const
 
-function looksLikeFalsePromise(content: string, ctx: LeadContext): boolean {
+// addressTyped: the address only enters the context inside save_lead, so before the save the
+// only sign of it is a street address in what the visitor typed.
+function looksLikeFalsePromise(content: string, ctx: LeadContext, addressTyped = false): boolean {
   if (ctx.leadSaved) return false
   const allFieldsPresent =
-    !!ctx.name && !!ctx.phone && !!ctx.zipConfirmed && !!ctx.address
+    !!ctx.name && !!ctx.phone && !!ctx.zipConfirmed && (!!ctx.address || addressTyped)
   if (!allFieldsPresent) return false
   const lower = content.toLowerCase()
   return GOODBYE_KEYWORDS.some((kw) => lower.includes(kw))
@@ -509,10 +517,59 @@ const TECHNICAL_ERROR_MESSAGES = [
 
 // ─── Lead persistence ─────────────────────────────────────────────────────────
 
+// The context comes from the browser, so a single POST can add a lead row and message the owners.
+// New rows and alerts are capped at 3 per hour per IP, like RATE_LIMITS.booking. Completing the row
+// this conversation already created is not counted, and neither is a write that failed.
+const LEAD_WRITE_LIMIT: RateLimitConfig = { prefix: 'lead-write', limit: 3, windowMs: 60 * 60_000 }
+
+// shortcut: with no client IP (deploy without TRUST_PROXY=1) every visitor shares this one bucket of 30 an hour, 10x the per-IP one; set TRUST_PROXY=1 to get the per-IP limit.
+const LEAD_WRITE_LIMIT_NO_IP: RateLimitConfig = { prefix: 'lead-write-all', limit: 30, windowMs: 60 * 60_000 }
+
+/** Where a lead write is counted: under the visitor's IP, or in the shared bucket when the IP is not known. */
+const leadWriteBucket = (ip?: string): [string, RateLimitConfig] =>
+  ip && ip !== 'unknown' ? [ip, LEAD_WRITE_LIMIT] : ['unknown', LEAD_WRITE_LIMIT_NO_IP]
+
+/** Looks at the limit and counts nothing: a write that fails must not use it up (see countLeadWrite). */
+function leadWriteAllowed(ip?: string): boolean {
+  if (!isRateLimited(...leadWriteBucket(ip))) return true
+  logger.warn('[lead-chat] lead write limit reached, nothing saved', { knownIp: !!ip && ip !== 'unknown' })
+  return false
+}
+
+/** Called once a lead is really on file and the admins are being told: a new row, or someone on file who wrote again. */
+function countLeadWrite(ip?: string): void {
+  checkRateLimit(...leadWriteBucket(ip))
+}
+
 interface SaveLeadResult {
   id: string
   isNew: boolean
   conversion?: ServerConversionResult
+}
+
+// Lead statuses the team has already dealt with.
+const HANDLED_LEAD_STATUSES = ['contatado', 'retorno_futuro', 'descartado']
+
+/**
+ * Someone already on file wrote again. The admins are told (an active client too: they also read
+ * "our team will be in touch"), and a lead the team had already handled goes back among the new
+ * ones, because the alert alone can fail in silence. Clients and former clients keep their status.
+ */
+async function announceReturning(
+  supabase: ReturnType<typeof createAdminClient>,
+  row: { id: string; status: string | null },
+  name: string | null,
+  phone: string,
+): Promise<void> {
+  if (HANDLED_LEAD_STATUSES.includes(row.status ?? '')) {
+    const { error } = await supabase.from('clientes').update({ status: 'lead' }).eq('id', row.id)
+    if (error) logger.error('[lead-chat] returning lead not reopened', { error: error.message })
+  }
+  void notifyAdmins('newLead', {
+    name,
+    phone,
+    source: row.status === 'ativo' ? 'Chat (active client)' : 'Chat (returning lead)',
+  })
 }
 
 async function saveLead(context: LeadContext, sessionId: string, browserContext?: BrowserContext): Promise<SaveLeadResult | null> {
@@ -558,6 +615,11 @@ async function saveLead(context: LeadContext, sessionId: string, browserContext?
       return null
     }
 
+    // This conversation already put the row on file and told the admins (saveIncompleteLead):
+    // no second alert, and completing it is not a new lead write.
+    const announced = !!existing && context.leadId === (existing as { id: string }).id
+    if (!announced && !leadWriteAllowed(browserContext?.clientIp)) return null
+
     if (existing) {
       const existingId = (existing as { id: string; status: string | null }).id
       const existingStatus = (existing as { id: string; status: string | null }).status
@@ -577,25 +639,24 @@ async function saveLead(context: LeadContext, sessionId: string, browserContext?
         }
         logger.info('[lead-chat] upgraded lead_incomplete → lead', { id: existingId })
 
-        // Notify admins via Evolution API — the upgrade IS when the lead
-        // becomes actionable (full name + address arrived). Same payload as
-        // the insert path so admin operators see a consistent message.
-        void notifyAdmins('newLead', {
-          name: context.name,
-          phone: context.phone,
-          source: 'Lead Chat',
-        })
+        // An incomplete row from an earlier visit becomes actionable now: same alert as the insert path.
+        if (!announced) {
+          countLeadWrite(browserContext?.clientIp)
+          void notifyAdmins('newLead', {
+            name: context.name,
+            phone: context.phone,
+            source: 'Lead Chat',
+          })
+        }
 
         // The transition lead_incomplete → lead IS the conversion moment;
         // fire Lead CAPI here so it isn't lost (insert path below also fires).
-        // Note: isNew stays false — the row already existed, so downstream
-        // copy ("Welcome back") sees this as a returning user. Only the
-        // conversion + admin notification side-effects fire on this branch.
+        // isNew: the row of this conversation reads "all saved"; one from an earlier visit reads "welcome back".
         const conversion = fireServerConversion({
           eventName: 'Lead',
           userData: {
             phone: context.phone ?? undefined,
-            first_name: context.name ?? undefined,
+            first_name: context.name.trim().split(/\s+/)[0], // Meta matches the first name alone
             zip_code: context.zip ?? undefined,
             country: 'us',
           },
@@ -605,18 +666,14 @@ async function saveLead(context: LeadContext, sessionId: string, browserContext?
           },
           browserContext,
         })
-        return { id: existingId, isNew: false, conversion }
+        return { id: existingId, isNew: announced, conversion }
       }
-      // Someone the team already knows came back (lead or former client): tell them. Active clients are not leads.
-      const returningLead = existingStatus !== 'ativo'
-      if (returningLead) {
-        void notifyAdmins('newLead', {
-          name: context.name,
-          phone,
-          source: 'Chat (returning lead)',
-        })
+      // Someone the team already knows came back (lead, client or former client).
+      if (!announced) {
+        countLeadWrite(browserContext?.clientIp)
+        await announceReturning(supabase, { id: existingId, status: existingStatus }, context.name, phone)
       }
-      logger.info('[lead-chat] phone already on file', { id: existingId, status: existingStatus, returningLead })
+      logger.info('[lead-chat] phone already on file', { id: existingId, status: existingStatus })
       return { id: existingId, isNew: false }
     }
 
@@ -639,6 +696,7 @@ async function saveLead(context: LeadContext, sessionId: string, browserContext?
     }
 
     const leadId = (data as { id: string }).id
+    countLeadWrite(browserContext?.clientIp)
 
     // Fire-and-forget admin notification via Evolution API
     void notifyAdmins('newLead', {
@@ -652,7 +710,7 @@ async function saveLead(context: LeadContext, sessionId: string, browserContext?
       eventName: 'Lead',
       userData: {
         phone: context.phone ?? undefined,
-        first_name: context.name ?? undefined,
+        first_name: context.name.trim().split(/\s+/)[0], // Meta matches the first name alone
         zip_code: context.zip ?? undefined,
         country: 'us',
       },
@@ -671,8 +729,14 @@ async function saveLead(context: LeadContext, sessionId: string, browserContext?
   }
 }
 
+/**
+ * Puts the phone on file as an incomplete lead and tells the admins. `prior` is the row this
+ * conversation already has, with the phone it was saved under, when the visitor corrects the phone.
+ */
 async function saveIncompleteLead(
   context: LeadContext,
+  clientIp?: string,
+  prior?: { id: string; phone: string },
 ): Promise<{ id: string } | null> {
   if (!context.phone) return null
   try {
@@ -698,10 +762,36 @@ async function saveIncompleteLead(
       return null
     }
 
-    if (existing) {
-      if (existing.status !== 'ativo') {
-        void notifyAdmins('newLead', { name: context.name, phone, source: 'Chat (returning lead)' })
+    // A corrected phone: one lead per conversation, the admins told once. The row this conversation
+    // created moves to the new phone; nothing is inserted, nobody is alerted, the limit is not touched.
+    // The id comes from the browser: old phone, status and origem keep it off any other row.
+    if (!existing && prior) {
+      const { data: moved, error: moveError } = await supabase
+        .from('clientes')
+        .update({
+          telefone: phone,
+          nome: context.name ?? 'Chat visitor',
+          zip_code: zip,
+          endereco_completo: context.address,
+        })
+        .eq('id', prior.id)
+        .eq('telefone', prior.phone)
+        .eq('status', 'lead_incomplete')
+        .eq('origem', 'lead_chat')
+        .select('id')
+      if (moveError) {
+        logger.error('[lead-chat] corrected phone not saved', { error: moveError.message })
+        return null
       }
+      if (moved?.length) return { id: prior.id }
+      // no such incomplete chat lead (the first phone was already on file): the new phone is saved below
+    }
+
+    if (!leadWriteAllowed(clientIp)) return null
+
+    if (existing) {
+      countLeadWrite(clientIp)
+      await announceReturning(supabase, existing as { id: string; status: string | null }, context.name, phone)
       return { id: existing.id as string }
     }
 
@@ -723,6 +813,7 @@ async function saveIncompleteLead(
       return null
     }
 
+    countLeadWrite(clientIp)
     void notifyAdmins('newLead', {
       name: context.name,
       phone: context.phone,
@@ -892,7 +983,7 @@ export async function processLeadMessage(req: LeadChatRequest): Promise<LeadChat
 
   // Extract any fields the customer just provided. ZIP is validated against
   // our service area inline so we can react before involving the LLM.
-  const { updates: extracted, zipRejected } = await extractPartialContext(
+  const { updates: extracted, zipRejected, zipCheckFailed } = await extractPartialContext(
     recentHistory,
     sanitized,
     updatedContext,
@@ -905,6 +996,22 @@ export async function processLeadMessage(req: LeadChatRequest): Promise<LeadChat
   })
 
   Object.assign(updatedContext, extracted)
+
+  // The phone goes on file the turn it arrives, so a visitor who leaves after it is still a lead.
+  // Once per conversation: leadId marks it, and save_lead later completes that same row.
+  // A phone corrected later moves that row (see saveIncompleteLead) instead of adding a second one.
+  if (updatedContext.phone && (extracted.phone || !updatedContext.leadId)) {
+    const priorPhone = normalizePhone(req.context.phone ?? '')
+    const prior = req.context.leadId && priorPhone ? { id: req.context.leadId, phone: priorPhone } : undefined
+    // A save that failed keeps the id the conversation already has; the next turn tries again only without one.
+    const saved = await saveIncompleteLead(updatedContext, req.browserContext?.clientIp, prior)
+    if (saved) updatedContext.leadId = saved.id
+  }
+
+  // The ZIP could not be checked (database error): ask to try again, count no rejection.
+  if (zipCheckFailed) {
+    return { message: pickRandom(TECHNICAL_ERROR_MESSAGES), context: updatedContext, timestamp, llmCalls, toolCalls }
+  }
 
   // Server-side validation: Count ZIP rejections from message history
   // This prevents client stale state from bypassing the 2-rejection limit
@@ -972,39 +1079,36 @@ export async function processLeadMessage(req: LeadChatRequest): Promise<LeadChat
 
   // The address only enters the context inside save_lead, so once the visitor has typed one,
   // further turns (a correction, the "yes") are not failed attempts.
-  const addressTyped = askedField === 'address' && userTexts.some((t) => /\d+\s+\p{L}{2,}/u.test(t))
+  const typedAddress = userTexts.some((t) => /\d+\s+\p{L}{2,}/u.test(t))
+  const addressTyped = askedField === 'address' && typedAddress
   if (!addressTyped) {
     updatedContext.attempts = incrementAttempts(req.context, updatedContext, askedField)
   }
 
   // Fallback: the prompt below tells the model to promise a call (5+ attempts on one field, or 3
-  // off-topic messages). With a phone in hand, save what we have so the promise is kept.
+  // off-topic messages). The promise is kept when the phone is on file (saved above): close the lead.
   const maxAttempts = Math.max(
     updatedContext.attempts.name,
     updatedContext.attempts.zip,
     updatedContext.attempts.address,
   )
   let fallbackSaved = false
-  if ((maxAttempts >= 5 || updatedContext.offTopicCount >= 3) && updatedContext.phone && !updatedContext.leadSaved) {
-    const partial = await saveIncompleteLead(updatedContext)
-    if (partial) {
-      fallbackSaved = true
-      updatedContext.leadSaved = true
-      updatedContext.leadId = partial.id
-      toolCalls.push({
-        tool: 'save_lead',
-        args: {
-          name: updatedContext.name,
-          phone: updatedContext.phone,
-          zip: updatedContext.zip ?? '',
-          address: updatedContext.address ?? '',
-          incomplete: true,
-        },
-        result: { id: partial.id, isNew: true },
-        success: true,
-        duration_ms: 0,
-      })
-    }
+  if ((maxAttempts >= 5 || updatedContext.offTopicCount >= 3) && updatedContext.phone && updatedContext.leadId && !updatedContext.leadSaved) {
+    fallbackSaved = true
+    updatedContext.leadSaved = true
+    toolCalls.push({
+      tool: 'save_lead',
+      args: {
+        name: updatedContext.name,
+        phone: updatedContext.phone,
+        zip: updatedContext.zip ?? '',
+        address: updatedContext.address ?? '',
+        incomplete: true,
+      },
+      result: { id: updatedContext.leadId, isNew: true },
+      success: true,
+      duration_ms: 0,
+    })
   }
 
   const coverage = await getServiceAreaCities()
@@ -1075,6 +1179,9 @@ export async function processLeadMessage(req: LeadChatRequest): Promise<LeadChat
         // (Normal flow already validated ZIP during extraction.)
         if (reconciled.zip && !updatedContext.zip) {
           const covered = await isZipCovered(reconciled.zip)
+          if (covered === null) {
+            return { message: pickRandom(TECHNICAL_ERROR_MESSAGES), context: updatedContext, timestamp, llmCalls, toolCalls }
+          }
           if (!covered) {
             toolCalls.push({
               tool: 'save_lead',
@@ -1171,7 +1278,7 @@ export async function processLeadMessage(req: LeadChatRequest): Promise<LeadChat
     // Normal text response — extraction already ran before the LLM call.
     const content = choice.message.content ?? ''
 
-    if (looksLikeFalsePromise(content, updatedContext)) {
+    if (looksLikeFalsePromise(content, updatedContext, typedAddress)) {
       logger.warn('[lead-chat] false-promise detected, forcing save_lead', { responseLength: content.length })
       const forceStart = Date.now()
       const forced = await openrouter.chat.completions.create({
@@ -1250,8 +1357,11 @@ export async function processLeadMessage(req: LeadChatRequest): Promise<LeadChat
           })
         }
       }
-      // If forced call failed, fall through and let the original (premature) content
-      // be returned. The next user message will trigger the normal flow.
+      // The forced call saved nothing. The goodbye may stand only when the phone is already on file
+      // (leadId, set the turn the phone arrived); otherwise the visitor must not read a promise.
+      if (!updatedContext.leadId) {
+        return { message: pickRandom(SAVE_ERROR_MESSAGES), context: updatedContext, timestamp, llmCalls, toolCalls }
+      }
     }
 
     if (isLikelyOffTopic(sanitized, extracted, false)) {

@@ -2,11 +2,15 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createAdminClient } from '@/lib/supabase/server'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { CarolServices, type CreateLeadParams, type CreateAppointmentParams, type CallbackParams, type UpdateLeadParams } from '@/lib/services/carol-services'
-import { timingSafeEqual } from 'crypto'
 import { logger } from '@/lib/logger'
-import { CarolActionsSchema, parseJson } from '@/lib/validation/schemas'
+import { CarolActionsSchema, hasBearer, parseJson } from '@/lib/validation/schemas'
 import { notifyAdmins } from '@/lib/services/evolutionService'
 import { fireServerConversion } from '@/lib/tracking/server'
+import { normalizePhone } from '@/lib/formatters'
+
+/** A phone as `clientes.telefone` holds it (10 digits). One that is not a US number is kept as it came. */
+const storedPhone = (phone: unknown): string | undefined =>
+    phone ? normalizePhone(String(phone)) ?? String(phone) : undefined
 
 /** What a log line may say about an error: its code or name. The message can quote a row (name, phone, address). */
 const errorCode = (err: unknown): string =>
@@ -30,19 +34,8 @@ type ScheduleCallbackInput = Partial<CallbackParams>
 
 export async function POST(request: NextRequest) {
     // Auth: internal-only bearer token
-    const authHeader = request.headers.get('authorization') || ''
-    const internalSecret = process.env.CRON_SECRET
-
-    if (!internalSecret) {
-        logger.error('CRON_SECRET not configured')
-        return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-    }
-
-    const expectedAuth = `Bearer ${internalSecret}`
-    if (
-        authHeader.length !== expectedAuth.length ||
-        !timingSafeEqual(Buffer.from(authHeader), Buffer.from(expectedAuth))
-    ) {
+    if (!process.env.CRON_SECRET) logger.error('CRON_SECRET not configured')
+    if (!hasBearer(request, process.env.CRON_SECRET)) {
         return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
     }
 
@@ -64,11 +57,11 @@ export async function POST(request: NextRequest) {
                 break
 
             case 'update_lead':
-                result = await actionUpdateLead(supabase, services, params as UpdateLeadInput)
+                result = await actionUpdateLead(services, params as UpdateLeadInput)
                 break
 
             case 'create_appointment':
-                result = await actionCreateAppointment(supabase, services, session_id, params as CreateAppointmentInput)
+                result = await actionCreateAppointment(services, session_id, params as CreateAppointmentInput)
                 break
 
             case 'confirm_appointment':
@@ -128,7 +121,8 @@ export async function POST(request: NextRequest) {
 // Criar lead
 async function actionCreateLead(services: CarolServices, sessionId: string, params: CreateLeadInput) {
     try {
-        const { name, phone, email, zip_code, service_interest, notes } = params
+        const { name, email, zip_code, service_interest, notes } = params
+        const phone = storedPhone(params.phone)
         const result = await services.createLead(
             { name, phone, email, zip_code, service_interest, notes } as CreateLeadParams,
             sessionId
@@ -160,23 +154,15 @@ async function actionCreateLead(services: CarolServices, sessionId: string, para
 }
 
 // Atualizar lead
-async function actionUpdateLead(supabase: SupabaseClient, services: CarolServices, params: UpdateLeadInput) {
+async function actionUpdateLead(services: CarolServices, params: UpdateLeadInput) {
     try {
-        const { client_id, phone, updates } = params
+        const { client_id, updates } = params
+        const phone = storedPhone(params.phone)
 
         let clientId = client_id
 
-        // Se não tem client_id, buscar pelo telefone
-        if (!clientId && phone) {
-            const { data } = await supabase
-                .from('clientes')
-                .select('id')
-                .eq('telefone', phone)
-                .is('deleted_at', null)
-                .single()
-
-            clientId = data?.id
-        }
+        // No client_id: the same phone lookup the chat uses (newest row that is not archived)
+        if (!clientId && phone) clientId = (await services.findCustomerByPhone(phone)).client_id
 
         if (!clientId) {
             return { status: 'not_found', message: 'Client not found' }
@@ -190,31 +176,22 @@ async function actionUpdateLead(supabase: SupabaseClient, services: CarolService
 }
 
 // Criar agendamento
-async function actionCreateAppointment(supabase: SupabaseClient, services: CarolServices, sessionId: string, params: CreateAppointmentInput) {
+async function actionCreateAppointment(services: CarolServices, sessionId: string, params: CreateAppointmentInput) {
     try {
         const {
             client_id,
-            phone,
             service_type,
             date,
             time,
             duration = 180,
             notes
         } = params
+        const phone = storedPhone(params.phone)
 
         let clientId = client_id
 
-        // Buscar cliente pelo telefone se necessário
-        if (!clientId && phone) {
-            const { data } = await supabase
-                .from('clientes')
-                .select('id')
-                .eq('telefone', phone)
-                .is('deleted_at', null)
-                .single()
-
-            clientId = data?.id
-        }
+        // No client_id: the same phone lookup the chat uses (newest row that is not archived)
+        if (!clientId && phone) clientId = (await services.findCustomerByPhone(phone)).client_id
 
         if (!clientId) {
             return { status: 'error', message: 'Client not found. Create lead first.' }
@@ -344,7 +321,8 @@ async function actionSendQuote(supabase: SupabaseClient, sessionId: string, para
 // Agendar callback
 async function actionScheduleCallback(services: CarolServices, sessionId: string, params: ScheduleCallbackInput) {
     try {
-        const { client_id, phone, preferred_time, notes } = params
+        const { client_id, preferred_time, notes } = params
+        const phone = storedPhone(params.phone)
         return await services.scheduleCallback(
             { client_id, phone, preferred_time, notes } as CallbackParams,
             sessionId

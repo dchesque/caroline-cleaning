@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createAdminClient } from '@/lib/supabase/server'
 import { timingSafeEqual } from 'crypto'
 import { logger } from '@/lib/logger'
+import { normalizePhone } from '@/lib/formatters'
 
 // ============================================
 // TIPOS DE EVENTOS RECEBIDOS DO N8N
@@ -71,7 +72,8 @@ export async function POST(request: NextRequest) {
                 return await handleChatResponse(supabase, payload.data)
 
             case 'notification.dashboard':
-                return await handleDashboardNotification(supabase, payload.data)
+                // Accepted so an n8n flow that still sends it gets its 200; nothing is stored or logged.
+                return NextResponse.json({ success: true })
 
             case 'client.update':
                 return await handleClientUpdate(supabase, payload.data)
@@ -141,16 +143,6 @@ async function handleChatResponse(supabase: AdminClient, data: Record<string, un
     })
 }
 
-async function handleDashboardNotification(supabase: AdminClient, data: Record<string, unknown>) {
-    const { type, title, message } = data
-
-    // Salvar notificação (se você tiver uma tabela de notificações)
-    // Por enquanto, apenas loga
-    logger.info(`[Notification] ${type}: ${title} - ${message}`)
-
-    return NextResponse.json({ success: true })
-}
-
 const ALLOWED_CLIENT_FIELDS = ['nome', 'email', 'telefone', 'endereco_completo', 'notas']
 const ALLOWED_APPOINTMENT_FIELDS = ['status', 'data', 'horario_inicio', 'notas', 'tipo']
 
@@ -177,6 +169,13 @@ async function handleClientUpdate(supabase: AdminClient, data: Record<string, un
             { error: 'No valid fields to update' },
             { status: 400 }
         )
+    }
+
+    // The app stores and looks up 10 digits: any other format would never match this person again.
+    if ('telefone' in sanitizedUpdates) {
+        const phone = normalizePhone(String(sanitizedUpdates.telefone ?? ''))
+        if (!phone) return NextResponse.json({ error: 'Invalid phone' }, { status: 400 })
+        sanitizedUpdates.telefone = phone
     }
 
     const { data: updated, error } = await supabase

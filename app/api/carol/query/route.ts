@@ -1,9 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminClient } from '@/lib/supabase/server'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { timingSafeEqual } from 'crypto'
 import { logger } from '@/lib/logger'
-import { CarolQuerySchema, parseJson } from '@/lib/validation/schemas'
+import { CarolQuerySchema, hasBearer, parseJson } from '@/lib/validation/schemas'
+import { CarolServices } from '@/lib/services/carol-services'
+import { normalizePhone } from '@/lib/formatters'
+
+/** A phone as `clientes.telefone` holds it (10 digits). One that is not a US number is kept as it came. */
+const storedPhone = (phone: unknown): string => normalizePhone(String(phone)) ?? String(phone)
 
 function escapeLikePattern(value: string): string {
     return value.replace(/[%_\\]/g, '\\$&');
@@ -19,19 +23,8 @@ type ServiceAreasParams = { zip_code?: string }
 
 export async function POST(request: NextRequest) {
     // Auth: internal-only bearer token
-    const authHeader = request.headers.get('authorization') || ''
-    const internalSecret = process.env.CRON_SECRET
-
-    if (!internalSecret) {
-        logger.error('CRON_SECRET not configured')
-        return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-    }
-
-    const expectedAuth = `Bearer ${internalSecret}`
-    if (
-        authHeader.length !== expectedAuth.length ||
-        !timingSafeEqual(Buffer.from(authHeader), Buffer.from(expectedAuth))
-    ) {
+    if (!process.env.CRON_SECRET) logger.error('CRON_SECRET not configured')
+    if (!hasBearer(request, process.env.CRON_SECRET)) {
         return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
     }
 
@@ -103,9 +96,12 @@ async function queryClientInfo(supabase: SupabaseClient, params: ClientInfoParam
     if (client_id) {
         query = query.eq('id', client_id)
     } else if (phone) {
-        // lookups skip archived customers; a read by id does not
-        query = query.eq('telefone', phone).is('deleted_at', null)
+        // the same phone lookup the chat uses: newest row that is not archived
+        const found = await new CarolServices().findCustomerByPhone(storedPhone(phone))
+        if (!found.client_id) return null
+        query = query.eq('id', found.client_id)
     } else if (email) {
+        // lookups skip archived customers; a read by id does not
         query = query.eq('email', email).is('deleted_at', null)
     } else {
         return null
@@ -123,17 +119,8 @@ async function queryClientHistory(supabase: SupabaseClient, params: ClientHistor
 
     let clientId = client_id
 
-    // Se passou telefone, buscar client_id
-    if (!clientId && phone) {
-        const { data: client } = await supabase
-            .from('clientes')
-            .select('id')
-            .eq('telefone', phone)
-            .is('deleted_at', null)
-            .single()
-
-        clientId = client?.id
-    }
+    // No client_id: the same phone lookup the chat uses (newest row that is not archived)
+    if (!clientId && phone) clientId = (await new CarolServices().findCustomerByPhone(storedPhone(phone))).client_id
 
     if (!clientId) return { appointments: [], total_spent: 0 }
 

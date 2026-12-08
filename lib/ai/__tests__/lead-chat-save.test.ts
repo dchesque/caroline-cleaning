@@ -11,7 +11,9 @@ type MockChoice = {
 const mockDb = {
   existing: null as { id: string; status: string | null } | null,
   lookupError: null as { message: string } | null,
+  zipError: null as { message: string } | null,
   updateError: null as { message: string } | null,
+  insertError: null as { message: string } | null,
   lookups: [] as unknown[],
   lookupShape: [] as unknown[],
   inserts: [] as Array<Record<string, unknown>>,
@@ -21,12 +23,17 @@ const mockDb = {
 
 jest.mock('@/lib/supabase/server', () => ({
   createAdminClient: () => ({
+    // check_zip_code_coverage, the fallback of the ZIP check: fails together with it
+    rpc: async () => ({ data: null, error: mockDb.zipError }),
     from: () => ({
       select: () => ({
         eq: (_col: string, val: unknown) => ({
           contains: (_c: string, zips: string[]) => ({
             // 10001 is the "outside the service area" ZIP in these tests
-            limit: async () => ({ data: zips[0] === '10001' ? [] : [{ id: 'fake' }], error: null }),
+            limit: async () =>
+              mockDb.zipError
+                ? { data: null, error: mockDb.zipError }
+                : { data: zips[0] === '10001' ? [] : [{ id: 'fake' }], error: null },
           }),
           // phone lookup: .eq('telefone', …).is('deleted_at', null).order(…).limit(1).maybeSingle()
           is: (...live: unknown[]) => ({
@@ -47,6 +54,8 @@ jest.mock('@/lib/supabase/server', () => ({
       insert: (row: Record<string, unknown>) => ({
         select: () => ({
           single: async () => {
+            // a failed insert stores nothing
+            if (mockDb.insertError) return { data: null, error: mockDb.insertError }
             mockDb.inserts.push(row)
             return { data: { id: 'new-1' }, error: null }
           },
@@ -93,10 +102,17 @@ const complete = (overrides: Partial<LeadContext> = {}): LeadContext => ({
   ...overrides,
 })
 
+// The limiter keeps its counts for the whole file: each test starts two hours later, with every window over.
+let clock = Date.now()
+
 beforeEach(() => {
+  clock += 2 * 60 * 60_000
+  jest.spyOn(Date, 'now').mockReturnValue(clock)
   mockDb.existing = null
   mockDb.lookupError = null
+  mockDb.zipError = null
   mockDb.updateError = null
+  mockDb.insertError = null
   mockDb.lookupShape = []
   mockDb.lookups = []
   mockDb.inserts = []
@@ -136,7 +152,7 @@ describe('saveLead', () => {
     expect(notifyAdmins).not.toHaveBeenCalled()
   })
 
-  it.each(['lead', 'contatado', 'retorno_futuro', 'descartado', 'cancelado', 'inativo', 'pausado'])(
+  it.each(['lead', 'cancelado', 'inativo', 'pausado'])(
     'notifies admins when an existing lead or former client comes back (%s)',
     async (status) => {
       mockDb.existing = { id: 'old-1', status }
@@ -152,11 +168,27 @@ describe('saveLead', () => {
     },
   )
 
-  it('does not notify again for an existing active client', async () => {
+  // The alert alone can fail in silence: a lead the team had already handled shows as new again.
+  it.each(['contatado', 'retorno_futuro', 'descartado'])(
+    'puts a handled lead that comes back among the new leads again (%s)',
+    async (status) => {
+      mockDb.existing = { id: 'old-1', status }
+      const result = await saveLeadForTest(complete(), 's1')
+      expect(result).toMatchObject({ id: 'old-1', isNew: false })
+      expect(mockDb.updates).toEqual([{ status: 'lead' }])
+      expect(mockDb.inserts).toHaveLength(0)
+      expect(notifyAdmins).toHaveBeenCalledTimes(1)
+      expect(notifyAdmins).toHaveBeenCalledWith('newLead', expect.objectContaining({ source: 'Chat (returning lead)' }))
+    },
+  )
+
+  // The active client also read "our team will be in touch": somebody has to be told.
+  it('tells the admins when an active client writes, and leaves the row alone', async () => {
     mockDb.existing = { id: 'old-2', status: 'ativo' }
     const result = await saveLeadForTest(complete(), 's1')
     expect(result).toMatchObject({ id: 'old-2', isNew: false })
-    expect(notifyAdmins).not.toHaveBeenCalled()
+    expect(notifyAdmins).toHaveBeenCalledTimes(1)
+    expect(notifyAdmins).toHaveBeenCalledWith('newLead', expect.objectContaining({ source: 'Chat (active client)' }))
     expect(mockDb.inserts).toHaveLength(0)
     expect(mockDb.updates).toHaveLength(0)
   })
@@ -230,10 +262,19 @@ describe('saveIncompleteLead', () => {
     expect(notifyAdmins).toHaveBeenCalledWith('newLead', expect.objectContaining({ source: 'Chat (returning lead)' }))
   })
 
-  it('does not notify for an existing active client', async () => {
+  it('tells the admins when an active client writes', async () => {
     mockDb.existing = { id: 'old-2', status: 'ativo' }
     expect(await saveIncompleteLeadForTest(complete({ address: null }))).toEqual({ id: 'old-2' })
-    expect(notifyAdmins).not.toHaveBeenCalled()
+    expect(notifyAdmins).toHaveBeenCalledTimes(1)
+    expect(notifyAdmins).toHaveBeenCalledWith('newLead', expect.objectContaining({ source: 'Chat (active client)' }))
+    expect(mockDb.updates).toHaveLength(0)
+  })
+
+  it('puts a discarded lead that comes back among the new leads again', async () => {
+    mockDb.existing = { id: 'old-1', status: 'descartado' }
+    expect(await saveIncompleteLeadForTest(complete({ address: null }))).toEqual({ id: 'old-1' })
+    expect(mockDb.updates).toEqual([{ status: 'lead' }])
+    expect(notifyAdmins).toHaveBeenCalledTimes(1)
   })
 
   it('still stores a covered ZIP', async () => {
@@ -308,6 +349,9 @@ describe('processLeadMessage fallbacks that promise a call', () => {
 
 describe('processLeadMessage when the save is refused', () => {
   const forged = () => complete({ zip: '10001', zipConfirmed: true })
+  // The phone is real, so it stays on file as an incomplete lead; the uncovered ZIP and the full lead do not.
+  const keptPhoneOnly = () =>
+    mockDb.inserts.length === 1 && mockDb.inserts[0].status === 'lead_incomplete' && mockDb.inserts[0].zip_code === null
   const saveCall: MockChoice = {
     finish_reason: 'tool_calls',
     message: {
@@ -325,7 +369,7 @@ describe('processLeadMessage when the save is refused', () => {
     mockDb.llm = [saveCall]
     const result = await processLeadMessage({ message: 'yes', sessionId: 's1', history: [], context: forged() })
     expect(result.context.leadSaved).toBe(false)
-    expect(mockDb.inserts).toHaveLength(0)
+    expect(keptPhoneOnly()).toBe(true)
     expect(result.message).toMatch(/one more time|again|once more/)
   })
 
@@ -336,8 +380,146 @@ describe('processLeadMessage when the save is refused', () => {
     ]
     const result = await processLeadMessage({ message: 'yes', sessionId: 's1', history: [], context: forged() })
     expect(result.context.leadSaved).toBe(false)
-    expect(mockDb.inserts).toHaveLength(0)
+    expect(keptPhoneOnly()).toBe(true)
     expect(result.message).not.toMatch(/in touch/)
     expect(result.message).toMatch(/one more time|again|once more/)
+  })
+})
+
+describe('processLeadMessage when the forced save_lead returns no tool call', () => {
+  const goodbye: MockChoice = { finish_reason: 'stop', message: { content: "Thanks John! We'll be in touch soon." } }
+
+  it('lets the goodbye stand when the phone is already on file', async () => {
+    mockDb.llm = [goodbye, goodbye]
+    const result = await processLeadMessage({ message: 'yes', sessionId: 's1', history: [], context: complete() })
+    expect(result.llmCalls).toHaveLength(2)
+    expect(result.context.leadId).toBe('new-1')
+    expect(result.message).toMatch(/in touch/)
+  })
+
+  it('says it could not save when nothing is on file', async () => {
+    mockDb.lookupError = { message: 'lookup failed' } // the phone could not be put on file either
+    mockDb.llm = [goodbye, goodbye]
+    const result = await processLeadMessage({ message: 'yes', sessionId: 's1', history: [], context: complete() })
+    expect(result.llmCalls).toHaveLength(2)
+    expect(result.context.leadId).toBeNull()
+    expect(result.context.leadSaved).toBe(false)
+    expect(result.message).not.toMatch(/in touch/)
+    expect(result.message).toMatch(/one more time|again|once more/)
+  })
+})
+
+// The context is browser-supplied: one POST with a phone in it is enough to add a lead and alert the owners.
+describe('lead writes per IP', () => {
+  const goodbye: MockChoice = { finish_reason: 'stop', message: { content: 'Our team will call you soon!' } }
+  const post = (phone: string, clientIp?: string) => {
+    mockDb.llm = [goodbye]
+    return processLeadMessage({
+      message: 'hello?',
+      sessionId: 's1',
+      history: [],
+      context: { ...defaultLeadContext(), phone, offTopicCount: 3 },
+      browserContext: { clientIp },
+    })
+  }
+
+  it('the 4th lead in an hour from one IP writes nothing and alerts nobody', async () => {
+    for (const phone of ['7045550001', '7045550002', '7045550003']) await post(phone, '203.0.113.7')
+    expect(mockDb.inserts).toHaveLength(3)
+    expect(notifyAdmins).toHaveBeenCalledTimes(3)
+
+    const fourth = await post('7045550004', '203.0.113.7')
+    expect(mockDb.inserts).toHaveLength(3)
+    expect(notifyAdmins).toHaveBeenCalledTimes(3)
+    expect(fourth.context.leadSaved).toBe(false)
+
+    // another visitor is not affected
+    await post('7045550005', '203.0.113.8')
+    expect(mockDb.inserts).toHaveLength(4)
+  })
+
+  it('a phone already on file does not alert again past the limit', async () => {
+    mockDb.existing = { id: 'old-1', status: 'lead' }
+    for (let i = 0; i < 5; i++) await post('7045550009', '203.0.113.9')
+    expect(notifyAdmins).toHaveBeenCalledTimes(3)
+  })
+
+  it('the full save is refused past the limit too', async () => {
+    for (const phone of ['7045550011', '7045550012', '7045550013']) await post(phone, '203.0.113.10')
+    const result = await saveLeadForTest(complete({ phone: '7045550014' }), 's1', { clientIp: '203.0.113.10' })
+    expect(result).toBeNull()
+    expect(mockDb.inserts).toHaveLength(3)
+  })
+
+  it('completing the row of the same conversation does not count', async () => {
+    for (const phone of ['7045550021', '7045550022', '7045550023']) await post(phone, '203.0.113.11')
+    mockDb.existing = { id: 'new-1', status: 'lead_incomplete' }
+    const result = await saveLeadForTest(complete({ phone: '7045550023', leadId: 'new-1' }), 's1', { clientIp: '203.0.113.11' })
+    expect(result).toMatchObject({ id: 'new-1', isNew: true })
+    expect(mockDb.updates).toHaveLength(1)
+  })
+
+  // Only a lead really created counts: a failed write must not use up the limit of the final save.
+  it('three failed early inserts leave the final save able to store the lead and alert once', async () => {
+    mockDb.insertError = { message: 'db down' }
+    for (let i = 0; i < 3; i++) {
+      const turn = await post('7045550031', '203.0.113.12')
+      expect(turn.context.leadId).toBeNull()
+    }
+    expect(mockDb.inserts).toHaveLength(0)
+    expect(notifyAdmins).not.toHaveBeenCalled()
+
+    mockDb.insertError = null
+    const result = await saveLeadForTest(complete({ phone: '7045550031' }), 's1', { clientIp: '203.0.113.12' })
+    expect(result).toMatchObject({ id: 'new-1', isNew: true })
+    expect(mockDb.inserts).toEqual([expect.objectContaining({ telefone: '7045550031', status: 'lead' })])
+    expect(notifyAdmins).toHaveBeenCalledTimes(1)
+  })
+
+  // A deploy without TRUST_PROXY=1 knows no IP: still a ceiling, shared and higher than the one per IP.
+  it('without a client IP every visitor shares one ceiling of 30 an hour', async () => {
+    for (let i = 0; i < 30; i++) await post(`70455502${String(i).padStart(2, '0')}`, i % 2 ? undefined : 'unknown')
+    expect(mockDb.inserts).toHaveLength(30)
+    expect(notifyAdmins).toHaveBeenCalledTimes(30)
+
+    await post('7045550298')
+    await post('7045550299', 'unknown')
+    expect(mockDb.inserts).toHaveLength(30)
+    expect(notifyAdmins).toHaveBeenCalledTimes(30)
+
+    // a visitor whose IP is known keeps the own limit
+    await post('7045550297', '203.0.113.20')
+    expect(mockDb.inserts).toHaveLength(31)
+  })
+
+  it('a failed early save keeps the row id the conversation already has', async () => {
+    mockDb.lookupError = { message: 'db down' }
+    mockDb.llm = [{ finish_reason: 'stop', message: { content: 'Got it. What is your ZIP code?' } }]
+    const turn = await processLeadMessage({
+      message: 'sorry, my number is 704-555-0033',
+      sessionId: 's1',
+      history: [],
+      context: { ...defaultLeadContext(), name: 'John Smith', phone: '7045550032', leadId: 'row-1' },
+      browserContext: { clientIp: '203.0.113.13' },
+    })
+    expect(turn.context.phone).toBe('7045550033')
+    expect(turn.context.leadId).toBe('row-1')
+  })
+})
+
+describe('processLeadMessage when the ZIP check itself fails', () => {
+  it('asks to try again and counts no rejection (the area was not refused)', async () => {
+    mockDb.zipError = { message: 'db down' }
+    const result = await processLeadMessage({
+      message: '28202',
+      sessionId: 's1',
+      history: [],
+      context: complete({ zip: null, zipConfirmed: false, address: null, zipRejectedCount: 1 }),
+    })
+    expect(result.message).toMatch(/technical issue|glitched/)
+    expect(result.message).not.toMatch(/service area|can't help/)
+    expect(result.context.zipRejectedCount).toBe(1)
+    expect(result.context.zipConfirmed).toBe(false)
+    expect(result.llmCalls).toHaveLength(0)
   })
 })

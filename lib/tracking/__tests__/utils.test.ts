@@ -1,5 +1,5 @@
 import { createHash } from 'crypto'
-import { generateEventId } from '@/lib/tracking/utils'
+import { generateEventId, normalizeCity } from '@/lib/tracking/utils'
 import { hashData } from '@/lib/tracking/meta-capi'
 
 jest.mock('@/lib/supabase/server', () => ({ createAdminClient: jest.fn() }))
@@ -15,5 +15,15 @@ describe('tracking utils', () => {
 
   it('hashData returns empty string for empty input', () => {
     expect(hashData('')).toBe('')
+  })
+
+  // Meta matches the city as letters only, without the state the form's placeholder suggests
+  it.each([
+    ['Fort Mill, SC', 'fortmill'],
+    [' Charlotte ', 'charlotte'],
+    ['Rock-Hill', 'rockhill'],
+    ['28202', ''],
+  ])('normalizeCity(%j) is %j', (input, expected) => {
+    expect(normalizeCity(input)).toBe(expected)
   })
 })

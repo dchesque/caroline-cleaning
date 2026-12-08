@@ -50,7 +50,13 @@ const sourceLabels = {
   form: 'Formulário de Contato'
 }
 
-export function LeadDetailModal({ lead, open, onOpenChange, onLeadUpdated, onConvert }: LeadDetailModalProps) {
+// Remounted per lead: the notes field (and the return-date form) must start from the lead being
+// opened, not keep what was typed for the previous one.
+export function LeadDetailModal(props: LeadDetailModalProps) {
+  return <LeadDetailModalBody key={props.lead?.id} {...props} />
+}
+
+function LeadDetailModalBody({ lead, open, onOpenChange, onLeadUpdated, onConvert }: LeadDetailModalProps) {
   const { t, locale } = useAdminI18n()
   const leadsT = t('leads')
   const common = t('common')
@@ -72,6 +78,11 @@ export function LeadDetailModal({ lead, open, onOpenChange, onLeadUpdated, onCon
 
   if (!lead) return null
 
+  // The chat asks for the street address; it is on the clientes row (select '*'), not in the row type
+  const address = lead.source === 'chat'
+    ? (lead.original_record as { endereco_completo?: string | null }).endereco_completo
+    : null
+
   const getStatusLabel = (status: string) => {
     return leadsT.status?.[status as keyof typeof leadsT.status] || status
   }
@@ -87,6 +98,13 @@ export function LeadDetailModal({ lead, open, onOpenChange, onLeadUpdated, onCon
   }
 
   const handleStatusChange = async (newStatus: string) => {
+    // "Convertido" is not a plain status: it goes through the conversion, which creates the
+    // client and checks for a duplicate phone.
+    if (newStatus === 'convertido') {
+      onConvert?.(lead)
+      return
+    }
+
     setIsSaving(true)
 
     try {
@@ -102,10 +120,8 @@ export function LeadDetailModal({ lead, open, onOpenChange, onLeadUpdated, onCon
         return
       }
 
-      // clientes has no 'novo'/'convertido' status: chat leads use 'lead'/'ativo'
-      if (lead.source === 'chat') {
-        updateData.status = newStatus === 'novo' ? 'lead' : newStatus === 'convertido' ? 'ativo' : newStatus
-      }
+      // clientes has no 'novo' status: chat leads use 'lead'
+      if (lead.source === 'chat' && newStatus === 'novo') updateData.status = 'lead'
 
       mustHit(await supabase
         .from(lead.source === 'chat' ? 'clientes' : 'contact_leads')
@@ -156,7 +172,7 @@ export function LeadDetailModal({ lead, open, onOpenChange, onLeadUpdated, onCon
   }
 
   const handleSaveNotes = async () => {
-    if (notes === lead.notas) return
+    if (notes === (lead.notas || '')) return
 
     setIsSaving(true)
 
@@ -234,10 +250,16 @@ export function LeadDetailModal({ lead, open, onOpenChange, onLeadUpdated, onCon
                   {formatPhone(lead.telefone)}
                 </a>
               </div>
-              {lead.cidade && (
+              {address && (
                 <div className="flex items-center gap-2 text-sm">
                   <MapPin className="w-4 h-4 text-muted-foreground" />
-                  {lead.cidade}
+                  {address}
+                </div>
+              )}
+              {lead.location_display !== '—' && (
+                <div className="flex items-center gap-2 text-sm">
+                  <MapPin className="w-4 h-4 text-muted-foreground" />
+                  {lead.location_display}
                 </div>
               )}
             </div>

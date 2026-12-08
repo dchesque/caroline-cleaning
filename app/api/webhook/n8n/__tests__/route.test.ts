@@ -4,7 +4,7 @@ process.env.N8N_WEBHOOK_SECRET = 'test-secret'
 
 const select = jest.fn()
 const eq = jest.fn(() => ({ select }))
-const update = jest.fn(() => ({ eq }))
+const update = jest.fn<{ eq: typeof eq }, [Record<string, unknown>]>(() => ({ eq }))
 const from = jest.fn(() => ({ update }))
 const createClient = jest.fn()
 
@@ -16,7 +16,7 @@ jest.mock('@/lib/logger', () => ({ logger: { error: jest.fn(), warn: jest.fn(), 
 
 import { POST } from '../route'
 
-const call = (headers: Record<string, string> = {}) =>
+const call = (headers: Record<string, string> = {}, updates: Record<string, unknown> = { nome: 'Ana' }) =>
   POST(
     new NextRequest('http://localhost/api/webhook/n8n', {
       method: 'POST',
@@ -24,7 +24,7 @@ const call = (headers: Record<string, string> = {}) =>
       body: JSON.stringify({
         event: 'client.update',
         timestamp: new Date().toISOString(),
-        data: { client_id: 'c1', updates: { nome: 'Ana' } },
+        data: { client_id: 'c1', updates },
       }),
     })
   )
@@ -50,6 +50,19 @@ describe('POST /api/webhook/n8n', () => {
     expect(res.status).toBe(200)
     expect(select).toHaveBeenCalledWith('id')
     expect(createClient).not.toHaveBeenCalled()
+  })
+
+  // The app stores and looks up 10 digits: another format would never match the same person again.
+  it('stores the phone of client.update as 10 digits', async () => {
+    const res = await call({ 'x-webhook-timestamp': new Date().toISOString() }, { telefone: '+1 704-555-1234' })
+    expect(res.status).toBe(200)
+    expect(update).toHaveBeenCalledWith({ telefone: '7045551234' })
+  })
+
+  it('refuses a phone that is not a US number', async () => {
+    const res = await call({ 'x-webhook-timestamp': new Date().toISOString() }, { telefone: '555-1234' })
+    expect(res.status).toBe(400)
+    expect(update).not.toHaveBeenCalled()
   })
 
   it('returns 404 when the update matches no row', async () => {

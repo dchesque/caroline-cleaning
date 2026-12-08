@@ -1,4 +1,4 @@
-import { TrackingEventSchema, LeadContextSchema, ContactRequestSchema, ChatRequestSchema, parseJson } from '../schemas'
+import { TrackingEventSchema, LeadContextSchema, ContactRequestSchema, ChatRequestSchema, parseJson, hasBearer } from '../schemas'
 import { defaultLeadContext, type LeadContext } from '@/types/lead-chat'
 
 describe('TrackingEventSchema', () => {
@@ -43,6 +43,26 @@ describe('TrackingEventSchema', () => {
     })
 })
 
+describe('hasBearer', () => {
+    const req = (authorization?: string) => new Request('http://x', { headers: authorization ? { authorization } : {} })
+
+    it('aceita só o cabeçalho exato', () => {
+        expect(hasBearer(req('Bearer secret'), 'secret')).toBe(true)
+        expect(hasBearer(req('Bearer secreT'), 'secret')).toBe(false)
+        expect(hasBearer(req('secret'), 'secret')).toBe(false)
+        expect(hasBearer(req(), 'secret')).toBe(false)
+    })
+
+    it('recusa tudo quando o segredo não está definido', () => {
+        expect(hasBearer(req('Bearer '), undefined)).toBe(false)
+        expect(hasBearer(req('Bearer '), '')).toBe(false)
+    })
+
+    it('recusa, sem lançar erro, cabeçalho com o mesmo número de letras e mais bytes', () => {
+        expect(hasBearer(req('Bearer secr\u00e9t'), 'secret')).toBe(false)
+    })
+})
+
 describe('LeadContextSchema', () => {
     it('não descarta nenhum campo do contexto completo', () => {
         const full: LeadContext = {
@@ -58,6 +78,13 @@ describe('LeadContextSchema', () => {
             postSaveInteractionCount: 3,
         }
         expect(LeadContextSchema.parse(full)).toEqual(full)
+    })
+
+    // leadId vai para chat_logs.cliente_id (UUID): texto livre faria a gravação do log falhar
+    it('aceita leadId só como UUID', () => {
+        expect(LeadContextSchema.safeParse({ leadId: 'x' }).success).toBe(false)
+        expect(LeadContextSchema.safeParse({ leadId: '3f2c1d4e-5a6b-4c7d-8e9f-0a1b2c3d4e5f' }).success).toBe(true)
+        expect(LeadContextSchema.safeParse({ leadId: null }).success).toBe(true)
     })
 
     it('rejeita contador de tentativas fora do limite', () => {

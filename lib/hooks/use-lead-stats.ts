@@ -28,8 +28,18 @@ export function useLeadStats() {
         // Count form leads
         const { data: formLeads } = await supabase
           .from('contact_leads')
-          .select('status, created_at')
+          .select('status, created_at, cliente_id')
           .is('deleted_at', null)
+
+        // A converted chat lead becomes an active client and leaves the lead statuses above.
+        const { data: chatConverted } = await supabase
+          .from('clientes')
+          .select('id')
+          .eq('status', 'ativo')
+          .in('origem', ['lead_chat', 'chat_carol'])
+          .is('deleted_at', null)
+        // A client linked from a form lead is already counted by that form row.
+        const linked = new Set((formLeads || []).map(l => l.cliente_id))
 
         const calculateStats = (): LeadStats => {
           const allLeads = [
@@ -48,7 +58,9 @@ export function useLeadStats() {
               l.status === 'lead' || l.status === 'lead_incomplete'
             ).length,
             contatados: allLeads.filter(l => l.status === 'contatado').length,
-            convertidos: allLeads.filter(l => l.status === 'convertido').length
+            convertidos:
+              allLeads.filter(l => l.status === 'convertido').length +
+              (chatConverted || []).filter(c => !linked.has(c.id)).length
           }
         }
 

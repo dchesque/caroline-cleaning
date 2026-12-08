@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/server';
 import { notify, notifyOwner, reminderWindow } from '@/lib/notifications';
-import { timingSafeEqual } from 'crypto';
 import { logger } from '@/lib/logger';
+import { hasBearer } from '@/lib/validation/schemas';
 
 /**
  * Endpoint de Cron para disparar lembretes 1h antes do agendamento
@@ -10,21 +10,8 @@ import { logger } from '@/lib/logger';
  */
 export async function GET(request: NextRequest) {
     try {
-        // Auth check with timing-safe comparison
-        const authHeader = request.headers.get('authorization') || '';
-        const cronSecret = process.env.CRON_SECRET;
-
-        if (!cronSecret) {
-            logger.error('CRON_SECRET not configured');
-            return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-        }
-
-        // Timing-safe comparison
-        const expectedAuth = `Bearer ${cronSecret}`;
-        if (
-            authHeader.length !== expectedAuth.length ||
-            !timingSafeEqual(Buffer.from(authHeader), Buffer.from(expectedAuth))
-        ) {
+        if (!process.env.CRON_SECRET) logger.error('CRON_SECRET not configured');
+        if (!hasBearer(request, process.env.CRON_SECRET)) {
             return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
         }
 

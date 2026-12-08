@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { timingSafeEqual } from 'crypto'
 import { normalizePhone } from '@/lib/formatters'
 import type { TrackingEventName } from '@/lib/tracking/types'
 import type { LeadContext } from '@/types/lead-chat'
@@ -98,7 +99,7 @@ export const LeadContextSchema = z.object({
     phone: leadText,
     zip: leadText,
     address: leadText,
-    leadId: leadText,
+    leadId: z.guid().nullable().optional(), // written to chat_logs.cliente_id, a UUID column
     zipConfirmed: z.boolean().optional(),
     leadSaved: z.boolean().optional(),
     askedClosingQuestion: z.boolean().optional(),
@@ -112,6 +113,15 @@ export const LeadContextSchema = z.object({
 type _AllLeadFieldsListed = keyof LeadContext extends keyof z.infer<typeof LeadContextSchema> ? true : never
 const _allLeadFieldsListed: _AllLeadFieldsListed = true
 void _allLeadFieldsListed
+
+/** True when the Authorization header is exactly `Bearer <secret>` (constant-time). False when the secret is not set. */
+export function hasBearer(request: Request, secret: string | undefined): boolean {
+    if (!secret) return false
+    const given = Buffer.from(request.headers.get('authorization') ?? '')
+    const expected = Buffer.from(`Bearer ${secret}`)
+    // Byte lengths, not string lengths: timingSafeEqual throws when the buffers differ in size.
+    return given.length === expected.length && timingSafeEqual(given, expected)
+}
 
 export async function parseJson<T>(
     request: Request,

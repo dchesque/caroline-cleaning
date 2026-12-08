@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminClient, requireAdmin } from '@/lib/supabase/server'
-import { timingSafeEqual } from 'crypto'
 import { logger } from '@/lib/logger'
 import type { NotificationType } from '@/lib/notifications'
+import { hasBearer } from '@/lib/validation/schemas'
 
 interface NotificationPayload {
     channel: 'whatsapp' | 'email' | 'sms'
@@ -11,20 +11,9 @@ interface NotificationPayload {
     data: Record<string, unknown>
 }
 
-function verifyInternalToken(authHeader: string): boolean {
-    const internalSecret = process.env.CRON_SECRET
-    if (!internalSecret) return false
-    const expectedAuth = `Bearer ${internalSecret}`
-    if (authHeader.length !== expectedAuth.length) return false
-    return timingSafeEqual(Buffer.from(authHeader), Buffer.from(expectedAuth))
-}
-
 export async function POST(request: NextRequest) {
     // Auth: accept internal bearer token OR admin session
-    const authHeader = request.headers.get('authorization') || ''
-    const hasValidToken = verifyInternalToken(authHeader)
-
-    if (!hasValidToken) {
+    if (!hasBearer(request, process.env.CRON_SECRET)) {
         // Fall back to session-based admin auth
         if (!(await requireAdmin())) {
             return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })

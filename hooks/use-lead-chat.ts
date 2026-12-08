@@ -182,7 +182,8 @@ export function useLeadChat() {
         })
 
         if (!response.ok) {
-          const errorData = await response.json()
+          // A proxy error page (502 in HTML) is not JSON: never show the parser's message to the visitor
+          const errorData = await response.json().catch(() => ({}))
           throw new Error(errorData.error || 'Failed to send message')
         }
 
