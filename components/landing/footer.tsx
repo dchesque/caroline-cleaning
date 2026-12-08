@@ -3,6 +3,7 @@ import { Facebook, Instagram, Twitter, MapPin, Phone, Mail, Clock, MessageCircle
 import { getBusinessSettingsServer, getPublicServiceAreas } from '@/lib/business-config-server'
 import { Button } from '@/components/ui/button'
 import { FooterContactLinks } from '@/components/landing/footer-contact-links'
+import { serviceAreaText } from '@/lib/formatters'
 
 async function getFooterData() {
     const [config, areas] = await Promise.all([getBusinessSettingsServer(), getPublicServiceAreas()])
@@ -11,6 +12,7 @@ async function getFooterData() {
 
 export async function Footer() {
     const { config, areas } = await getFooterData()
+    const address = config.business_address || serviceAreaText(areas)
 
     return (
         <footer className="bg-foreground text-brandy-rose-100 py-12 md:py-16">
@@ -23,9 +25,9 @@ export async function Footer() {
                                 {config.business_name || 'Chesque'}
                             </span>
                         </Link>
-                        <p className="text-sm text-brandy-rose-200/80 mb-6">
-                            {config.business_description || 'Serving Fort Mill, SC, Charlotte, NC, and nearby cities with premium cleaning services tailored to your lifestyle.'}
-                        </p>
+                        {config.business_description && (
+                            <p className="text-sm text-brandy-rose-200/80 mb-6">{config.business_description}</p>
+                        )}
                         <div className="flex gap-4">
                             {config.social_facebook && (
                                 <a href={config.social_facebook} aria-label="Facebook" className="hover:text-white transition-colors" target="_blank" rel="noopener noreferrer">
@@ -56,23 +58,21 @@ export async function Footer() {
                     </div>
 
                     {/* Service Areas */}
-                    <div className="col-span-1">
-                        <h3 className="text-white font-semibold mb-6">Service Areas</h3>
-                        <p className="text-sm text-brandy-rose-200/80 leading-relaxed">
-                            {areas.length > 0 ? (
-                                areas.map(area => {
+                    {areas.length > 0 && (
+                        <div className="col-span-1">
+                            <h3 className="text-white font-semibold mb-6">Service Areas</h3>
+                            <p className="text-sm text-brandy-rose-200/80 leading-relaxed">
+                                {areas.map(area => {
                                     const areaName = area.nome;
                                     const suffix = area.nome !== area.cidade ? `, ${area.cidade}` : (area.estado ? `, ${area.estado}` : '');
                                     return `${areaName}${suffix}`;
-                                }).join(' • ')
-                            ) : (
-                                'Fort Mill, SC • Charlotte, NC • Matthews, NC • Pineville, NC'
-                            )}
-                        </p>
-                    </div>
+                                }).join(' • ')}
+                            </p>
+                        </div>
+                    )}
 
                     {/* Contact */}
-                    <div className="col-span-1">
+                    <div id="footer-contact" className="col-span-1">
                         <h3 className="text-white font-semibold mb-6">Contact</h3>
                         <ul className="space-y-4 text-sm">
                             <FooterContactLinks
@@ -83,10 +83,12 @@ export async function Footer() {
                                 <Mail className="w-5 h-5 text-brandy-rose-500 shrink-0" />
                                 <span>{config.business_email || 'hello@chesquecleaning.com'}</span>
                             </li>
-                            <li className="flex gap-3">
-                                <MapPin className="w-5 h-5 text-brandy-rose-500 shrink-0" />
-                                <span>{config.business_address || 'Fort Mill, SC • Charlotte, NC'}</span>
-                            </li>
+                            {address && (
+                                <li className="flex gap-3">
+                                    <MapPin className="w-5 h-5 text-brandy-rose-500 shrink-0" />
+                                    <span>{address}</span>
+                                </li>
+                            )}
                         </ul>
                     </div>
                 </div>

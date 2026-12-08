@@ -492,12 +492,12 @@ export default function PaginaInicialConfigPage() {
                                             id="ba-stat-region"
                                             value={config.before_after_stat_region ?? ''}
                                             onChange={(e) => setConfig({ ...config, before_after_stat_region: e.target.value })}
-                                            placeholder="Tampa Bay"
+                                            placeholder="Fort Mill & Charlotte"
                                             className={inputClasses}
                                         />
                                     </div>
                                 </div>
-                                <p className="text-xs text-muted-foreground">Renders as: <span className="font-medium">{`${config.before_after_stat_count ?? 0}+ homes transformed in ${config.before_after_stat_region ?? ''}`}</span></p>
+                                <p className="text-xs text-muted-foreground">Renders as: <span className="font-medium">{`${config.before_after_stat_count ?? 0}+ homes transformed${config.before_after_stat_region ? ` in ${config.before_after_stat_region}` : ' in <service-area cities>'}`}</span></p>
                             </div>
                         </AccordionContent>
                     </AccordionItem>

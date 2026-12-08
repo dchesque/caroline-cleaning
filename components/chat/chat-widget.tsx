@@ -10,6 +10,7 @@ import { useCarolChat } from '@/hooks/use-carol-chat'
 import { useLeadChat } from '@/hooks/use-lead-chat'
 import { cn } from '@/lib/utils'
 import { useTracking } from '@/components/tracking/tracking-provider'
+import { useBusinessSettings } from '@/lib/context/business-settings-context'
 
 export type ChatMode = 'full' | 'lead'
 
@@ -29,13 +30,14 @@ export function ChatWidget({ mode = 'full' }: { mode?: ChatMode } = {}) {
     const hidden = /^\/contrato\/[^/]+\/assinar(\/|$)/.test(pathname ?? '')
     const [isOpen, setIsOpen] = useState(false)
     const { trackEvent } = useTracking()
+    const { ai_name: assistantName } = useBusinessSettings()
 
     // Track if user has interacted with the page (enables audio autoplay)
     const [hasUserInteracted, setHasUserInteracted] = useState(false)
 
     const [showBubble, setShowBubble] = useState(false)
     const [bubbleContent, setBubbleContent] = useState({
-        title: "Hi! I'm Carol.",
+        title: assistantName ? `Hi! I'm ${assistantName}.` : 'Hi!',
         message: "Need help scheduling a cleaning? 😊"
     })
 

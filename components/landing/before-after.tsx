@@ -1,4 +1,5 @@
-import { getBusinessSettingsServer, getPublicBeforeAfter } from '@/lib/business-config-server';
+import { getBusinessSettingsServer, getPublicBeforeAfter, getPublicServiceAreas } from '@/lib/business-config-server';
+import { serviceAreaText } from '@/lib/formatters';
 import { BeforeAfterCarousel } from './before-after-carousel';
 
 export async function BeforeAfter() {
@@ -8,7 +9,7 @@ export async function BeforeAfter() {
   const settings = await getBusinessSettingsServer();
   const displayMode = settings.before_after_display_mode === 'hover' ? 'hover' : 'slider';
   const statCount = Number(settings.before_after_stat_count ?? 500) || 500;
-  const statRegion = settings.before_after_stat_region || 'Tampa Bay';
+  const statRegion = settings.before_after_stat_region || serviceAreaText(await getPublicServiceAreas(), false);
 
   return (
     <section id="before-after" className="py-16 md:py-24 bg-white overflow-hidden">

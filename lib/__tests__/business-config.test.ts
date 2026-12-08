@@ -3,7 +3,22 @@ jest.mock('@/lib/supabase/client', () => ({
     createClient: () => ({ from: () => ({ select: () => ({ eq: mockEq }) }) }),
 }))
 
-import { parseValue, mapDbToSettings, getBusinessSettingsByGrupo } from '@/lib/business-config'
+import { parseValue, mapDbToSettings, getBusinessSettingsByGrupo, cancellationPolicy, DEFAULT_SETTINGS } from '@/lib/business-config'
+
+describe('cancellationPolicy', () => {
+    it('returns the answer of the FAQ item about cancellation', () => {
+        expect(cancellationPolicy([{ question: 'Pets?', answer: 'Yes' }, { question: 'Can I CANCEL?', answer: ' Any time. ' }])).toBe('Any time.')
+        expect(cancellationPolicy(DEFAULT_SETTINGS.faq_items)).toMatch(/cancel/)
+    })
+    it('is empty when the FAQ has no such item or is malformed', () => {
+        expect(cancellationPolicy([{ question: 'Pets?', answer: 'Yes' }])).toBe('')
+        expect(cancellationPolicy('[broken')).toBe('')
+        expect(cancellationPolicy([null, { question: 'cancel' }])).toBe('')
+    })
+    it('skips a matching item with an empty answer', () => {
+        expect(cancellationPolicy([{ question: 'Cancel?', answer: '  ' }, { question: 'Cancellation fee?', answer: 'None.' }])).toBe('None.')
+    })
+})
 
 describe('parseValue', () => {
     it('keeps strings as strings when the default is a string', () => {

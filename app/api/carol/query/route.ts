@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createAdminClient } from '@/lib/supabase/server'
 import { timingSafeEqual } from 'crypto'
 import { logger } from '@/lib/logger'
+import { DEFAULT_SETTINGS } from '@/lib/business-config'
 import { CarolQuerySchema, parseJson } from '@/lib/validation/schemas'
 
 function escapeLikePattern(value: string): string {
@@ -302,7 +303,7 @@ async function queryBusinessInfo(supabase: any) {
 
     return {
         name: settings.business_name || 'Chesque Premium Cleaning',
-        phone: settings.business_phone || '(551) 389-7394',
+        phone: settings.business_phone || DEFAULT_SETTINGS.business_phone,
         email: settings.business_email || 'hello@chesquecleaning.com',
         hours: {
             start: settings.horario_inicio || '08:00',

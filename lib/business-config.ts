@@ -177,7 +177,7 @@ export const DEFAULT_SETTINGS: BusinessSettings = {
     business_phone: '(803) 792-1351',
     business_phone_display: '(803) 792-1351',
     business_email: 'hello@chesquecleaning.com',
-    business_address: '123 Ocean Drive, Miami, FL 33139',
+    business_address: '',
     business_website: 'www.chesquecleaning.com',
     business_logo: '',
     business_description: 'Serving Fort Mill, SC, Charlotte, NC, and nearby cities with premium cleaning services.',
@@ -201,13 +201,13 @@ export const DEFAULT_SETTINGS: BusinessSettings = {
 
     before_after_display_mode: 'slider',
     before_after_stat_count: 500,
-    before_after_stat_region: 'Tampa Bay',
+    before_after_stat_region: '', // empty = the configured service-area cities
 
     chat_enabled: true,
     chat_bot_name: 'Carol',
     ai_name: 'Carol',
     ai_avatar: '',
-    ai_greeting: "Hi! I'm Carol from Chesque Premium Cleaning. How can I help you today?",
+    ai_greeting: "Hi there! I'm Carol from Chesque Premium Cleaning 😊", // the chat adds its own first question after it
     chat_position: 'bottom-right',
 
     faq_title: 'Frequently Asked Questions',
@@ -277,7 +277,7 @@ export const DEFAULT_SETTINGS: BusinessSettings = {
     ],
     about_divider_subtitle: 'The Person Behind the Service',
     about_bio_p1: "Thayna founded Chesque Premium Cleaning with one mission: to bring the same care and attention to your home that she gives to her own. Originally from Brazil, she built this business on trust, dedication, and a passion for making people's lives easier.",
-    about_bio_p2: "With over 2 years of hands-on experience serving homes across New York and New Jersey, she personally ensures that every team member delivers the same high standard in every visit.",
+    about_bio_p2: "With over 2 years of hands-on experience, she personally ensures that every team member delivers the same high standard in every visit.",
     about_bio_p3: "As a mother and homeowner herself, Thayna understands how important it is to come home to a clean, welcoming space, and that's the experience she's committed to creating for every client, every time.",
     about_founder_name: 'Thayna Chesque',
     about_founder_role: 'Founder & Owner',
@@ -561,6 +561,14 @@ const REVERSE_KEY_MAP: Record<string, string> = Object.entries(KEY_MAP).reduce((
 // A row stored under an app-key name that is saved under another chave (e.g. 'booking_buffer_minutes', whose
 // real row is 'buffer_deslocamento') is an orphan: read as that key it would override the real row by row order.
 const isOrphanRow = (chave: string) => !!KEY_MAP[chave] && KEY_MAP[chave] !== chave;
+
+/** The cancellation answer of the admin FAQ ('' when the FAQ has none): the one place the policy is written. */
+export function cancellationPolicy(faqItems: unknown): string {
+    if (!Array.isArray(faqItems)) return '';
+    const item = faqItems.find((i) => typeof i?.question === 'string' && /cancel/i.test(i.question)
+        && typeof i.answer === 'string' && i.answer.trim());
+    return item ? item.answer.trim() : '';
+}
 
 /** Converts a stored value to the type of its default; anything else comes back as it came. */
 export function parseValue(value: unknown, defaultValue: unknown): unknown {

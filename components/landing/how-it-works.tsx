@@ -3,11 +3,11 @@
 import { MessageCircle, CalendarCheck, Sparkles } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { useBusinessSettings } from '@/lib/context/business-settings-context'
-const steps = [
+const buildSteps = (assistantName: string) => [
     {
         number: '01',
         icon: MessageCircle,
-        title: 'Talk to Carol',
+        title: `Talk to ${assistantName}`,
         description: 'Send details about your space and the service you need. Most visits are scheduled quickly.',
     },
     {
@@ -26,6 +26,7 @@ const steps = [
 
 export function HowItWorks() {
     const settings = useBusinessSettings()
+    const steps = buildSteps(settings.ai_name)
 
     const openChat = () => {
         window.dispatchEvent(new CustomEvent('open-chat'))

@@ -12,19 +12,19 @@ import { CTASection } from '@/components/landing/cta-section'
 import { ContactForm } from '@/components/landing/contact-form'
 import { Footer } from '@/components/landing/footer'
 import { WhatsIncluded } from '@/components/landing/whats-included'
-import { getPublicPricing } from '@/lib/business-config-server'
+import { getPublicPricing, getPublicServiceAreas } from '@/lib/business-config-server'
 
 // shortcut: home stays dynamic because CHAT_MODE is a runtime env; switch to ISR if traffic grows
 // (without this the page has no request-time read left and would be prerendered at build)
 export const dynamic = 'force-dynamic'
 
 export default async function HomePage() {
-    const pricing = await getPublicPricing()
+    const [pricing, areas] = await Promise.all([getPublicPricing(), getPublicServiceAreas()])
 
     return (
         <>
             <main>
-                <Hero />
+                <Hero areas={areas} />
                 <TrustBadges />
                 <Services />
                 <Pricing items={pricing} />

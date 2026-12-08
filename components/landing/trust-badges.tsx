@@ -12,7 +12,7 @@ export function TrustBadges() {
         {
             icon: Star,
             title: `${settings.badges_rating || '4.9'} Rating`,
-            description: `Based on ${settings.badges_reviews_count || '200+'} reviews`,
+            description: settings.badges_reviews_count ? `Based on ${settings.badges_reviews_count} reviews` : '',
         },
         {
             icon: Award,
@@ -46,9 +46,11 @@ export function TrustBadges() {
                             <h3 className="text-xl font-bold text-foreground mb-3 font-heading">
                                 {badge.title}
                             </h3>
-                            <p className="text-base text-muted-foreground max-w-[200px] leading-relaxed">
-                                {badge.description}
-                            </p>
+                            {badge.description && (
+                                <p className="text-base text-muted-foreground max-w-[200px] leading-relaxed">
+                                    {badge.description}
+                                </p>
+                            )}
                         </div>
                     ))}
                 </div>

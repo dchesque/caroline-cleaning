@@ -1,10 +1,12 @@
 import type { Metadata } from 'next'
 
+import { ChatOffFallback } from '@/components/chat/chat-off-fallback'
 import { ChatWidget } from '@/components/chat/chat-widget'
 import { AnnouncementBar } from '@/components/landing/announcement-bar'
 import { Header } from '@/components/landing/header'
 import { TrackingProvider } from '@/components/tracking/tracking-provider'
 
+import { DEFAULT_SETTINGS } from '@/lib/business-config'
 import { getBusinessSettingsServer } from '@/lib/business-config-server'
 import { BusinessSettingsProvider } from '@/lib/context/business-settings-context'
 import { getSiteUrl } from '@/lib/site-url'
@@ -32,7 +34,9 @@ export default async function PublicLayout({
 }: {
     children: React.ReactNode
 }) {
-    const settings = await getBusinessSettingsServer()
+    const stored = await getBusinessSettingsServer()
+    // A blanked assistant name falls back here, once, for every "Talk to …" on the site.
+    const settings = { ...stored, ai_name: stored.ai_name || DEFAULT_SETTINGS.ai_name }
 
     // Resolve chat mode server-side from env (no NEXT_PUBLIC_ prefix so it's
     // not baked into the client bundle — changing the env var + restarting the
@@ -77,7 +81,7 @@ export default async function PublicLayout({
                     <AnnouncementBar />
                     <Header />
                     {children}
-                    <ChatWidget mode={chatMode} />
+                    {settings.chat_enabled !== false ? <ChatWidget mode={chatMode} /> : <ChatOffFallback phone={settings.business_phone} />}
                 </div>
             </BusinessSettingsProvider>
         </TrackingProvider>
