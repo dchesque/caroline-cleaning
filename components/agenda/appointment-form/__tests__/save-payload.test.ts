@@ -1,5 +1,5 @@
 import { deriveOpenState } from '../duration'
-import { endTime, formValues, initialStartTime, recurrenceRow, visitPayload } from '../save-payload'
+import { endTime, formValues, initialStartTime, overlapping, recurrenceRow, visitPayload } from '../save-payload'
 import type { AppointmentFormData } from '../../types'
 
 const form = (over: Partial<AppointmentFormData> = {}): AppointmentFormData => ({
@@ -123,5 +123,25 @@ describe('initialStartTime', () => {
     it('a day with no hour (month view, "new" button) opens at 09:00', () => {
         expect(initialStartTime(new Date(2026, 11, 9))).toBe('09:00')
         expect(initialStartTime(undefined)).toBe('09:00')
+    })
+})
+
+describe('overlapping', () => {
+    const day = [
+        { id: 'a', horario_inicio: '09:00:00', duracao_minutos: 180 }, // 09:00 to 12:00
+        { id: 'b', horario_inicio: '13:00:00', duracao_minutos: null }, // no duration stored: 3 hours, as the rest of the app
+    ]
+    const ids = (start: string, minutes: number) => overlapping(day, start, minutes).map(v => v.id)
+
+    it('finds the visits whose time crosses the new one', () => {
+        expect(ids('09:00', 120)).toEqual(['a'])
+        expect(ids('11:30', 120)).toEqual(['a', 'b'])
+        expect(ids('15:59', 60)).toEqual(['b'])
+    })
+
+    it('a visit that starts when another ends is not a clash', () => {
+        expect(ids('12:00', 60)).toEqual([])
+        expect(ids('07:00', 120)).toEqual([])
+        expect(ids('16:00', 120)).toEqual([])
     })
 })

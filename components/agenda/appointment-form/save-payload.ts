@@ -22,6 +22,13 @@ export function endTime(startTime: string, durationMinutes: number): string {
     return `${endHours.toString().padStart(2, '0')}:${endMinutes.toString().padStart(2, '0')}`
 }
 
+/** The visits of one day whose time crosses a visit of `minutes` starting at `start`. Touching ends do not count. */
+export function overlapping<T extends { horario_inicio: string; duracao_minutos: number | null }>(sameDay: T[], start: string, minutes: number): T[] {
+    const minuteOf = (time: string) => { const [h, m] = time.split(':').map(Number); return h * 60 + m }
+    const from = minuteOf(start)
+    return sameDay.filter(v => minuteOf(v.horario_inicio) < from + minutes && from < minuteOf(v.horario_inicio) + (v.duracao_minutos || 180))
+}
+
 /** The money of the summary card: base, add-ons, discount and the final price of the visit. */
 export function formValues(formData: Pick<AppointmentFormData, 'valor' | 'desconto_percentual'>, addons: AddonSelecionado[]) {
     const valorBase = parseCurrency(formData.valor) || 0

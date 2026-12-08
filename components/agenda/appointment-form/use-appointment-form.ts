@@ -3,7 +3,7 @@ import { createClient } from '@/lib/supabase/client'
 import { toast } from 'sonner'
 import { format } from 'date-fns'
 import { deriveOpenState } from './duration'
-import { endTime, formDuration, formValues, initialStartTime, recurrenceRow, visitPayload } from './save-payload'
+import { endTime, formDuration, formValues, initialStartTime, overlapping, recurrenceRow, visitPayload } from './save-payload'
 import { phoneSearchTerm } from '@/lib/formatters'
 import { ServicoTipo, Addon, AddonSelecionado, AppointmentFormData, ClientOption } from '../types'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
@@ -27,7 +27,7 @@ export function useAppointmentForm({
     preSelectedClientId,
     onSuccess
 }: UseAppointmentFormProps) {
-    const { t } = useAdminI18n()
+    const { t, locale } = useAdminI18n()
     const agendaT = t('agenda')
 
     const [isLoading, setIsLoading] = useState(false)
@@ -42,7 +42,7 @@ export function useAppointmentForm({
     const [addonsSelecionados, setAddonsSelecionados] = useState<AddonSelecionado[]>([])
     const [dataLoaded, setDataLoaded] = useState(false)
     // the existing visit as it was when the form opened; null for a new one
-    const loaded = useRef<{ status: string } | null>(null)
+    const loaded = useRef<{ status: string; slot: string } | null>(null)
 
     const [formData, setFormData] = useState<AppointmentFormData>({
         data: '',
@@ -132,7 +132,7 @@ export function useAppointmentForm({
 
                         // Garantir que os addons carregados correspondam ao tipo AddonSelecionado
                         setAddonsSelecionados(snapshotAddons)
-                        loaded.current = { status: app.status }
+                        loaded.current = { status: app.status, slot: `${app.data} ${app.horario_inicio.substring(0, 5)} ${app.duracao_minutos}` }
                         setVisitReady(true)
                     }
                 } catch (error) {
@@ -310,6 +310,28 @@ export function useAppointmentForm({
             }
 
             const payload = visitPayload(selectedClient.id, formData, addonsSelecionados, loaded.current?.status)
+
+            // Another live visit at the same time: the Agenda on screen may be hours old and the chat books too.
+            // With more than one team this can be right, so it is a question and not a block. An existing visit
+            // asks only when its day, time or duration changed.
+            if (loaded.current?.slot !== `${payload.data} ${payload.horario_inicio} ${payload.duracao_minutos}`) {
+                let sameDay = supabase
+                    .from('agendamentos')
+                    .select('horario_inicio, duracao_minutos, cliente:clientes(nome)')
+                    .eq('data', payload.data)
+                    .not('status', 'in', '(cancelado,reagendado)')
+                if (appointmentId) sameDay = sameDay.neq('id', appointmentId)
+                const { data: others, error: othersError } = await sameDay
+                if (othersError) throw othersError
+                const clash = overlapping(others ?? [], payload.horario_inicio, payload.duracao_minutos)
+                    .map(v => `${(v.cliente as { nome?: string } | null)?.nome ?? '?'} ${v.horario_inicio.substring(0, 5)}`)
+                    .join(', ')
+                // shortcut: text kept here because lib/admin-i18n was not in this change; move it to agenda.conflict there.
+                const question = locale === 'pt-BR'
+                    ? `Já existe visita neste horário: ${clash}. Salvar mesmo assim?`
+                    : `There is already a visit at this time: ${clash}. Save anyway?`
+                if (clash && !confirm(question)) return
+            }
 
             if (appointmentId) {
                 const { error } = await supabase
