@@ -13,7 +13,10 @@ import { BusinessSettingsProvider } from '@/lib/context/business-settings-contex
 import { getSiteUrl } from '@/lib/site-url'
 import type { TrackingConfig } from '@/lib/tracking/types'
 
-// Cookie-less settings read only, so /privacy and /terms stay static.
+// shortcut: every public page is dynamic because CHAT_MODE is a runtime env; switch to ISR if traffic grows.
+// Without this /privacy and /terms are prerendered at build, with no CHAT_MODE, so they would open the full chat.
+export const dynamic = 'force-dynamic'
+
 export async function generateMetadata(): Promise<Metadata> {
     const s = await getBusinessSettingsServer()
     const base = getSiteUrl()
