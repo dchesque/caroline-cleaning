@@ -5,7 +5,7 @@ const insert = jest.fn(() => ({ select: () => ({ single }) }))
 // the open lead with the same phone: .select().eq(telefone).eq(status).is(deleted_at).order().limit().maybeSingle()
 const openLead = jest.fn()
 const updateEq = jest.fn()
-const update = jest.fn((_patch: Record<string, unknown>) => ({ eq: updateEq }))
+const update = jest.fn<{ eq: typeof updateEq }, [Record<string, unknown>]>(() => ({ eq: updateEq }))
 const adminFrom = jest.fn(() => ({
   insert,
   update,

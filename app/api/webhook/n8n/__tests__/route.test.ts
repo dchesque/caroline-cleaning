@@ -4,7 +4,7 @@ process.env.N8N_WEBHOOK_SECRET = 'test-secret'
 
 const select = jest.fn()
 const eq = jest.fn(() => ({ select }))
-const update = jest.fn((_patch: Record<string, unknown>) => ({ eq }))
+const update = jest.fn<{ eq: typeof eq }, [Record<string, unknown>]>(() => ({ eq }))
 const from = jest.fn(() => ({ update }))
 const createClient = jest.fn()
 
