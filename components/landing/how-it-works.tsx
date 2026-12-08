@@ -2,19 +2,25 @@
 
 import { MessageCircle, CalendarCheck, Sparkles } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { useChatAvailability } from '@/components/landing/chat-availability'
 import { useBusinessSettings } from '@/lib/context/business-settings-context'
-const buildSteps = (assistantName: string) => [
+// Only the full chat lets the visitor pick a time; otherwise we contact them to agree on one.
+const buildSteps = (assistantName: string, canBook: boolean) => [
     {
         number: '01',
         icon: MessageCircle,
-        title: `Talk to ${assistantName}`,
-        description: 'Send details about your space and the service you need. Most visits are scheduled quickly.',
+        title: canBook ? `Talk to ${assistantName}` : 'Tell Us About Your Home',
+        description: canBook
+            ? 'Send details about your space and the service you need. Most visits are scheduled quickly.'
+            : 'Send details about your space and the service you need.',
     },
     {
         number: '02',
         icon: CalendarCheck,
-        title: 'Choose the Best Time',
-        description: 'Select the day and time that work best for you. We confirm everything by message.',
+        title: canBook ? 'Choose the Best Time' : 'We Get in Touch',
+        description: canBook
+            ? 'Select the day and time that work best for you. We confirm everything by message.'
+            : 'We contact you to confirm the details and agree on a day and time.',
     },
     {
         number: '03',
@@ -26,7 +32,7 @@ const buildSteps = (assistantName: string) => [
 
 export function HowItWorks() {
     const settings = useBusinessSettings()
-    const steps = buildSteps(settings.ai_name)
+    const steps = buildSteps(settings.ai_name, useChatAvailability() === 'full')
 
     const openChat = () => {
         window.dispatchEvent(new CustomEvent('open-chat'))

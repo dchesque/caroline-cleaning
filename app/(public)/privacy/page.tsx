@@ -1,5 +1,6 @@
 import { Metadata } from 'next'
 import { getBusinessSettingsServer } from '@/lib/business-config-server'
+import { formatPhoneUS } from '@/lib/formatters'
 
 export const metadata: Metadata = {
     title: 'Privacy Policy | Chesque Premium Cleaning',
@@ -9,7 +10,7 @@ export const metadata: Metadata = {
 export default async function PrivacyPolicyPage() {
     const settings = await getBusinessSettingsServer()
     const email = settings.business_email
-    const phone = settings.business_phone_display || settings.business_phone
+    const phone = settings.business_phone_display || formatPhoneUS(settings.business_phone)
 
     return (
         <main className="py-20 md:py-32">
