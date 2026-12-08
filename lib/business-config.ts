@@ -599,21 +599,6 @@ export function mapDbToSettings(rows: any[]): BusinessSettings {
     return settings as BusinessSettings;
 }
 
-export async function getBusinessSettingsClient(): Promise<BusinessSettings> {
-    try {
-        const supabase = createClient();
-        const { data } = await supabase
-            .from('configuracoes')
-            .select('chave, valor');
-
-        if (!data) return DEFAULT_SETTINGS;
-        return mapDbToSettings(data);
-    } catch (error) {
-        console.error('Error fetching settings on client:', error);
-        return DEFAULT_SETTINGS;
-    }
-}
-
 /** Throws when the read fails, so callers never mistake a failure for "no settings". */
 export async function getBusinessSettingsByGrupo(grupo: string): Promise<Partial<BusinessSettings>> {
     const supabase = createClient();

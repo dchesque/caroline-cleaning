@@ -8,6 +8,7 @@ import { useAdminI18n } from '@/lib/admin-i18n/context'
 import { BeforeAfterTable } from '@/components/before-after/before-after-table'
 import { BeforeAfterModal } from '@/components/before-after/before-after-modal'
 import type { BeforeAfterItem } from '@/types/before-after'
+import { revalidateLandingPage } from '@/lib/actions/revalidate'
 
 export default function BeforeAfterPage() {
     const { t } = useAdminI18n()
@@ -33,6 +34,12 @@ export default function BeforeAfterPage() {
     useEffect(() => {
         void load()
     }, [])
+
+    // every write (modal save, toggle, delete) ends here: the home reads this list from the 'public-config' cache
+    function afterWrite() {
+        void load()
+        revalidateLandingPage().catch((e) => console.error('Landing revalidation failed:', e))
+    }
 
     return (
         <div className="space-y-6">
@@ -60,14 +67,14 @@ export default function BeforeAfterPage() {
                     setEditing(item)
                     setModalOpen(true)
                 }}
-                onRefresh={load}
+                onRefresh={afterWrite}
             />
 
             <BeforeAfterModal
                 open={modalOpen}
                 onOpenChange={setModalOpen}
                 item={editing}
-                onSaved={load}
+                onSaved={afterWrite}
             />
         </div>
     )

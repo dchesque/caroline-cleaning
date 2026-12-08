@@ -1,7 +1,8 @@
 'use server'
 
-import { revalidatePath } from 'next/cache'
+import { revalidatePath, revalidateTag } from 'next/cache'
 
 export async function revalidateLandingPage() {
+    revalidateTag('public-config')
     revalidatePath('/', 'layout')
 }

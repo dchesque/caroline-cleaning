@@ -1,18 +1,8 @@
-import { createClient } from '@/lib/supabase/server';
-import { getBusinessSettingsServer } from '@/lib/business-config-server';
+import { getBusinessSettingsServer, getPublicBeforeAfter } from '@/lib/business-config-server';
 import { BeforeAfterCarousel } from './before-after-carousel';
-import type { BeforeAfterItem } from '@/types/before-after';
 
 export async function BeforeAfter() {
-  const supabase = await createClient();
-  const { data, error } = await supabase
-    .from('before_after')
-    .select('*')
-    .eq('ativo', true)
-    .order('ordem', { ascending: true });
-  if (error) console.error('[BeforeAfter] fetch error', error);
-
-  const items = (data ?? []) as BeforeAfterItem[];
+  const items = await getPublicBeforeAfter();
   if (items.length === 0) return null;
 
   const settings = await getBusinessSettingsServer();

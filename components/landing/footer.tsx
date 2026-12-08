@@ -1,26 +1,12 @@
 import Link from 'next/link'
 import { Facebook, Instagram, Twitter, MapPin, Phone, Mail, Clock, MessageCircle } from 'lucide-react'
-import { createClient } from '@/lib/supabase/server'
-
-import { getBusinessSettingsServer } from '@/lib/business-config-server'
+import { getBusinessSettingsServer, getPublicServiceAreas } from '@/lib/business-config-server'
 import { Button } from '@/components/ui/button'
 import { FooterContactLinks } from '@/components/landing/footer-contact-links'
 
 async function getFooterData() {
-    const supabase = await createClient()
-
-    const settings = await getBusinessSettingsServer()
-
-    const { data: areas } = await supabase
-        .from('areas_atendidas')
-        .select('nome, cidade, estado')
-        .eq('ativo', true)
-        .order('nome')
-
-    return {
-        config: settings,
-        areas: areas || []
-    }
+    const [config, areas] = await Promise.all([getBusinessSettingsServer(), getPublicServiceAreas()])
+    return { config, areas }
 }
 
 export async function Footer() {

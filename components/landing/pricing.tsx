@@ -1,13 +1,12 @@
 'use client'
 
-import { useEffect, useState } from 'react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { MessageCircle, Sparkles, Home, Building2, Loader2 } from 'lucide-react'
+import { MessageCircle, Sparkles, Home, Building2 } from 'lucide-react'
 import { useBusinessSettings } from '@/lib/context/business-settings-context'
 
-interface PricingItem {
+export interface PricingItem {
     id: string
     service_type: string
     service_name: string
@@ -33,49 +32,15 @@ const serviceColors: Record<string, { text: string; bg: string }> = {
     office: { text: 'text-[#9B8BB8]', bg: 'bg-[#F5F3F8]' },
 }
 
-export function Pricing() {
+export function Pricing({ items: pricing }: { items: PricingItem[] }) {
     const settings = useBusinessSettings()
-    const [pricing, setPricing] = useState<PricingItem[]>([])
-    const [isLoading, setIsLoading] = useState(true)
-    const [error, setError] = useState<string | null>(null)
-
-    useEffect(() => {
-        async function fetchPricing() {
-            try {
-                const response = await fetch('/api/pricing')
-                const result = await response.json()
-
-                if (result.success) {
-                    setPricing(result.data)
-                } else {
-                    setError('Failed to load pricing')
-                }
-            } catch (err) {
-                setError('Failed to load pricing')
-            } finally {
-                setIsLoading(false)
-            }
-        }
-
-        fetchPricing()
-    }, [])
 
     const openChat = () => {
         window.dispatchEvent(new CustomEvent('open-chat'))
     }
 
-    if (isLoading) {
-        return (
-            <section id="pricing" className="py-20 md:py-32 bg-white">
-                <div className="container flex justify-center">
-                    <Loader2 className="w-8 h-8 animate-spin text-brandy-rose-500" />
-                </div>
-            </section>
-        )
-    }
-
-    if (error || pricing.length === 0) {
-        return null // Não mostrar seção se houver erro
+    if (pricing.length === 0) {
+        return null // no section without prices (also when the server read failed)
     }
 
     return (

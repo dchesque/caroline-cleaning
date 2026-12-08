@@ -12,15 +12,22 @@ import { CTASection } from '@/components/landing/cta-section'
 import { ContactForm } from '@/components/landing/contact-form'
 import { Footer } from '@/components/landing/footer'
 import { WhatsIncluded } from '@/components/landing/whats-included'
+import { getPublicPricing } from '@/lib/business-config-server'
 
-export default function HomePage() {
+// shortcut: home stays dynamic because CHAT_MODE is a runtime env; switch to ISR if traffic grows
+// (without this the page has no request-time read left and would be prerendered at build)
+export const dynamic = 'force-dynamic'
+
+export default async function HomePage() {
+    const pricing = await getPublicPricing()
+
     return (
         <>
             <main>
                 <Hero />
                 <TrustBadges />
                 <Services />
-                <Pricing />
+                <Pricing items={pricing} />
                 <HowItWorks />
                 <WhatsIncluded />
                 <AboutUs />
