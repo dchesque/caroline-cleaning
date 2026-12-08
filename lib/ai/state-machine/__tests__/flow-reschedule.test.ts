@@ -286,6 +286,22 @@ describe('CREATE_BOOKING on a reschedule: guards', () => {
     expect(notifyAdmins).not.toHaveBeenCalled() // nothing was written and nothing moved
   })
 
+  // A turn that wrote the new visit and then failed told nobody. The next yes finds that visit and cancels the old one:
+  // this is the turn in which the visit moved, so this is the turn that tells the owners, once.
+  it('the new visit was already written by a turn that failed, and the old one is cancelled now: the owners read the move', async () => {
+    const services = buildMockServices()
+    services.createAppointment.mockResolvedValue({ status: 'created', appointment_id: 'appt-new', already_booked: true })
+    services.cancelAppointment.mockResolvedValue({ status: 'cancelled' })
+    const r = await handleCreateBooking('', atYes(), services, buildMockLlm())
+
+    expect(services.cancelAppointment).toHaveBeenCalledTimes(1)
+    expect(r.response).toBe(`${MOVED}\n\n${BOOKED}`)
+    expect(notifyAdmins).toHaveBeenCalledTimes(1)
+    expect(notifyAdmins).toHaveBeenCalledWith('appointmentRescheduled', expect.objectContaining({
+      old_date: '2026-12-14', old_time: '14:00', ...NEW_VISIT,
+    }))
+  })
+
   it('a booking that is not a reschedule cancels nothing', async () => {
     const services = buildMockServices()
     services.createAppointment.mockResolvedValue({ status: 'created', appointment_id: 'appt-new' })

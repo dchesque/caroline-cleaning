@@ -721,8 +721,9 @@ export const handleCreateBooking: StateHandler = async (message, context, servic
   }
 
   // One WhatsApp alert to the owners per visit written. A visit this client already held (the same request
-  // again after a turn that failed) was announced when it was written. Never awaited, never throws.
-  if (!result.already_booked) {
+  // again after a turn that failed) was announced when it was written, unless the old visit goes in this turn:
+  // then this is the turn in which the visit moved. Never awaited, never throws.
+  if (!result.already_booked || replaced) {
     void notifyAdmins(replaced ? 'appointmentRescheduled' : 'newAppointment', {
       name: result.details?.client_name ?? context.cliente_nome,
       phone: context.cliente_telefone,
