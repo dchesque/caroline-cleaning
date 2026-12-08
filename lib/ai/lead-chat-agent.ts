@@ -423,10 +423,12 @@ const GOODBYE_KEYWORDS = [
   'reach out soon',
 ] as const
 
-function looksLikeFalsePromise(content: string, ctx: LeadContext): boolean {
+// addressTyped: the address only enters the context inside save_lead, so before the save the
+// only sign of it is a street address in what the visitor typed.
+function looksLikeFalsePromise(content: string, ctx: LeadContext, addressTyped = false): boolean {
   if (ctx.leadSaved) return false
   const allFieldsPresent =
-    !!ctx.name && !!ctx.phone && !!ctx.zipConfirmed && !!ctx.address
+    !!ctx.name && !!ctx.phone && !!ctx.zipConfirmed && (!!ctx.address || addressTyped)
   if (!allFieldsPresent) return false
   const lower = content.toLowerCase()
   return GOODBYE_KEYWORDS.some((kw) => lower.includes(kw))
@@ -990,7 +992,8 @@ export async function processLeadMessage(req: LeadChatRequest): Promise<LeadChat
 
   // The address only enters the context inside save_lead, so once the visitor has typed one,
   // further turns (a correction, the "yes") are not failed attempts.
-  const addressTyped = askedField === 'address' && userTexts.some((t) => /\d+\s+\p{L}{2,}/u.test(t))
+  const typedAddress = userTexts.some((t) => /\d+\s+\p{L}{2,}/u.test(t))
+  const addressTyped = askedField === 'address' && typedAddress
   if (!addressTyped) {
     updatedContext.attempts = incrementAttempts(req.context, updatedContext, askedField)
   }
@@ -1188,7 +1191,7 @@ export async function processLeadMessage(req: LeadChatRequest): Promise<LeadChat
     // Normal text response — extraction already ran before the LLM call.
     const content = choice.message.content ?? ''
 
-    if (looksLikeFalsePromise(content, updatedContext)) {
+    if (looksLikeFalsePromise(content, updatedContext, typedAddress)) {
       logger.warn('[lead-chat] false-promise detected, forcing save_lead', { responseLength: content.length })
       const forceStart = Date.now()
       const forced = await openrouter.chat.completions.create({
@@ -1267,8 +1270,11 @@ export async function processLeadMessage(req: LeadChatRequest): Promise<LeadChat
           })
         }
       }
-      // If forced call failed, fall through and let the original (premature) content
-      // be returned. The next user message will trigger the normal flow.
+      // The forced call saved nothing. The goodbye may stand only when the phone is already on file
+      // (leadId, set the turn the phone arrived); otherwise the visitor must not read a promise.
+      if (!updatedContext.leadId) {
+        return { message: pickRandom(SAVE_ERROR_MESSAGES), context: updatedContext, timestamp, llmCalls, toolCalls }
+      }
     }
 
     if (isLikelyOffTopic(sanitized, extracted, false)) {

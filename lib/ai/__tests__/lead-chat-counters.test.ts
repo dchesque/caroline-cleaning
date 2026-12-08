@@ -62,6 +62,10 @@ describe('looksLikeFalsePromise', () => {
     expect(looksLikeFalsePromiseForTest("Talk soon!", { ...fullCtx, address: null })).toBe(false)
   })
 
+  it('flags when the address is not in the context yet but the visitor typed one', () => {
+    expect(looksLikeFalsePromiseForTest("Talk soon!", { ...fullCtx, address: null }, true)).toBe(true)
+  })
+
   it('does not flag if zipConfirmed is false even if zip is set', () => {
     expect(looksLikeFalsePromiseForTest("Talk soon!", { ...fullCtx, zipConfirmed: false })).toBe(false)
   })

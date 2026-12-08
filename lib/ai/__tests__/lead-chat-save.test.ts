@@ -352,6 +352,29 @@ describe('processLeadMessage when the save is refused', () => {
   })
 })
 
+describe('processLeadMessage when the forced save_lead returns no tool call', () => {
+  const goodbye: MockChoice = { finish_reason: 'stop', message: { content: "Thanks John! We'll be in touch soon." } }
+
+  it('lets the goodbye stand when the phone is already on file', async () => {
+    mockDb.llm = [goodbye, goodbye]
+    const result = await processLeadMessage({ message: 'yes', sessionId: 's1', history: [], context: complete() })
+    expect(result.llmCalls).toHaveLength(2)
+    expect(result.context.leadId).toBe('new-1')
+    expect(result.message).toMatch(/in touch/)
+  })
+
+  it('says it could not save when nothing is on file', async () => {
+    mockDb.lookupError = { message: 'lookup failed' } // the phone could not be put on file either
+    mockDb.llm = [goodbye, goodbye]
+    const result = await processLeadMessage({ message: 'yes', sessionId: 's1', history: [], context: complete() })
+    expect(result.llmCalls).toHaveLength(2)
+    expect(result.context.leadId).toBeNull()
+    expect(result.context.leadSaved).toBe(false)
+    expect(result.message).not.toMatch(/in touch/)
+    expect(result.message).toMatch(/one more time|again|once more/)
+  })
+})
+
 describe('processLeadMessage when the ZIP check itself fails', () => {
   it('asks to try again and counts no rejection (the area was not refused)', async () => {
     mockDb.zipError = { message: 'db down' }

@@ -261,6 +261,36 @@ describe('single-turn flows', () => {
     expect(notifyAdmins).toHaveBeenCalledTimes(1)
   })
 
+  // What the browser really sends: the address is in the conversation, never in the context before the save.
+  it('forces save_lead when the address was typed but the context does not hold it yet', async () => {
+    mockState.llm = [
+      text("Thanks John! We'll be in touch soon."),
+      saveCall({ name: 'John', phone: '7045551234', zip: '28202', address: '123 Main St' }),
+    ]
+    const res = await processLeadMessage({
+      message: 'yes',
+      sessionId: 's1',
+      history: [
+        { role: 'user', content: '123 Main St' },
+        { role: 'assistant', content: 'Got it: 123 Main St. All good?' },
+      ],
+      context: complete({ address: null }),
+    })
+    expect(res.llmCalls).toHaveLength(2) // the goodbye text, then the forced call
+    expect(res.context.leadSaved).toBe(true)
+    expect(res.context.address).toBe('123 Main St')
+    expect(res.message).toMatch(/Perfect, John/)
+    expect(mockState.updates[0]).toMatchObject({ patch: { status: 'lead', endereco_completo: '123 Main St' } })
+  })
+
+  it('does not force save_lead on a goodbye-like word while the address is still missing', async () => {
+    mockState.llm = [text('Thanks for reaching out, John! What is the street address?')]
+    const res = await run('ok', complete({ address: null }))
+    expect(res.llmCalls).toHaveLength(1)
+    expect(res.message).toMatch(/street address/)
+    expect(res.context.leadSaved).toBe(false)
+  })
+
   it('upgrades a lead_incomplete row instead of inserting', async () => {
     mockState.existing = { id: 'old-id-42', status: 'lead_incomplete' }
     mockState.llm = [saveCall({ name: 'John', phone: '7045551234', zip: '28202', address: '123 Main St' })]
