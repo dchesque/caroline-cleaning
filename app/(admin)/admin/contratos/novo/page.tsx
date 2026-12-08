@@ -25,6 +25,7 @@ import { runRecurrencesNow } from '@/lib/actions/recurrences'
 import { readInactiveRecurrences, recurrenceActivation } from '@/lib/recurrence-form'
 import type { PostgrestError } from '@supabase/supabase-js'
 import { logger } from '@/lib/logger'
+import { baselineOnTextEdit, textIsBehindForm } from './manual-text'
 
 const TIPOS_SERVICO = [
     { value: 'regular', label: 'Regular Cleaning' },
@@ -74,7 +75,7 @@ export default function NovoContratoPage() {
     // State do texto do contrato editável
     const [contractBody, setContractBody] = useState('')
     const [isCustomText, setIsCustomText] = useState(false)
-    // The form as it was at the last manual edit of the text: a later change is not in the text.
+    // The form the text was last built from (see manual-text.ts): a later change is not in the text.
     const formAtManualEdit = useRef('')
 
     // The text carries the customer's name, address, phone and e-mail, and the customer reads it on the signing
@@ -219,7 +220,7 @@ Property Address: ${selectedCliente ? (selectedCliente.endereco_completo || '___
         }
 
         // A hand-edited text is not rewritten by the form: what the customer signs could differ from what is recorded.
-        if (isCustomText && formAtManualEdit.current !== JSON.stringify(formData) && !window.confirm(
+        if (textIsBehindForm(isCustomText, formAtManualEdit.current, formData) && !window.confirm(
             'O texto do contrato foi editado à mão e, depois disso, o formulário mudou (serviço, frequência, valor, desconto, datas ou horário). O texto NÃO foi atualizado: o cliente vai assinar o texto como está na tela.\n\nConfira o texto. Salvar mesmo assim?'
         )) {
             return
@@ -558,8 +559,8 @@ Property Address: ${selectedCliente ? (selectedCliente.endereco_completo || '___
                                 value={contractBody}
                                 onChange={(e) => {
                                     setContractBody(e.target.value)
+                                    formAtManualEdit.current = baselineOnTextEdit(isCustomText, formAtManualEdit.current, formData)
                                     setIsCustomText(true)
-                                    formAtManualEdit.current = JSON.stringify(formData)
                                 }}
                             />
                             {isCustomText && (
