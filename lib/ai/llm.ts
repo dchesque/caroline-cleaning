@@ -393,12 +393,14 @@ const FAQ_MAX_CITIES = 40
 const MONEY = /[$€£]\s*\d|\d\s*[$€£]|\busd\s*\d|\d[\s-]*(?:dollars?|euros?|usd|bucks)\b|\d\s*(?:per hour|an hour|\/\s*(?:hr|hour))/i
 const PHONE = /(?:\+?1[\s.-]?)?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}/g
 const EMAIL = /[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/gi
+// "https://…", "www.…", or a bare domain ("example.com/prices")
+const LINK = /(?:https?:\/\/|www\.)\S+|\b[a-z0-9-]+\.(?:com|net|org|co|us|io|biz|info)\b\S*/gi
 
 const phoneKey = (p: string) => { const d = p.replace(/\D/g, ''); return d.length === 11 && d.startsWith('1') ? d.slice(1) : d }
 
 /**
- * The model's answer, or FAQ_FALLBACK if it is empty, states money, or holds a phone number or
- * e-mail that is not in `facts` (phone compared by digits, e-mail ignoring case).
+ * The model's answer, or FAQ_FALLBACK if it is empty, states money, or holds a phone number, e-mail,
+ * any other number or a link that is not in `facts` (phone compared by digits, the rest ignoring case).
  * shortcut: a price the admin wrote in an FAQ answer is blocked too ("never a price"), loosen only on purpose.
  */
 export function guardFaqAnswer(answer: string, facts: BusinessFacts): string {
@@ -410,5 +412,12 @@ export function guardFaqAnswer(answer: string, facts: BusinessFacts): string {
   const emails = new Set((known.match(EMAIL) ?? []).map(e => e.toLowerCase()))
   if ((text.match(PHONE) ?? []).some(p => !phones.has(phoneKey(p)))) return FAQ_FALLBACK
   if ((text.match(EMAIL) ?? []).some(e => !emails.has(e.toLowerCase()))) return FAQ_FALLBACK
+
+  // The model may only repeat the facts: any other number ("starts at 150", "until 9 PM") or link is made up
+  const stored = JSON.stringify(facts).toLowerCase()
+  const rest = text.replace(PHONE, ' ').replace(EMAIL, ' ').replace(/:00\b/g, ' ').toLowerCase() // "8:00 AM" is "8 AM"
+  const numbers = new Set(stored.match(/\d+/g) ?? [])
+  if ((rest.match(/\d+/g) ?? []).some(n => !numbers.has(n))) return FAQ_FALLBACK
+  if ((rest.match(LINK) ?? []).some(link => !stored.includes(link.replace(/[.,;:!?)]+$/, '')))) return FAQ_FALLBACK
   return text
 }

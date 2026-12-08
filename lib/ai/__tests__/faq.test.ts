@@ -46,8 +46,22 @@ describe('guardFaqAnswer', () => {
       expect(guardFaqAnswer(`Call ${p}.`, F)).toBe(`Call ${p}.`)
     expect(guardFaqAnswer('Write to hello@example.com.', F)).toBe('Write to hello@example.com.')
   })
-  it('trims the answer and does not mistake hours or zip codes for money or phones', () => {
-    expect(guardFaqAnswer('  We are open 8:00 AM to 6:00 PM in 28277. ', F)).toBe('We are open 8:00 AM to 6:00 PM in 28277.')
+  it('trims the answer and lets the stored hours through, however the clock is written', () => {
+    expect(guardFaqAnswer('  We are open 8:00 AM to 6:00 PM. ', F)).toBe('We are open 8:00 AM to 6:00 PM.')
+    expect(guardFaqAnswer('We open at 8 AM and close at 6 PM.', F)).toBe('We open at 8 AM and close at 6 PM.')
+    const short = { ...F, hours: 'Monday to Saturday, 8 AM to 6 PM' }
+    expect(guardFaqAnswer('We are open 8:00 AM to 6:00 PM.', short)).toBe('We are open 8:00 AM to 6:00 PM.')
+  })
+  // The model may only repeat the facts: a number or a link that is not in them is something it made up
+  it.each([
+    'Cleanings start at 150.', 'We are open until 9 PM.', 'We open at 8:30 AM.', 'We answer within 24 hours.', 'We also serve 28277.',
+    'We have been in business since 2015.', 'Book at www.chesque-deals.com.', 'See https://example.org/prices for details.',
+    'Visit chesquecleaning.com to book.',
+  ])('a number or a link that is not in the facts: %s', text => expect(guardFaqAnswer(text, F)).toBe(FAQ_FALLBACK))
+  it('a number or a link the admin stored is let through', () => {
+    const stored = { ...F, faq: [{ question: 'Where?', answer: 'We serve ZIP 28277. Book at www.chesque.example/book, 2 cleaners per visit.' }] }
+    for (const text of ['Yes, we serve 28277.', 'You can book at www.chesque.example/book.', 'We send 2 cleaners.'])
+      expect(guardFaqAnswer(text, stored)).toBe(text)
   })
 })
 
