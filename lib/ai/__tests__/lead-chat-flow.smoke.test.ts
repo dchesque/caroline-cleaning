@@ -15,6 +15,9 @@ type MockChoice = {
   }
 }
 
+// what the mock database returns for a new row (the context schema takes leadId only as a UUID)
+const LEAD_ID = '3f2c1d4e-5a6b-4c7d-8e9f-0a1b2c3d4e5f'
+
 const mockState = {
   llm: [] as MockChoice[],
   inserts: [] as Array<{ table: string; row: Record<string, unknown> }>,
@@ -69,8 +72,8 @@ jest.mock('@/lib/supabase/server', () => ({
           single: async () => {
             mockState.inserts.push({ table, row })
             // the next phone lookup finds this row
-            mockState.existing = { id: 'lead-1', status: String(row.status) }
-            return { data: { id: 'lead-1' }, error: null }
+            mockState.existing = { id: LEAD_ID, status: String(row.status) }
+            return { data: { id: LEAD_ID }, error: null }
           },
         }),
       }),
@@ -155,7 +158,7 @@ describe('whole conversation', () => {
     // 5. A formatted phone is stored as 10 digits, and is on file at once as an incomplete lead.
     await say('(704) 555-1234', text('Got it! What is your ZIP code?'))
     expect(context.phone).toBe('7045551234')
-    expect(context.leadId).toBe('lead-1')
+    expect(context.leadId).toBe(LEAD_ID)
     expect(context.leadSaved).toBe(false)
     expect(mockState.inserts).toHaveLength(1)
     expect(mockState.inserts[0].row).toMatchObject({
@@ -195,7 +198,7 @@ describe('whole conversation', () => {
     expect(mockState.updates).toHaveLength(1)
     expect(mockState.updates[0]).toMatchObject({
       table: 'clientes',
-      id: 'lead-1',
+      id: LEAD_ID,
       patch: { nome: 'Maria Silva', zip_code: '29708', endereco_completo: '12 Oak St, Fort Mill', status: 'lead' },
     })
     expect(saved.conversion).toMatchObject({ eventName: 'Lead' })
@@ -229,7 +232,7 @@ describe('single-turn flows', () => {
     mockState.llm = [text('Got it! What is your ZIP code?')]
     const first = await run('(704) 555-1234', { ...defaultLeadContext(), name: 'Maria' })
     expect(first.context.leadSaved).toBe(false)
-    expect(first.context.leadId).toBe('lead-1')
+    expect(first.context.leadId).toBe(LEAD_ID)
     expect(mockState.inserts).toHaveLength(1)
     expect(mockState.inserts[0].row).toMatchObject({ nome: 'Maria', telefone: '7045551234', status: 'lead_incomplete' })
     expect(notifyAdmins).toHaveBeenCalledTimes(1)

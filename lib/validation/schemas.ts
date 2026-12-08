@@ -98,7 +98,7 @@ export const LeadContextSchema = z.object({
     phone: leadText,
     zip: leadText,
     address: leadText,
-    leadId: leadText,
+    leadId: z.guid().nullable().optional(), // written to chat_logs.cliente_id, a UUID column
     zipConfirmed: z.boolean().optional(),
     leadSaved: z.boolean().optional(),
     askedClosingQuestion: z.boolean().optional(),

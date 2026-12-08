@@ -60,6 +60,13 @@ describe('LeadContextSchema', () => {
         expect(LeadContextSchema.parse(full)).toEqual(full)
     })
 
+    // leadId vai para chat_logs.cliente_id (UUID): texto livre faria a gravação do log falhar
+    it('aceita leadId só como UUID', () => {
+        expect(LeadContextSchema.safeParse({ leadId: 'x' }).success).toBe(false)
+        expect(LeadContextSchema.safeParse({ leadId: '3f2c1d4e-5a6b-4c7d-8e9f-0a1b2c3d4e5f' }).success).toBe(true)
+        expect(LeadContextSchema.safeParse({ leadId: null }).success).toBe(true)
+    })
+
     it('rejeita contador de tentativas fora do limite', () => {
         expect(LeadContextSchema.safeParse({ attempts: { name: 999 } }).success).toBe(false)
     })
