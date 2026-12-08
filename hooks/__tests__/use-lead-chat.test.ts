@@ -1,5 +1,6 @@
 jest.mock('nanoid', () => ({ nanoid: () => 'x' }))
 jest.mock('@/components/tracking/tracking-provider', () => ({ useTracking: () => ({}) }))
+jest.mock('@/lib/context/business-settings-context', () => ({ useBusinessSettings: () => ({}) }))
 
 import { readStoredLeadSessionForTest as read, buildLeadHistoryForTest as build } from '../use-lead-chat'
 
