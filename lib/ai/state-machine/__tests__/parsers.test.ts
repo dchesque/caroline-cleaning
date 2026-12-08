@@ -289,13 +289,13 @@ const rows = (want: Want, list: string[]): [string, Want][] => list.map(s => [s,
 
 const BOOK_YES = [
   'yes', 'Yes!', 'yes please', 'yep', 'ok', 'okay thanks', 'sure', 'alright', 'sounds good', 'that works', 'perfect',
-  'book it', 'yes book it', 'yes please book it', 'go ahead and book it', 'yes, book my appointment', 'do it', "yes I'm sure", '👍',
+  'book it', 'yes book it', 'yes please book it', 'go ahead and book it', 'yes, book my appointment', 'do it', "yes I'm sure", '👍', 'sim',
 ]
 const CANCEL_YES = [
   'yes', 'yes cancel it', 'cancel', 'cancel it please', 'I want to cancel', 'I would like to cancel',
-  'please cancel my appointment', 'go ahead', 'ok',
+  'please cancel my appointment', 'go ahead', 'ok', 'sim',
 ]
-const RESCHEDULE_YES = ['yes', 'yes move it', 'ok', 'reschedule it please', 'go ahead', 'reschedule', 'move it', 'change it']
+const RESCHEDULE_YES = ['yes', 'yes move it', 'ok', 'reschedule it please', 'go ahead', 'reschedule', 'move it', 'change it', 'sim']
 // Natural sentences added as whole entries: "I am sure" on all three, "please go ahead and <verb> it" on its own kind only
 const SURE = ['i am sure', 'I am sure', 'yes i am sure', 'Yes, I am sure.', 'I am sure, thanks']
 const GO_AHEAD_BOOK = ['please go ahead and book it', 'yes please go ahead and book it', 'Please go ahead and book it, thanks!']
@@ -363,7 +363,7 @@ const INTERJ = [
   'yes', 'yeah', 'yep', 'yup', 'ya', 'y', 'ok', 'okay', 'k', 'sure', 'alright', 'all right', 'absolutely', 'definitely', 'of course',
   'correct', 'right', 'exactly', 'perfect', 'great', 'sounds good', 'looks good', 'that works', 'works for me', "that's right",
   "that's correct", 'yea', 'sounds great', 'looks great', 'that is correct', 'thats correct', 'that works for me', 'please go ahead', 'confirmed', 'confirm', 'i confirm', 'go ahead', 'go for it', 'do it', 'please do',
-  "let's do it", "i'm sure", "yes i'm sure", 'i am sure', 'yes i am sure',
+  "let's do it", "i'm sure", "yes i'm sure", 'i am sure', 'yes i am sure', 'sim',
 ]
 const PHRASE: Record<ConfirmationKind, string[]> = {
   book: ['book it', 'book that', 'book me', 'book me in', 'book my appointment', 'book the appointment', 'book my cleaning',
@@ -413,7 +413,7 @@ describe('property: one ordinary word next to a yes is not a yes', () => {
   // The only combinations that are themselves sentences of the grammar (read one by one)
   const STILL_YES: Record<ConfirmationKind, string[]> = {
     book: ['yes please do'],
-    cancel: ['yes cancel', 'ok cancel', 'go ahead cancel', 'cancel it', 'cancel that', 'I want to cancel it', 'I would like to cancel it'],
+    cancel: ['yes cancel', 'ok cancel', 'go ahead cancel', 'sim cancel', 'cancel it', 'cancel that', 'I want to cancel it', 'I would like to cancel it'],
     reschedule: ['reschedule it'],
   }
   const YES = { book: BOOK_YES, cancel: CANCEL_YES, reschedule: RESCHEDULE_YES }

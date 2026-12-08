@@ -129,7 +129,7 @@ const CONFIRM_INTERJ = [
   'of course', 'correct', 'right', 'exactly', 'perfect', 'great', 'sounds good', 'sounds great', 'looks good', 'looks great',
   'that works', 'that works for me', 'works for me', 'thats right', 'thats correct', 'that is correct', 'confirmed', 'confirm',
   'i confirm', 'go ahead', 'please go ahead', 'go for it', 'do it', 'please do', 'lets do it', 'im sure', 'yes im sure',
-  'i am sure', 'yes i am sure',
+  'i am sure', 'yes i am sure', 'sim',
 ]
 const CONFIRM_PHRASE: Record<ConfirmationKind, string[]> = {
   book: [
