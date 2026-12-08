@@ -182,7 +182,7 @@ describe('call back', () => {
     expect(conversion).not.toHaveBeenCalled()
   }
 
-  it.each(['no', 'No thanks', 'nope', 'never mind', 'nevermind', "no, don't call me", 'no need, thanks', '👎'])(
+  it.each(['no', 'No thanks', 'nope', 'never mind', 'nevermind', "no, don't call me", 'no need, thanks', '👎', "I'm good", 'im good thanks'])(
     '"%s" at the offer: no call back is recorded', async no => {
       const { services, llm, say, context } = chat(customer({ state: 'ASK_CALLBACK_TIME' }))
 
@@ -192,7 +192,7 @@ describe('call back', () => {
       expect(llm.classifyIntent).not.toHaveBeenCalled() // read by code
     })
 
-  it.each(['no', 'never mind', "don't call me"])('"%s" at the time question: no call back is recorded', async no => {
+  it.each(['no', 'never mind', "don't call me", "I'm fine"])('"%s" at the time question: no call back is recorded', async no => {
     const { services, say, context } = chat(customer({ state: 'ASK_CALLBACK_TIME' }))
 
     expect(await say('ok')).toBe(REPLIES.ask_callback_time({}))

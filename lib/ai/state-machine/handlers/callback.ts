@@ -10,8 +10,8 @@ import { fireServerConversion } from '@/lib/tracking/server'
 /** Answers with no time in them before the call back is scheduled without one. */
 const MAX_TIME_TRIES = 2
 
-// A refusal of the call back itself, and nothing else in the message: "never mind", "no need, thanks", "no, don't call me"
-const NO_CALL = /^(?:no[\s,]+)?(?:never ?mind|forget it|no need|(?:please )?(?:don.?t|do not) call(?: me)?(?: back)?)(?:[\s,]+(?:thanks|thank you|please))?[\s.!]*$/i
+// A refusal of the call back itself, and nothing else in the message: "never mind", "no need, thanks", "I'm good", "no, don't call me"
+const NO_CALL = /^(?:no[\s,]+)?(?:never ?mind|forget it|no need|(?:i.?m|i am) (?:good|fine|ok|okay|all set)|(?:please )?(?:don.?t|do not) call(?: me)?(?: back)?)(?:[\s,]+(?:thanks|thank you|please))?[\s.!]*$/i
 const declines = (message: string): boolean => parseDecline(message) || NO_CALL.test(message.trim())
 
 /** "No" to the call back, at the offer or at the time question: nothing is recorded and no event is fired. */
