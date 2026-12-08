@@ -382,6 +382,19 @@ describe('createAppointment for a move: the new visit keeps what the old one had
     })
   })
 
+  // The add-on list goes with the move, so its price and the discount must too: the final price is computed from them
+  it('the add-on value, the discount and the contact channel of the old visit', async () => {
+    const { inserts } = db({ rows: [old({ valor_addons: 30, desconto_percentual: 10, canal_preferencia: 'whatsapp' })] })
+    expect((await move()).status).toBe('created')
+    expect(inserts()[0].payload).toMatchObject({ valor: 420, valor_addons: 30, desconto_percentual: 10, canal_preferencia: 'whatsapp' })
+  })
+
+  it('an old visit with none of them set leaves the columns to their defaults', async () => {
+    const { inserts } = db({ rows: [old({ valor: null, valor_addons: null, desconto_percentual: null, canal_preferencia: null })] })
+    await move()
+    for (const column of ['valor', 'valor_addons', 'desconto_percentual', 'canal_preferencia']) expect(inserts()[0].payload).not.toHaveProperty(column)
+  })
+
   it('notes given with the move replace the old ones', async () => {
     const { inserts } = db({ rows: [old()] })
     await move({ notes: 'Side door' })

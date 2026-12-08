@@ -957,13 +957,17 @@ export class CarolServices {
             return (await alreadyBooked()) ?? { status: 'conflict', available_times: openTimes }
         }
 
-        // A move keeps what the admin set on the old visit and the chat never holds: price, team, notes.
+        // A move keeps what the admin set on the old visit and the chat never holds: price (with the add-on value and
+        // the discount the final price is computed from), team, notes, contact channel.
         // Only from a visit of this same client; a read that fails writes nothing.
-        let kept: { valor?: number | null; equipe_id?: string | null; notas?: string | null } = {}
+        let kept: {
+            valor?: number | null; valor_addons?: number | null; desconto_percentual?: number | null
+            canal_preferencia?: string | null; equipe_id?: string | null; notas?: string | null
+        } = {}
         if (params.reschedule_from_id) {
             const { data: old, error: oldError } = await this.supabase
                 .from('agendamentos')
-                .select('valor, equipe_id, notas')
+                .select('valor, valor_addons, desconto_percentual, canal_preferencia, equipe_id, notas')
                 .eq('id', params.reschedule_from_id)
                 .eq('cliente_id', params.client_id)
                 .limit(1)
@@ -1001,7 +1005,11 @@ export class CarolServices {
                 notas: cleanValue(params.notes) ?? kept.notas ?? null,
                 addons: params.addons && params.addons.length > 0 ? params.addons : [],
                 equipe_id: params.equipe_id ?? kept.equipe_id ?? null,
+                // Unset on the old visit: the column keeps its default
                 ...(kept.valor != null ? { valor: kept.valor } : {}),
+                ...(kept.valor_addons != null ? { valor_addons: kept.valor_addons } : {}),
+                ...(kept.desconto_percentual != null ? { desconto_percentual: kept.desconto_percentual } : {}),
+                ...(kept.canal_preferencia != null ? { canal_preferencia: kept.canal_preferencia } : {}),
             })
             .select()
             .single()
