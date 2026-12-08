@@ -549,6 +549,7 @@ async function saveLead(context: LeadContext, sessionId: string, browserContext?
       .from('clientes')
       .select('id, status')
       .eq('telefone', phone)
+      .is('deleted_at', null) // an archived customer is not "on file": they come back as a new lead
       .order('created_at', { ascending: true })
       .limit(1)
       .maybeSingle()
@@ -688,6 +689,7 @@ async function saveIncompleteLead(
       .from('clientes')
       .select('id, status')
       .eq('telefone', phone)
+      .is('deleted_at', null) // an archived customer is not "on file": they come back as a new lead
       .order('created_at', { ascending: true })
       .limit(1)
       .maybeSingle()

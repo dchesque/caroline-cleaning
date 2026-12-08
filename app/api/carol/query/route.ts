@@ -107,9 +107,10 @@ async function queryClientInfo(supabase: any, params: any) {
     if (client_id) {
         query = query.eq('id', client_id)
     } else if (phone) {
-        query = query.eq('telefone', phone)
+        // lookups skip archived customers; a read by id does not
+        query = query.eq('telefone', phone).is('deleted_at', null)
     } else if (email) {
-        query = query.eq('email', email)
+        query = query.eq('email', email).is('deleted_at', null)
     } else {
         return null
     }
@@ -132,6 +133,7 @@ async function queryClientHistory(supabase: any, params: any) {
             .from('clientes')
             .select('id')
             .eq('telefone', phone)
+            .is('deleted_at', null)
             .single()
 
         clientId = client?.id

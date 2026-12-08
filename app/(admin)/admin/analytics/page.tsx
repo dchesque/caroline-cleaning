@@ -65,6 +65,7 @@ export default function AnalyticsPage() {
         const newClientsRes = await supabase
             .from('clientes')
             .select('*', { count: 'exact', head: true })
+            .is('deleted_at', null)
             .gte('created_at', thisTs.from)
             .lt('created_at', thisTs.to)
 
@@ -72,6 +73,7 @@ export default function AnalyticsPage() {
         const lastNewClientsRes = await supabase
             .from('clientes')
             .select('*', { count: 'exact', head: true })
+            .is('deleted_at', null)
             .gte('created_at', lastTs.from)
             .lt('created_at', lastTs.to)
 

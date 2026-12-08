@@ -35,6 +35,7 @@ export function RecentActivity() {
             const { data: clients } = await supabase
                 .from('clientes')
                 .select('id, nome, created_at')
+                .is('deleted_at', null)
                 .order('created_at', { ascending: false })
                 .limit(5)
 

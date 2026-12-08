@@ -32,7 +32,7 @@ import {
     MessageSquare,
     Calendar,
     Pencil,
-    Trash2,
+    Archive,
     CheckCircle,
     UserX,
     UserMinus,
@@ -41,7 +41,9 @@ import {
 import { toast } from 'sonner'
 import { cn } from '@/lib/utils'
 import { AppointmentModal } from '@/components/agenda/appointment-modal'
-import { formatPhoneUS } from '@/lib/formatters'
+import { formatPhoneUS, normalizePhone } from '@/lib/formatters'
+import { archiveClient } from '@/lib/archive-client'
+import { useAdminI18n } from '@/lib/admin-i18n/context'
 
 interface ClientHeaderProps {
     client: any
@@ -59,6 +61,9 @@ export function ClientHeader({ client }: ClientHeaderProps) {
     const router = useRouter()
     const searchParams = useSearchParams()
     const supabase = createClient()
+    const archiveT = useAdminI18n().t('clients').deleteDialog
+    // tel:/sms:/WhatsApp links exist only for a phone that normalises to 10 digits
+    const phone = normalizePhone(client.telefone || '')
     const [isDeleting, setIsDeleting] = useState(false)
     const [showDeleteDialog, setShowDeleteDialog] = useState(false)
     const [showAppointmentModal, setShowAppointmentModal] = useState(false)
@@ -92,45 +97,31 @@ export function ClientHeader({ client }: ClientHeaderProps) {
         }
     }
 
-    // Função para excluir cliente
+    // Arquiva o cliente (não apaga: o histórico dele continua na Agenda e no Financeiro)
     const handleDelete = async () => {
         setIsDeleting(true)
         try {
-            const { error } = await supabase
-                .from('clientes')
-                .delete()
-                .eq('id', client.id)
+            const result = await archiveClient(supabase, client.id)
+            if (result !== 'ok') {
+                // stays open: nothing is reported as done
+                toast.error(result === 'archive_failed' ? archiveT.failedAfterRecurrences : archiveT.failed)
+                return
+            }
 
-            if (error) throw error
-
-            toast.success('Cliente excluído com sucesso')
+            toast.success(archiveT.done)
+            setShowDeleteDialog(false)
             router.push('/admin/clientes')
         } catch (error) {
-            console.error('Error deleting client:', error)
-            toast.error('Erro ao excluir cliente')
+            console.error('Error archiving client:', error instanceof Error ? error.name : 'unknown')
+            toast.error(archiveT.failed)
         } finally {
             setIsDeleting(false)
-            setShowDeleteDialog(false)
         }
     }
 
-    // Função para abrir SMS
-    const handleSMS = () => {
-        const cleanPhone = client.telefone.replace(/\D/g, '')
-        window.open(`sms:+1${cleanPhone}`, '_blank')
-    }
-
-    // Função para abrir WhatsApp
-    const handleWhatsApp = () => {
-        const cleanPhone = client.telefone.replace(/\D/g, '')
-        window.open(`https://wa.me/1${cleanPhone}`, '_blank')
-    }
-
-    // Função para ligar
-    const handleCall = () => {
-        const cleanPhone = client.telefone.replace(/\D/g, '')
-        window.open(`tel:+1${cleanPhone}`, '_blank')
-    }
+    const handleSMS = () => window.open(`sms:+1${phone}`, '_blank')
+    const handleWhatsApp = () => window.open(`https://wa.me/1${phone}`, '_blank')
+    const handleCall = () => window.open(`tel:+1${phone}`, '_blank')
 
     return (
         <>
@@ -196,6 +187,7 @@ export function ClientHeader({ client }: ClientHeaderProps) {
 
                 {/* Right Side - Action Buttons */}
                 <div className="flex items-center gap-2 pl-12 sm:pl-0">
+                    {phone && (<>
                     {/* SMS Button */}
                     <Button
                         variant="outline"
@@ -228,6 +220,7 @@ export function ClientHeader({ client }: ClientHeaderProps) {
                         <Phone className="h-4 w-4" />
                         <span className="hidden sm:inline">Ligar</span>
                     </Button>
+                    </>)}
 
                     {/* Schedule Button */}
                     <Button
@@ -256,8 +249,8 @@ export function ClientHeader({ client }: ClientHeaderProps) {
                                 onClick={() => setShowDeleteDialog(true)}
                                 className="text-red-600 focus:text-red-600"
                             >
-                                <Trash2 className="mr-2 h-4 w-4" />
-                                Excluir Cliente
+                                <Archive className="mr-2 h-4 w-4" />
+                                {archiveT.confirm}
                             </DropdownMenuItem>
                         </DropdownMenuContent>
                     </DropdownMenu>
@@ -268,11 +261,13 @@ export function ClientHeader({ client }: ClientHeaderProps) {
             <Dialog open={showDeleteDialog} onOpenChange={setShowDeleteDialog}>
                 <DialogContent>
                     <DialogHeader>
-                        <DialogTitle>Confirmar Exclusão</DialogTitle>
+                        <DialogTitle>{archiveT.title}</DialogTitle>
                         <DialogDescription>
-                            Tem certeza que deseja excluir o cliente <strong>{client.nome}</strong>?
+                            {archiveT.description.split('{name}')[0]}
+                            <strong>{client.nome}</strong>
+                            {archiveT.description.split('{name}')[1]}
                             <br /><br />
-                            Esta ação não pode ser desfeita.
+                            {archiveT.warning}
                         </DialogDescription>
                     </DialogHeader>
                     <DialogFooter>
@@ -284,7 +279,7 @@ export function ClientHeader({ client }: ClientHeaderProps) {
                             onClick={handleDelete}
                             disabled={isDeleting}
                         >
-                            {isDeleting ? 'Excluindo...' : 'Excluir'}
+                            {isDeleting ? archiveT.deleting : archiveT.confirm}
                         </Button>
                     </DialogFooter>
                 </DialogContent>

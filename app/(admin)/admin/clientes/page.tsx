@@ -27,7 +27,7 @@ export default function ClientesPage() {
 
     const fetchClients = async () => {
         setIsLoading(true)
-        let query = supabase.from('clientes').select('*')
+        let query = supabase.from('clientes').select('*').is('deleted_at', null)
 
         if (filters.search) {
             query = query.or(`nome.ilike.%${filters.search}%,telefone.ilike.%${phoneSearchTerm(filters.search)}%`)

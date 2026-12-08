@@ -195,6 +195,7 @@ export function useAppointmentForm({
             const { data } = await supabase
                 .from('clientes')
                 .select('id, nome, telefone, endereco_completo')
+                .is('deleted_at', null)
                 .or(`nome.ilike.%${clientSearch}%,telefone.ilike.%${phoneSearchTerm(clientSearch)}%`)
                 .limit(5)
 

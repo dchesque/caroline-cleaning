@@ -37,7 +37,7 @@ import {
     MoreHorizontal,
     Eye,
     Pencil,
-    Trash2,
+    Archive,
     Phone,
     MessageSquare,
     UserCheck,
@@ -48,7 +48,8 @@ import {
 import { toast } from 'sonner'
 import { cn } from '@/lib/utils'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
-import { formatPhoneUS } from '@/lib/formatters'
+import { formatPhoneUS, normalizePhone } from '@/lib/formatters'
+import { archiveClient } from '@/lib/archive-client'
 
 interface Client {
     id: string
@@ -112,40 +113,37 @@ export function ClientsTable({ clients, isLoading, onRefresh }: ClientsTableProp
         }
     }
 
-    // Função para excluir cliente
+    // Arquiva o cliente (não apaga: o histórico dele continua na Agenda e no Financeiro)
     const handleDelete = async () => {
         if (!deletingClient) return
 
         setIsDeleting(true)
         try {
-            const { error } = await supabase
-                .from('clientes')
-                .delete()
-                .eq('id', deletingClient.id)
+            const result = await archiveClient(supabase, deletingClient.id)
+            if (result !== 'ok') {
+                // stays open: nothing is reported as done
+                toast.error(result === 'archive_failed' ? clientsT.deleteDialog.failedAfterRecurrences : clientsT.deleteDialog.failed)
+                return
+            }
 
-            if (error) throw error
-
-            toast.success(clientsT.modal.success)
+            toast.success(clientsT.deleteDialog.done)
             setDeletingClient(null)
             onRefresh?.()
         } catch (error) {
-            console.error('Error deleting client:', error)
-            toast.error(common.error)
+            console.error('Error archiving client:', error instanceof Error ? error.name : 'unknown')
+            toast.error(clientsT.deleteDialog.failed)
         } finally {
             setIsDeleting(false)
         }
     }
 
-    // Função para abrir SMS
-    const handleSMS = (telefone: string) => {
-        const cleanPhone = telefone.replace(/\D/g, '')
-        window.open(`sms:+1${cleanPhone}`, '_blank')
+    // SMS / WhatsApp: os links só existem para um telefone que normaliza para 10 dígitos
+    const handleSMS = (phone: string) => {
+        window.open(`sms:+1${phone}`, '_blank')
     }
 
-    // Função para abrir WhatsApp
-    const handleWhatsApp = (telefone: string) => {
-        const cleanPhone = telefone.replace(/\D/g, '')
-        window.open(`https://wa.me/1${cleanPhone}`, '_blank')
+    const handleWhatsApp = (phone: string) => {
+        window.open(`https://wa.me/1${phone}`, '_blank')
     }
 
     if (isLoading) {
@@ -184,6 +182,7 @@ export function ClientsTable({ clients, isLoading, onRefresh }: ClientsTableProp
                     <TableBody>
                         {clients.map((client) => {
                             const status = statusConfig[client.status as keyof typeof statusConfig] || statusConfig.lead
+                            const phone = normalizePhone(client.telefone || '')
                             return (
                                 <TableRow key={client.id} className="cursor-pointer hover:bg-muted/50">
                                     <TableCell
@@ -228,16 +227,20 @@ export function ClientsTable({ clients, isLoading, onRefresh }: ClientsTableProp
 
                                                 <DropdownMenuSeparator />
 
-                                                <DropdownMenuItem onClick={() => handleSMS(client.telefone)}>
-                                                    <MessageSquare className="mr-2 h-4 w-4" />
-                                                    {clientsT.table.sendSms}
-                                                </DropdownMenuItem>
-                                                <DropdownMenuItem onClick={() => handleWhatsApp(client.telefone)}>
-                                                    <Phone className="mr-2 h-4 w-4" />
-                                                    {clientsT.table.whatsapp}
-                                                </DropdownMenuItem>
+                                                {phone && (
+                                                    <>
+                                                        <DropdownMenuItem onClick={() => handleSMS(phone)}>
+                                                            <MessageSquare className="mr-2 h-4 w-4" />
+                                                            {clientsT.table.sendSms}
+                                                        </DropdownMenuItem>
+                                                        <DropdownMenuItem onClick={() => handleWhatsApp(phone)}>
+                                                            <Phone className="mr-2 h-4 w-4" />
+                                                            {clientsT.table.whatsapp}
+                                                        </DropdownMenuItem>
 
-                                                <DropdownMenuSeparator />
+                                                        <DropdownMenuSeparator />
+                                                    </>
+                                                )}
 
                                                 {/* Submenu de Status */}
                                                 <DropdownMenuSub>
@@ -275,7 +278,7 @@ export function ClientsTable({ clients, isLoading, onRefresh }: ClientsTableProp
                                                     onClick={() => setDeletingClient(client)}
                                                     className="text-red-600 focus:text-red-600"
                                                 >
-                                                    <Trash2 className="mr-2 h-4 w-4" />
+                                                    <Archive className="mr-2 h-4 w-4" />
                                                     {clientsT.table.delete}
                                                 </DropdownMenuItem>
                                             </DropdownMenuContent>
@@ -292,6 +295,7 @@ export function ClientsTable({ clients, isLoading, onRefresh }: ClientsTableProp
             <div className="md:hidden space-y-4">
                 {clients.map((client) => {
                     const status = statusConfig[client.status as keyof typeof statusConfig] || statusConfig.lead
+                    const phone = normalizePhone(client.telefone || '')
                     return (
                         <div
                             key={client.id}
@@ -312,18 +316,22 @@ export function ClientsTable({ clients, isLoading, onRefresh }: ClientsTableProp
                                         <DropdownMenuItem onClick={() => router.push(`/admin/clientes/${client.id}`)}>
                                             <Eye className="mr-2 h-4 w-4" /> {clientsT.table.viewDetails}
                                         </DropdownMenuItem>
-                                        <DropdownMenuItem onClick={() => handleSMS(client.telefone)}>
-                                            <MessageSquare className="mr-2 h-4 w-4" /> {clientsT.table.sendSms}
-                                        </DropdownMenuItem>
-                                        <DropdownMenuItem onClick={() => handleWhatsApp(client.telefone)}>
-                                            <Phone className="mr-2 h-4 w-4" /> {clientsT.table.whatsapp}
-                                        </DropdownMenuItem>
+                                        {phone && (
+                                            <>
+                                                <DropdownMenuItem onClick={() => handleSMS(phone)}>
+                                                    <MessageSquare className="mr-2 h-4 w-4" /> {clientsT.table.sendSms}
+                                                </DropdownMenuItem>
+                                                <DropdownMenuItem onClick={() => handleWhatsApp(phone)}>
+                                                    <Phone className="mr-2 h-4 w-4" /> {clientsT.table.whatsapp}
+                                                </DropdownMenuItem>
+                                            </>
+                                        )}
                                         <DropdownMenuSeparator />
                                         <DropdownMenuItem
                                             onClick={() => setDeletingClient(client)}
                                             className="text-red-600"
                                         >
-                                            <Trash2 className="mr-2 h-4 w-4" /> {clientsT.table.delete}
+                                            <Archive className="mr-2 h-4 w-4" /> {clientsT.table.delete}
                                         </DropdownMenuItem>
                                     </DropdownMenuContent>
                                 </DropdownMenu>

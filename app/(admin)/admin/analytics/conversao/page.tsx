@@ -99,6 +99,7 @@ export default function ConversaoPage() {
                 .from('clientes')
                 .select('created_at')
                 .eq('status', 'ativo')
+                .is('deleted_at', null)
                 .gte('created_at', from)
                 .lt('created_at', to)
 
@@ -123,6 +124,7 @@ export default function ConversaoPage() {
             const { data: sourceData, error: e4 } = await supabase
                 .from('clientes')
                 .select('origem')
+                .is('deleted_at', null)
                 .gte('created_at', from)
                 .lt('created_at', to)
 

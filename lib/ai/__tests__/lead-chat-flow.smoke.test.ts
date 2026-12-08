@@ -56,9 +56,11 @@ jest.mock('@/lib/supabase/server', () => ({
               error: null,
             }),
           }),
-          // phone lookup: .eq('telefone', …).order(…).limit(1).maybeSingle()
-          order: () => ({
-            limit: () => ({ maybeSingle: async () => ({ data: mockState.existing, error: null }) }),
+          // phone lookup: .eq('telefone', …).is('deleted_at', null).order(…).limit(1).maybeSingle()
+          is: () => ({
+            order: () => ({
+              limit: () => ({ maybeSingle: async () => ({ data: mockState.existing, error: null }) }),
+            }),
           }),
         }),
       }),

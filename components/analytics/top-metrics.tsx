@@ -34,7 +34,7 @@ export function TopMetrics() {
                     fetchAll<{ valor: number }>((from, to) =>
                         supabase.from('financeiro').select('valor').eq('tipo', 'receita').eq('status', 'pago').order('id').range(from, to)),
                     fetchAll<{ id: string }>((from, to) =>
-                        supabase.from('clientes').select('id').eq('status', 'ativo').order('id').range(from, to)),
+                        supabase.from('clientes').select('id').eq('status', 'ativo').is('deleted_at', null).order('id').range(from, to)),
                     fetchAll<{ cliente_id: string }>((from, to) =>
                         supabase.from('agendamentos').select('cliente_id').eq('status', 'concluido').order('id').range(from, to)),
                     fetchAll<{ rating: number }>((from, to) =>

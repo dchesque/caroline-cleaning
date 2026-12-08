@@ -66,6 +66,7 @@ describe('countLeadsAndConversions', () => {
     await countLeadsAndConversions(client, range, { origins: ['chat_carol'] })
     expect(calls.clientes[0]).toEqual(expect.arrayContaining([
       ['in', 'origem', ['chat_carol']], ['gte', 'created_at', from], ['lt', 'created_at', to],
+      ['is', 'deleted_at', null], // archived customers are not counted
     ]))
     const isLinks = (q: Call[]) => q.some(c => c[0] === 'not')
     const periodQuery = calls.contact_leads.find(q => !isLinks(q))!

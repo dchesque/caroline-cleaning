@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { CHAT_LEAD_STATUSES } from '@/components/leads'
 import type { LeadStats } from '@/types/leads'
+import { todayNY } from '@/lib/utils'
 
 export function useLeadStats() {
   const [stats, setStats] = useState<LeadStats | null>(null)
@@ -15,7 +16,7 @@ export function useLeadStats() {
       setIsLoading(true)
 
       try {
-        const today = new Date().toISOString().split('T')[0]
+        const today = todayNY()
 
         // Count chat leads
         const { data: chatLeads } = await supabase
@@ -41,7 +42,7 @@ export function useLeadStats() {
           // form: 'novo' → 'novo', others already match
           return {
             total: allLeads.length,
-            hoje: allLeads.filter(l => l.created_at.startsWith(today)).length,
+            hoje: allLeads.filter(l => todayNY(new Date(l.created_at)) === today).length,
             novos: allLeads.filter(l =>
               l.status === 'novo' || l.status === 'novo_incompleto' ||
               l.status === 'lead' || l.status === 'lead_incomplete'

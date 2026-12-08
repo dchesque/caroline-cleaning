@@ -107,6 +107,7 @@ export function TransactionForm({
                 const { data } = await supabase
                     .from('clientes')
                     .select('id, nome')
+                    .is('deleted_at', null)
                     .order('nome')
 
                 if (data) setClientes(data)

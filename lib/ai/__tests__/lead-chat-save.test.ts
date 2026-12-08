@@ -28,16 +28,18 @@ jest.mock('@/lib/supabase/server', () => ({
             // 10001 is the "outside the service area" ZIP in these tests
             limit: async () => ({ data: zips[0] === '10001' ? [] : [{ id: 'fake' }], error: null }),
           }),
-          // phone lookup: .eq('telefone', …).order(…).limit(1).maybeSingle()
-          order: (...order: unknown[]) => ({
-            limit: (n: number) => ({
-              maybeSingle: async () => {
-                mockDb.lookups.push(val)
-                mockDb.lookupShape = [...order, n]
-                return mockDb.lookupError
-                  ? { data: null, error: mockDb.lookupError }
-                  : { data: mockDb.existing, error: null }
-              },
+          // phone lookup: .eq('telefone', …).is('deleted_at', null).order(…).limit(1).maybeSingle()
+          is: (...live: unknown[]) => ({
+            order: (...order: unknown[]) => ({
+              limit: (n: number) => ({
+                maybeSingle: async () => {
+                  mockDb.lookups.push(val)
+                  mockDb.lookupShape = [...live, ...order, n]
+                  return mockDb.lookupError
+                    ? { data: null, error: mockDb.lookupError }
+                    : { data: mockDb.existing, error: null }
+                },
+              }),
             }),
           }),
         }),
@@ -176,7 +178,7 @@ describe('phone lookup', () => {
   it.each(saves)('%s takes the oldest row when two share the phone', async (_name, save) => {
     mockDb.existing = { id: 'old-1', status: 'ativo' }
     expect(await save()).toMatchObject({ id: 'old-1' })
-    expect(mockDb.lookupShape).toEqual(['created_at', { ascending: true }, 1])
+    expect(mockDb.lookupShape).toEqual(['deleted_at', null, 'created_at', { ascending: true }, 1])
     expect(mockDb.inserts).toHaveLength(0)
   })
 

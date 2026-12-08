@@ -58,6 +58,7 @@ export function StatsCards() {
                     supabase
                         .from('clientes')
                         .select('*', { count: 'exact', head: true })
+                        .is('deleted_at', null)
                         .gte('created_at', startOfWeek(today).toISOString())
                         .lte('created_at', endOfWeek(today).toISOString())
                         .eq('status', 'lead'),

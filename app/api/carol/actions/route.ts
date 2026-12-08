@@ -136,6 +136,7 @@ async function actionUpdateLead(supabase: any, services: CarolServices, params: 
                 .from('clientes')
                 .select('id')
                 .eq('telefone', phone)
+                .is('deleted_at', null)
                 .single()
 
             clientId = data?.id
@@ -173,6 +174,7 @@ async function actionCreateAppointment(supabase: any, services: CarolServices, s
                 .from('clientes')
                 .select('id')
                 .eq('telefone', phone)
+                .is('deleted_at', null)
                 .single()
 
             clientId = data?.id

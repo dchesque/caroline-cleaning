@@ -153,6 +153,7 @@ Property Address: ${selectedCliente ? (selectedCliente.endereco_completo || '___
             const { data } = await supabase
                 .from('clientes')
                 .select('id, nome, telefone, email, endereco_completo, cidade, estado, zip_code')
+                .is('deleted_at', null)
                 .ilike('nome', `%${searchTerm}%`)
                 .limit(10)
                 .order('nome')

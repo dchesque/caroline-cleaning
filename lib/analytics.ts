@@ -10,7 +10,7 @@ export function conversionRate(leads: number, converted: number): number {
 }
 
 /**
- * The one definition of conversion. Lead = `clientes` created in the range with a lead origin, plus `contact_leads` of the range.
+ * The one definition of conversion. Lead = `clientes` (not archived) created in the range with a lead origin, plus `contact_leads` of the range.
  * One person is one lead: a client linked from any `contact_leads.cliente_id` is represented by the form row (at the form's date), not counted again.
  * Converted = a lead client with at least one non-cancelled appointment, or a form lead with status 'convertido'.
  * Throws on a Supabase error so the caller can show it.
@@ -29,6 +29,7 @@ export async function countLeadsAndConversions(
     supabase
       .from('clientes')
       .select('id, agendamentos(status)')
+      .is('deleted_at', null)
       .in('origem', origins)
       .gte('created_at', from)
       .lt('created_at', to)
