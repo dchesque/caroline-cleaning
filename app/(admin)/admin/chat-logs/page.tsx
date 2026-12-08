@@ -19,6 +19,7 @@ import {
 } from '@/components/ui/alert-dialog'
 import { RefreshCw, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
+import { toTimestampBounds } from '@/lib/date-range'
 import { SessionList } from './components/SessionList'
 import { SessionSummary } from '@/lib/services/chat-logger'
 
@@ -47,6 +48,10 @@ export default function ChatLogsPage() {
   // The same interval feeds the list and the delete, so the count shown is what gets deleted.
   const periodFrom = dayInNY(parseInt(dateRange))
   const periodTo = dayInNY(0)
+  // Business days in New York. The list filters with lte, the delete with lt: 1 ms before the exclusive end is the same set.
+  const bounds = toTimestampBounds({ start: periodFrom, end: periodTo })
+  const listFrom = bounds.from
+  const listTo = new Date(Date.parse(bounds.to) - 1).toISOString()
 
   const fetchSessions = async (page = 1) => {
     setIsLoading(true)
@@ -56,8 +61,8 @@ export default function ChatLogsPage() {
       const params = new URLSearchParams({
         page: String(page),
         page_size: '20',
-        from: periodFrom,
-        to: `${periodTo}T23:59:59.999Z`,
+        from: listFrom,
+        to: listTo,
         has_errors: String(hasErrors),
       })
 
@@ -104,6 +109,8 @@ export default function ChatLogsPage() {
         throw new Error(data.error || 'Failed to delete logs')
       }
 
+      const data = await res.json().catch(() => ({}))
+      toast.success(`${data.deleted ?? 0} logs excluidos`)
       setShowDeleteDialog(false)
       fetchSessions(1)
     } catch (err) {
@@ -235,7 +242,10 @@ export default function ChatLogsPage() {
           <AlertDialogFooter>
             <AlertDialogCancel disabled={isDeleting}>Cancelar</AlertDialogCancel>
             <AlertDialogAction
-              onClick={handleDeleteAll}
+              onClick={(e) => {
+                e.preventDefault() // keep the dialog open until the request succeeds
+                handleDeleteAll()
+              }}
               disabled={isDeleting}
               className="bg-red-600 hover:bg-red-700 focus:ring-red-600"
             >

@@ -782,14 +782,6 @@ export const translations = {
                 statusDeactivated: 'Serviço desativado'
             }
         },
-        messages: {
-            title: 'Mensagens',
-            subtitle: 'Histórico de conversas com a Carol (IA)',
-            searchPlaceholder: 'Buscar por nome ou telefone...',
-            noConversations: 'Nenhuma conversa encontrada',
-            visitor: 'Visitante',
-            msgs: 'msgs',
-        },
         analytics: {
             title: 'Analytics',
             subtitle: 'Visão geral do desempenho do seu negócio',
@@ -2318,14 +2310,6 @@ export const translations = {
                 successDelete: 'Deleted successfully!',
                 successStatusUpdate: 'Status updated!',
             }
-        },
-        messages: {
-            title: 'Messages',
-            subtitle: 'History of conversations with Carol (AI)',
-            searchPlaceholder: 'Search by name or phone...',
-            noConversations: 'No conversations found',
-            visitor: 'Visitor',
-            msgs: 'msgs',
         },
         analytics: {
             title: 'Analytics',

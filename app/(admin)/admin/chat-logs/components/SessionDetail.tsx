@@ -97,7 +97,7 @@ export function SessionDetail({ sessionId, session, messages }: Props) {
                   )}
 
                   {/* Tool calls (absent on older rows) */}
-                  {msg.tool_calls && msg.tool_calls.length > 0 && (
+                  {Array.isArray(msg.tool_calls) && msg.tool_calls.length > 0 && (
                     <div className="border rounded-lg p-3 space-y-2">
                       <div className="font-medium text-sm">Ferramentas ({msg.tool_calls.length})</div>
                       {msg.tool_calls.map((tc, i) => (

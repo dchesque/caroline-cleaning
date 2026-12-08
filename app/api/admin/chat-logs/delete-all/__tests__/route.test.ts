@@ -1,8 +1,8 @@
 import { NextRequest } from 'next/server'
 
 const select = jest.fn()
-const lte = jest.fn(() => ({ select }))
-const gte = jest.fn(() => ({ lte }))
+const lt = jest.fn(() => ({ select }))
+const gte = jest.fn(() => ({ lt }))
 const del = jest.fn(() => ({ gte }))
 const from = jest.fn(() => ({ delete: del }))
 const requireAdmin = jest.fn()
@@ -46,12 +46,16 @@ describe('DELETE /api/admin/chat-logs/delete-all', () => {
     expect(del).not.toHaveBeenCalled()
   })
 
-  it('valid period deletes only that interval and reports rows really deleted', async () => {
-    const res = await call('?from=2026-01-01&to=2026-01-31')
+  it.each([
+    ['winter', '2026-12-01', '2026-12-07', '2026-12-01T05:00:00.000Z', '2026-12-08T05:00:00.000Z'],
+    ['summer', '2026-07-01', '2026-07-31', '2026-07-01T04:00:00.000Z', '2026-08-01T04:00:00.000Z'],
+    ['crossing the November DST change', '2026-10-31', '2026-11-02', '2026-10-31T04:00:00.000Z', '2026-11-03T05:00:00.000Z'],
+  ])('%s: deletes only the New York days and reports rows really deleted', async (_n, f, t, lo, hi) => {
+    const res = await call(`?from=${f}&to=${t}`)
     expect(res.status).toBe(200)
     expect(from).toHaveBeenCalledWith('chat_logs')
-    expect(gte).toHaveBeenCalledWith('created_at', '2026-01-01')
-    expect(lte).toHaveBeenCalledWith('created_at', '2026-01-31T23:59:59.999Z')
+    expect(gte).toHaveBeenCalledWith('created_at', lo)
+    expect(lt).toHaveBeenCalledWith('created_at', hi)
     expect(await res.json()).toEqual({ success: true, deleted: 2 })
   })
 

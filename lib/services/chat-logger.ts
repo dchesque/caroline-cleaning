@@ -6,7 +6,7 @@
  * - Extracted data (structured PII from conversations)
  * - Context snapshots (session state including collected user data)
  *
- * Data retention: 30 days (enforced by cron/cleanup-logs)
+ * Data retention: 90 days (enforced by cron/cleanup-logs)
  * Access: Admin-only via /api/admin/chat-logs endpoints
  *
  * TODO: Consider implementing PII masking for stored messages

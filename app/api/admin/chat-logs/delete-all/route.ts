@@ -2,6 +2,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireAdmin, createAdminClient } from '@/lib/supabase/server'
 import { logger } from '@/lib/logger'
+import { toTimestampBounds } from '@/lib/date-range'
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
 
@@ -11,7 +12,7 @@ function isRealDate(s: string | null): s is string {
   return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s
 }
 
-// Deletes only the logs inside ?from=YYYY-MM-DD&to=YYYY-MM-DD (both required).
+// Deletes only the logs inside ?from=YYYY-MM-DD&to=YYYY-MM-DD (New York days, both required).
 export async function DELETE(req: NextRequest) {
   try {
     const session = await requireAdmin()
@@ -27,11 +28,14 @@ export async function DELETE(req: NextRequest) {
       return NextResponse.json({ error: 'from and to (YYYY-MM-DD, from <= to) are required' }, { status: 400 })
     }
 
+    // from/to are New York calendar days: [NY midnight of from, NY midnight after to)
+    const bounds = toTimestampBounds({ start: from, end: to })
+
     const { data, error } = await createAdminClient()
       .from('chat_logs')
       .delete()
-      .gte('created_at', from)
-      .lte('created_at', `${to}T23:59:59.999Z`)
+      .gte('created_at', bounds.from)
+      .lt('created_at', bounds.to)
       .select('id')
 
     if (error) {
