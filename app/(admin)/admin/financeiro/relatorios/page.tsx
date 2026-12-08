@@ -38,7 +38,7 @@ import { formatCurrency } from '@/lib/utils'
 import { getDateRange, type Period } from '@/lib/date-range'
 import { exportToExcel } from '@/lib/export-utils'
 import { format, eachMonthOfInterval, parseISO } from 'date-fns'
-import { toast } from 'sonner'
+import { LoadError } from '@/components/analytics/load-error'
 import { fetchAll } from '@/lib/supabase/fetch-all'
 import { reportTotals, monthlyTotals, sumByCategory } from '@/components/financeiro/totals'
 import { ptBR, enUS } from 'date-fns/locale'
@@ -63,6 +63,8 @@ export default function RelatoriosPage() {
     const currentLocale = locale === 'pt-BR' ? ptBR : enUS
 
     const [loading, setLoading] = useState(true)
+    const [loadError, setLoadError] = useState(false)
+    const [reloadKey, setReloadKey] = useState(0)
     const [period, setPeriod] = useState('this_year')
     // The rows of the whole selected period (the same days Resumo, Receitas and Despesas read): cards, charts and CSV all read this one list.
     const [filteredTransactions, setTransactions] = useState<FinanceTransaction[]>([])
@@ -74,6 +76,7 @@ export default function RelatoriosPage() {
     useEffect(() => {
         let cancelled = false
         setLoading(true)
+        setLoadError(false)
         // Paged: one request stops at 1,000 rows.
         fetchAll<FinanceTransaction>((from, to) =>
             supabase
@@ -86,15 +89,10 @@ export default function RelatoriosPage() {
                 .range(from, to),
         )
             .then(rows => { if (!cancelled) setTransactions(rows) })
-            .catch(() => {
-                if (cancelled) return
-                setTransactions([])
-                toast.error(loadErrorText)
-            })
+            .catch(() => { if (!cancelled) setLoadError(true) })
             .finally(() => { if (!cancelled) setLoading(false) })
         return () => { cancelled = true }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- the error text follows the language; a language switch must not refetch
-    }, [supabase, start, end])
+    }, [supabase, start, end, reloadKey])
 
     const chartData = useMemo(() => {
         const months = eachMonthOfInterval({ start: parseISO(start), end: parseISO(end) })
@@ -115,6 +113,9 @@ export default function RelatoriosPage() {
         const { revenue, expenses, profit, margin } = reportTotals(filteredTransactions)
         return { totalRevenue: revenue, totalExpenses: expenses, netProfit: profit, margin }
     }, [filteredTransactions])
+
+    // In place of the cards: a failed read must not pass as a report of $0
+    if (loadError) return <LoadError message={loadErrorText} onRetry={() => setReloadKey(k => k + 1)} />
 
     if (loading) {
         return (
