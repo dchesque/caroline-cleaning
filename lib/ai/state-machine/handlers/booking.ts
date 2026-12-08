@@ -483,6 +483,7 @@ export const handleConfirmSummary: StateHandler = async (message, context, servi
     date: visit.date,
     time: visit.time,
     duration: visit.duration,
+    addons: (context.selected_addons ?? []).map(a => a.nome).filter(Boolean), // a moved visit's stored add-on may have no name
   })
 
   // Silent entry: show the summary

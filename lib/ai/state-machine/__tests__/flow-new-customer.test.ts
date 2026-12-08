@@ -416,6 +416,24 @@ describe('booking handlers: guards', () => {
     }
   })
 
+  // The add-on codes come from the model: the customer reads which ones before the "yes" that writes them
+  it('the summary names the add-ons that the yes will write', async () => {
+    const selected_addons = [
+      { codigo: 'oven', nome: 'Inside the oven', descricao: null, minutos_adicionais: 30, preco: 30 },
+      { codigo: 'fridge', nome: 'Inside the fridge', descricao: null, minutos_adicionais: 30, preco: 25 },
+    ]
+    const services = buildMockServices()
+    services.createAppointment.mockResolvedValue({ status: 'created', appointment_id: 'appt-001' })
+    const shown = await handleConfirmSummary('', booked({ selected_addons, duration_minutes: 180 }), services, buildMockLlm())
+    expect(shown.response).toContain('• Service: Regular cleaning (about 3 hours)\n• Add-ons: Inside the oven, Inside the fridge\n• Date:')
+
+    await handleCreateBooking('', booked({ selected_addons, duration_minutes: 180 }), services, buildMockLlm())
+    expect(services.createAppointment).toHaveBeenCalledWith(expect.objectContaining({ addons: selected_addons }))
+
+    // None chosen: no empty line
+    expect((await handleConfirmSummary('', booked(), services, buildMockLlm())).response).not.toContain('Add-ons')
+  })
+
   it('the parked contact-preference step never says "booked" without a booking', async () => {
     const none = await handleBookingDone('sms', booked(), buildMockServices(), buildMockLlm())
     expect(none).toMatchObject({ nextState: 'DETECT_INTENT', response: REPLIES.anything_else({}) })

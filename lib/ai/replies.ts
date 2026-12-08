@@ -160,10 +160,12 @@ export const REPLIES = {
     "I'm sorry, I can't find any open times right now. Would you like to try a different date?",
   confirm_summary: (d: {
     name: string | null; phone: string; address: string; service: string
-    date: string; time: string; duration: number
+    date: string; time: string; duration: number; addons?: string[]
   }) =>
     `Here's what I have${comma(d.name)}:\n` +
     `• Service: ${serviceName(d.service)}${duration(d.duration) ? ` (about ${duration(d.duration)})` : ''}\n` +
+    // The model picked them from the customer's words: shown so a wrong one can be refused before it is written
+    (d.addons?.length ? `• Add-ons: ${d.addons.join(', ')}\n` : '') +
     `• Date: ${formatDateLong(d.date)}\n` +
     `• Time: ${formatTime12(d.time)}\n` +
     `• Address: ${d.address}\n` +
