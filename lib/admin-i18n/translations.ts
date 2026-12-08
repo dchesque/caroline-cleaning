@@ -376,6 +376,20 @@ export const translations = {
                 oneTime: 'Avulso',
                 regular: 'Regular',
             },
+            statusChange: {
+                failed: 'Não foi possível alterar o status. Nada foi alterado.',
+                failedAfterRecurrences: (recurrences: number) => `O status NÃO foi alterado${recurrences > 0 ? `, mas ${recurrences} recorrência(s) do cliente já foram desativadas` : ''}. Tente novamente.`,
+                // 'pausado' e 'cancelado': o que parou e o que o admin ainda precisa fazer à mão
+                stopped: (recurrences: number, futureVisits: number | null) =>
+                    (recurrences > 0
+                        ? `${recurrences} recorrência(s) desativada(s): nenhuma visita nova será criada. Para retomar depois, configure a recorrência de novo no cadastro do cliente. `
+                        : 'O cliente não tinha recorrência ativa. ') +
+                    (futureVisits === null
+                        ? 'Não foi possível contar as visitas futuras: confira a Agenda e cancele as que ainda estiverem marcadas.'
+                        : futureVisits > 0
+                            ? `${futureVisits} visita(s) de hoje em diante CONTINUAM na Agenda e o lembrete por SMS ainda sai para elas: cancele-as manualmente.`
+                            : 'Não há visitas futuras na Agenda.'),
+            },
             deleteDialog: {
                 title: 'Arquivar cliente',
                 description: 'Tem certeza que deseja arquivar o cliente {name}?',
@@ -1824,6 +1838,19 @@ export const translations = {
                 monthly: 'Monthly',
                 oneTime: 'One Time',
                 regular: 'Regular',
+            },
+            statusChange: {
+                failed: 'Could not change the status. Nothing was changed.',
+                failedAfterRecurrences: (recurrences: number) => `The status was NOT changed${recurrences > 0 ? `, but ${recurrences} recurrence(s) of this client were already turned off` : ''}. Try again.`,
+                stopped: (recurrences: number, futureVisits: number | null) =>
+                    (recurrences > 0
+                        ? `${recurrences} recurrence(s) turned off: no new visit will be created. To resume later, set the recurrence up again in the client record. `
+                        : 'The client had no active recurrence. ') +
+                    (futureVisits === null
+                        ? 'Could not count the future visits: check the Schedule and cancel the ones still booked.'
+                        : futureVisits > 0
+                            ? `${futureVisits} visit(s) from today on are STILL on the Schedule and the SMS reminder still goes out for them: cancel them manually.`
+                            : 'There are no future visits on the Schedule.'),
             },
             deleteDialog: {
                 title: 'Archive client',

@@ -49,7 +49,7 @@ import { toast } from 'sonner'
 import { cn } from '@/lib/utils'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
 import { formatPhoneUS, normalizePhone } from '@/lib/formatters'
-import { archiveClient } from '@/lib/archive-client'
+import { archiveClient, setClientStatus } from '@/lib/archive-client'
 
 export interface Client {
     id: string
@@ -98,18 +98,25 @@ export function ClientsTable({ clients, isLoading, onRefresh }: ClientsTableProp
     // Função para alterar status
     const handleStatusChange = async (clientId: string, newStatus: string) => {
         try {
-            const { error } = await supabase
-                .from('clientes')
-                .update({ status: newStatus })
-                .eq('id', clientId)
+            // 'pausado' and 'cancelado' also turn the recurrences off (setClientStatus)
+            const outcome = await setClientStatus(supabase, clientId, newStatus)
+            if (outcome.result !== 'ok') {
+                toast.error(outcome.result === 'status_failed' ? clientsT.statusChange.failedAfterRecurrences(outcome.recurrences) : clientsT.statusChange.failed)
+                if (outcome.result === 'status_failed') onRefresh?.()
+                return
+            }
 
-            if (error) throw error
-
-            toast.success(`${clientsT.table.changeStatus}: ${statusConfig[newStatus as keyof typeof statusConfig]?.label}`)
+            const done = `${clientsT.table.changeStatus}: ${statusConfig[newStatus as keyof typeof statusConfig]?.label}`
+            if (outcome.stopped) {
+                // stays on screen until dismissed: it tells the admin what is still left to do by hand
+                toast.warning(done, { description: clientsT.statusChange.stopped(outcome.stopped.recurrences, outcome.stopped.futureVisits), duration: Infinity, closeButton: true })
+            } else {
+                toast.success(done)
+            }
             onRefresh?.()
         } catch (error) {
-            console.error('Error updating status:', error)
-            toast.error(common.error)
+            console.error('Error updating status:', error instanceof Error ? error.name : 'unknown')
+            toast.error(clientsT.statusChange.failed)
         }
     }
 
