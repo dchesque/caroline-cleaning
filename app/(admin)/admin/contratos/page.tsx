@@ -74,7 +74,8 @@ export default function ContratosPage() {
     const contractsT = t('contracts')
     const common = t('common')
 
-    const [contracts, setContracts] = useState<ContractRow[]>([])
+    const [allContracts, setAllContracts] = useState<ContractRow[]>([])
+    const [loadFailed, setLoadFailed] = useState(false)
     const [isLoading, setIsLoading] = useState(true)
     const [search, setSearch] = useState('')
     const [statusFilter, setStatusFilter] = useState('all')
@@ -83,38 +84,42 @@ export default function ContratosPage() {
     useEffect(() => {
         const fetchContracts = async () => {
             setIsLoading(true)
+            setLoadFailed(false)
 
-            let query = supabase
-                .from('contratos')
-                .select(`
-          *,
-          clientes (
-            id,
-            nome,
-            telefone,
-            email
-          )
-        `)
-                .order('created_at', { ascending: false })
+            // Supabase returns at most 1000 rows per request: read page after page, or the oldest contracts
+            // drop out of the list and of the totals. Only the columns the list shows (not the text or the signature image).
+            const PAGE = 1000
+            const rows: ContractRow[] = []
+            for (let from = 0; ; from += PAGE) {
+                let query = supabase
+                    .from('contratos')
+                    .select('id, numero, status, cliente_id, created_at, data_inicio, data_fim, valor_acordado, desconto_percentual, frequencia, clientes(nome)')
+                    .order('created_at', { ascending: false })
+                    .order('id')
+                    .range(from, from + PAGE - 1)
+                if (statusFilter !== 'all') query = query.eq('status', statusFilter)
 
-            if (statusFilter !== 'all') {
-                query = query.eq('status', statusFilter)
+                const { data, error } = await query
+                if (error) {
+                    console.error('Error loading contracts:', error.code)
+                    setLoadFailed(true)
+                    break
+                }
+                rows.push(...((data ?? []) as unknown as ContractRow[]))
+                if (!data || data.length < PAGE) break
             }
-
-            const { data } = await query
-            // Client-side filter for search (cross-table ilike not supported in Supabase .or())
-            const filtered = search
-                ? (data || []).filter(c =>
-                    c.numero?.toLowerCase().includes(search.toLowerCase()) ||
-                    c.clientes?.nome?.toLowerCase().includes(search.toLowerCase())
-                )
-                : (data || [])
-            setContracts(filtered)
+            setAllContracts(rows)
             setIsLoading(false)
         }
 
         fetchContracts()
-    }, [search, statusFilter, supabase])
+    }, [statusFilter, supabase])
+
+    // The search runs here, over every row read (a cross-table ilike is not supported in Supabase .or()).
+    const term = search.trim().toLowerCase()
+    const contracts = term
+        ? allContracts.filter(c => c.numero?.toLowerCase().includes(term) || c.clientes?.nome?.toLowerCase().includes(term))
+        : allContracts
 
     // Stats
     const stats = {
@@ -143,6 +148,12 @@ export default function ContratosPage() {
                     </Link>
                 </Button>
             </div>
+
+            {loadFailed && (
+                <p role="alert" className="rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">
+                    {contractsT.loadFailed}
+                </p>
+            )}
 
             {/* Stats Cards */}
             <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">

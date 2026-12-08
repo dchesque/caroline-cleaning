@@ -28,20 +28,31 @@ export default function ClientesPage() {
 
     const fetchClients = useCallback(async () => {
         setIsLoading(true)
-        let query = supabase.from('clientes').select('*').is('deleted_at', null)
-
+        // Supabase returns at most 1000 rows per request: read page after page, or the customers past the first 1000 vanish from the list.
+        const PAGE = 1000
         const searchFilter = clientSearchFilter(filters.search)
-        if (searchFilter) query = query.or(searchFilter)
-        if (filters.status !== 'all') {
-            query = query.eq('status', filters.status)
-        }
-        query = query.order(filters.sortBy, { ascending: filters.sortOrder === 'asc' })
+        const rows: Client[] = []
+        let failed = false
+        for (let from = 0; ; from += PAGE) {
+            let query = supabase.from('clientes').select('*').is('deleted_at', null)
+            if (searchFilter) query = query.or(searchFilter)
+            if (filters.status !== 'all') query = query.eq('status', filters.status)
 
-        const { data, error } = await query
-        // A failed read is not "no customers": the admin would register the customer again.
-        if (error) console.error('Error loading clients:', error.code)
-        setLoadFailed(!!error)
-        setClients(data || [])
+            const { data, error } = await query
+                .order(filters.sortBy, { ascending: filters.sortOrder === 'asc' })
+                .order('id') // a fixed order between pages
+                .range(from, from + PAGE - 1)
+            if (error) {
+                // A failed read is not "no customers": the admin would register the customer again.
+                console.error('Error loading clients:', error.code)
+                failed = true
+                break
+            }
+            rows.push(...(data ?? []))
+            if (!data || data.length < PAGE) break
+        }
+        setLoadFailed(failed)
+        setClients(rows)
         setIsLoading(false)
     }, [supabase, filters])
 
