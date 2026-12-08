@@ -114,8 +114,9 @@ const PREF_KEY: Record<EvolutionEventType, string> = {
     callbackRequested: 'newLead', // someone waiting to be contacted, like a lead
 }
 
-async function sendText(to: string, text: string): Promise<void> {
-    if (!isConfigured()) return
+/** True only when Evolution accepted the message. Never throws. */
+async function sendText(to: string, text: string): Promise<boolean> {
+    if (!isConfigured()) return false
     const url = `${process.env.EVOLUTION_API_URL}/message/sendText/${process.env.EVOLUTION_INSTANCE_NAME}`
     try {
         const res = await fetch(url, {
@@ -132,8 +133,25 @@ async function sendText(to: string, text: string): Promise<void> {
         } else {
             logger.info('[Evolution] sent')
         }
+        return res.ok
     } catch (err) {
         logger.warn('[Evolution] send error (swallowed)', { err: String(err) })
+        return false
+    }
+}
+
+/**
+ * An alert that did not reach everyone leaves one row that the dashboard's "failed notifications" alert counts
+ * (components/dashboard/alerts-panel.tsx). The event type only: no name, phone or message text. Never throws.
+ */
+async function recordFailure(eventType: EvolutionEventType, erro: string): Promise<void> {
+    try {
+        const { error } = await createAdminClient().from('notificacoes').insert({
+            canal: 'whatsapp', destinatario: 'admins', template: eventType, status: 'error', erro,
+        })
+        if (error) logger.warn('[Evolution] failure not recorded', { code: error.code, eventType })
+    } catch (err) {
+        logger.warn('[Evolution] failure not recorded', { err: String(err), eventType })
     }
 }
 
@@ -175,6 +193,8 @@ async function getEligiblePhones(eventType: EvolutionEventType): Promise<string[
  * + notification_types[key] = true + a US phone on the profile.
  * EVOLUTION_ADMIN_PHONE (if set) is always included as a catch-all regardless of profile prefs.
  *
+ * An alert that does not reach every recipient is recorded in `notificacoes` (status 'error').
+ *
  * Fire-and-forget safe: call without await or with await — never throws, never blocks callers.
  */
 export async function notifyAdmins(
@@ -194,10 +214,12 @@ export async function notifyAdmins(
 
         if (phones.length === 0) {
             logger.info('[Evolution] no eligible recipients', { eventType })
+            await recordFailure(eventType, 'No recipient for this alert')
             return
         }
 
-        await Promise.allSettled(phones.map((p) => sendText(p, text)))
+        const delivered = await Promise.all(phones.map((p) => sendText(p, text)))
+        if (delivered.includes(false)) await recordFailure(eventType, 'WhatsApp alert not delivered to every recipient')
     } catch (err) {
         logger.warn('[Evolution] notifyAdmins error (swallowed)', { err: String(err), eventType })
     }

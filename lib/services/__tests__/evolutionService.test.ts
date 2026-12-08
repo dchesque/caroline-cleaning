@@ -3,6 +3,7 @@
 
 import { notifyAdmins } from '../evolutionService'
 import { createAdminClient } from '@/lib/supabase/server'
+import { logger } from '@/lib/logger'
 
 jest.mock('@/lib/supabase/server', () => ({ createAdminClient: jest.fn() }))
 jest.mock('@/lib/logger', () => ({ logger: { debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn() } }))
@@ -92,6 +93,72 @@ describe('who receives, and on which number', () => {
     setup([profile('(704) 555-0111', { notification_types: { ...ON, [key]: false } }), profile('(704) 555-0122')])
     await notifyAdmins(event, { name: 'Jane Doe', phone: '7045559876' })
     expect(numbers()).toEqual(['17045550122'])
+  })
+})
+
+describe('an alert that did not reach someone leaves a trace the dashboard counts', () => {
+  const lead = () => notifyAdmins('newLead', { name: 'John Smith', phone: '7045551234' })
+  const FAILED = { table: 'notificacoes', canal: 'whatsapp', destinatario: 'admins', template: 'newLead', status: 'error', erro: expect.any(String) }
+
+  it('Evolution answers with an error: one row with status error, and nothing of the customer in it', async () => {
+    setup([], { ok: false })
+    await lead()
+    expect(written).toEqual([FAILED])
+    expect(JSON.stringify(written)).not.toMatch(/John|7045551234|17045550100/)
+  })
+
+  it('the send throws (network, timeout): swallowed, and recorded', async () => {
+    setup()
+    fetchMock.mockRejectedValue(new Error('fetch failed'))
+    await expect(lead()).resolves.toBeUndefined()
+    expect(written).toEqual([FAILED])
+  })
+
+  it('two recipients and one fails: one row for the event, not one per recipient', async () => {
+    setup([{ phone: '(704) 555-0111', sms_notifications: true, notification_types: { newLead: true } }])
+    fetchMock.mockResolvedValueOnce({ ok: false, status: 500 })
+    await lead()
+    expect(sent()).toHaveLength(2)
+    expect(written).toEqual([FAILED])
+  })
+
+  it('Evolution is set up and there is nobody to send to: recorded too', async () => {
+    delete process.env.EVOLUTION_ADMIN_PHONE
+    setup()
+    await lead()
+    expect(sent()).toHaveLength(0)
+    expect(written).toEqual([FAILED])
+  })
+
+  it('every recipient reached: nothing is written', async () => {
+    setup()
+    await lead()
+    expect(sent()).toHaveLength(1)
+    expect(written).toEqual([])
+  })
+
+  it('the database is down: the alert still goes to the main number and nothing is thrown', async () => {
+    setup([], { ok: false })
+    ;(createAdminClient as jest.Mock).mockImplementation(() => { throw new Error('no service role key') })
+    await expect(lead()).resolves.toBeUndefined()
+    expect(sent()).toHaveLength(1)
+  })
+
+  it('Evolution is not set up (the documented no-op): nothing is sent and nothing is written', async () => {
+    delete process.env.EVOLUTION_API_URL
+    setup()
+    await lead()
+    expect(sent()).toHaveLength(0)
+    expect(written).toEqual([])
+  })
+
+  it('no log line carries a name or a phone, of the customer or of the admin', async () => {
+    setup([{ phone: '(704) 555-0111', sms_notifications: true, notification_types: { newLead: true } }], { ok: false })
+    await lead()
+    fetchMock.mockRejectedValue(new Error('fetch failed'))
+    await lead()
+    const lines = JSON.stringify((['debug', 'info', 'warn', 'error'] as const).flatMap(level => (logger[level] as jest.Mock).mock.calls))
+    expect(lines).not.toMatch(/John|7045551234|7045550111|7045550100/)
   })
 })
 
