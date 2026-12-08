@@ -494,7 +494,7 @@ describe('returning customer whose address is not on file (or is wrong)', () => 
 
   it('a date and time left from an earlier booking are not a pending summary: after the new address the date is asked', async () => {
     const services = buildMockServices(makeContext({
-      state: 'CONFIRM_ADDRESS', is_returning: true, cliente_id: 'client-777', cliente_nome: 'Ann Lee', cliente_telefone: '7045551234',
+      state: 'CONFIRM_ADDRESS', is_returning: true, phone_verified: true, cliente_id: 'client-777', cliente_nome: 'Ann Lee', cliente_telefone: '7045551234',
       cliente_endereco: '1 Old Rd, Fort Mill, SC 29708', cliente_zip: '29708', service_type: 'regular', duration_minutes: 120,
       selected_date: '2026-12-10', selected_time: '10:00', booking_id: 'earlier-1', booking_confirmed: true,
     }))

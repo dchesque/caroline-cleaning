@@ -24,8 +24,8 @@ async function runScenario(name, steps, expectFinalState) {
     const j = await send(msg, sid)
     last = j
     const carol = (j.message || '').replace(/\s+/g, ' ').slice(0, 95)
-    trace.push(`  ${JSON.stringify(msg).padEnd(42)} [${j.state_before}=>${j.state}] ${carol}`)
-    if (!j.success) {
+    trace.push(`  ${JSON.stringify(msg).padEnd(42)} [${j.state}] ${carol}`)
+    if (!j.message) { // /api/chat answers message/session_id/state/timestamp/conversion only
       console.log(`\n✗ ${name}`)
       console.log(trace.join('\n'))
       console.log(`  !! ${JSON.stringify(j).slice(0, 200)}`)

@@ -35,7 +35,7 @@ const MOVED = 'Done — I moved your visit from Monday, December 14 at 2:00 PM t
 const NEW_VISIT = { date: '2026-12-16', time: '10:00' }
 
 const customer = (o: Partial<SessionContext> = {}) => makeContext({
-  state: 'DETECT_INTENT', is_returning: true, cliente_id: 'client-001', cliente_nome: 'Jane Doe', cliente_telefone: '7045559876',
+  state: 'DETECT_INTENT', is_returning: true, phone_verified: true, cliente_id: 'client-001', cliente_nome: 'Jane Doe', cliente_telefone: '7045559876',
   cliente_endereco: ADDRESS, cliente_zip: '29708', ...o,
 })
 

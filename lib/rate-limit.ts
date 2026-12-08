@@ -69,7 +69,12 @@ export const RATE_LIMITS = {
   booking: { prefix: 'booking', limit: 3, windowMs: 60 * 60_000 } as RateLimitConfig,
   // Verification codes texted from the chat: 3 per hour per phone number (the key is the phone, not an IP)
   smsCode: { prefix: 'sms-code', limit: 3, windowMs: 60 * 60_000 } as RateLimitConfig,
+  // ...and 30 per hour for the whole process, whatever the phone: always counted under SMS_CODE_GLOBAL_KEY
+  smsCodeGlobal: { prefix: 'sms-code-all', limit: 30, windowMs: 60 * 60_000 } as RateLimitConfig,
 } as const
+
+/** The one key of `RATE_LIMITS.smsCodeGlobal`: no phone and no IP in it. */
+export const SMS_CODE_GLOBAL_KEY = 'all'
 
 /**
  * Helper: extract client IP from request headers.

@@ -6,6 +6,7 @@ import { createAdminClient } from '@/lib/supabase/server'
 import { logger } from '@/lib/logger'
 import { sendSMS } from '@/lib/twilio'
 import { hashVerificationCode } from '@/lib/ai/state-machine/validators'
+import { checkRateLimit, RATE_LIMITS, SMS_CODE_GLOBAL_KEY } from '@/lib/rate-limit'
 
 jest.mock('@/lib/supabase/server', () => ({ createAdminClient: jest.fn() }))
 jest.mock('@/lib/logger', () => ({ logger: { debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn() } }))
@@ -647,5 +648,41 @@ describe('sendVerificationCode', () => {
   it('a number that is not a US phone gets no SMS', async () => {
     expect(await new CarolServices().sendVerificationCode('12345', 'session-1')).toEqual({ sent: false })
     expect(sms).not.toHaveBeenCalled()
+  })
+
+  it('a phone over its own limit does not use up the limit of everyone', async () => {
+    const phone = nextPhone()
+    const services = new CarolServices()
+    for (let i = 0; i < 3; i++) await services.sendVerificationCode(phone, 's')
+    sms.mockClear()
+    for (let i = 0; i < 40; i++) expect((await services.sendVerificationCode(phone, 's')).sent).toBe(false)
+    expect(sms).not.toHaveBeenCalled()
+    // 40 refused requests later another phone still gets its code
+    expect((await services.sendVerificationCode(nextPhone(), 's')).sent).toBe(true)
+  })
+
+  it('30 codes an hour for everyone together: the 31st is refused whatever the phone, like the per-phone limit', async () => {
+    // A later hour for the limiter: its count starts at zero here, and nothing full is left behind for other tests
+    const start = Date.now() + 2 * 60 * 60_000
+    const now = jest.spyOn(Date, 'now').mockReturnValue(start)
+    try {
+      const services = new CarolServices()
+      expect((await services.sendVerificationCode(nextPhone(), 's')).sent).toBe(true)
+      // The other 29 of the hour, with the limiter's own helper
+      for (let i = 0; i < 29; i++) expect(checkRateLimit(SMS_CODE_GLOBAL_KEY, RATE_LIMITS.smsCodeGlobal)).toBe(true)
+
+      sms.mockClear()
+      const phone = nextPhone() // a number that never got a code
+      expect(await services.sendVerificationCode(phone, 'session-31')).toEqual({ sent: false })
+      expect(sms).not.toHaveBeenCalled()
+      expect(logger.warn).toHaveBeenCalledWith('sendVerificationCode: refused', { sessionId: 'session-31', reason: 'global_limit' })
+      expect(logged()).not.toContain(phone)
+
+      // The hour is over: codes are texted again
+      now.mockReturnValue(start + 61 * 60_000)
+      expect((await services.sendVerificationCode(nextPhone(), 's')).sent).toBe(true)
+    } finally {
+      now.mockRestore()
+    }
   })
 })

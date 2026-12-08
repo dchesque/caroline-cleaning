@@ -374,6 +374,79 @@ describe('the wrong-code count when the session cannot be written', () => {
   })
 })
 
+describe('an identity that is old or was never verified is dropped when the session is loaded', () => {
+  const HOURS = 3_600_000
+  const ago = (hours: number) => new Date(Date.now() - hours * HOURS).toISOString()
+  const ACCOUNT_IN_SESSION: Partial<SessionContext> = {
+    is_returning: true, cliente_id: 'client-001', cliente_nome: 'John Smith', cliente_telefone: '7045551234',
+    cliente_endereco: '123 Main St, Fort Mill, SC 29708', cliente_zip: '29708', appointments: [VISIT], target_appointment_id: 'appt-1',
+  }
+  function session(context: Partial<SessionContext>) {
+    const sessionId = `load-${Math.random()}`
+    const services = buildMockServices(makeContext({ session_id: sessionId, ...context }))
+    services.getClientHistory.mockResolvedValue({
+      client_id: 'client-001', appointments: [{ ...VISIT, value: 150 }], total_appointments: 1, total_spent: 0, is_returning: true,
+    })
+    services.cancelAppointment.mockResolvedValue({ status: 'cancelled' })
+    const llm = buildMockLlm()
+    llm.classifyIntent.mockResolvedValue('cancel')
+    return { services, llm, ...startConversation(services, llm, sessionId) }
+  }
+  const restarted = (context: SessionContext) => expect(context).toMatchObject({
+    state: 'COLLECT_PHONE', cliente_id: null, cliente_nome: null, cliente_telefone: null, cliente_endereco: null,
+    appointments: null, is_returning: false, phone_verified: false, target_appointment_id: null,
+  })
+
+  it.each<CarolState>(['DETECT_INTENT', 'SHOW_APPOINTMENTS', 'CONFIRM_CANCEL', 'CANCEL_APPOINTMENT'])(
+    'a session identified before the code existed (returning, never verified) at %s restarts: no list, no cancel', async state => {
+      const { services, say, context } = session({ ...ACCOUNT_IN_SESSION, state, intent_flow: 'cancel', _last_activity: ago(1) })
+
+      const reply = await say('yes, cancel my visit')
+      expect(reply).toBe(REPLIES.ask_phone({}))
+      expect(reply).not.toMatch(ACCOUNT)
+      restarted(context())
+      expect(services.getClientHistory).not.toHaveBeenCalled()
+      expect(services.cancelAppointment).not.toHaveBeenCalled()
+    })
+
+  it('a verified session idle for 25 hours restarts', async () => {
+    const { services, say, context } = session({ ...ACCOUNT_IN_SESSION, state: 'DETECT_INTENT', phone_verified: true, _last_activity: ago(25) })
+    expect(await say('cancel my visit')).toBe(REPLIES.ask_phone({}))
+    restarted(context())
+    expect(services.getClientHistory).not.toHaveBeenCalled()
+  })
+
+  it('a verified session used an hour ago keeps working', async () => {
+    const { say, context } = session({ ...ACCOUNT_IN_SESSION, state: 'DETECT_INTENT', phone_verified: true, _last_activity: ago(1) })
+    expect(await say('cancel my visit')).toContain('Here are your upcoming visits:')
+    expect(context()).toMatchObject({ cliente_id: 'client-001', phone_verified: true })
+  })
+
+  it('a lead created in the chat keeps its session for a day, not longer', async () => {
+    const lead: Partial<SessionContext> = { state: 'DETECT_INTENT', cliente_id: 'lead-1', cliente_nome: 'Mary Jones', cliente_telefone: '7045550000' }
+    const fresh = session({ ...lead, _last_activity: ago(1) })
+    expect(await fresh.say('cancel my visit')).toContain('Here are your upcoming visits:')
+    expect(fresh.context().cliente_id).toBe('lead-1')
+
+    const old = session({ ...lead, _last_activity: ago(25) })
+    expect(await old.say('cancel my visit')).toBe(REPLIES.ask_phone({}))
+    restarted(old.context())
+    expect(old.services.getClientHistory).not.toHaveBeenCalled()
+  })
+
+  it('a last-activity time that cannot be read counts as old', async () => {
+    const { say, context } = session({ ...ACCOUNT_IN_SESSION, state: 'DETECT_INTENT', phone_verified: true, _last_activity: 'yesterday' })
+    expect(await say('cancel my visit')).toBe(REPLIES.ask_phone({}))
+    restarted(context())
+  })
+
+  it('a session waiting for its code is not dropped: the code step goes on', async () => {
+    const { say, context } = parked('VERIFY_PHONE', { _last_activity: ago(1) })
+    expect(await say(SMS_CODE)).toBe(REPLIES.greet_returning({ name: 'John Smith' }))
+    expect(context().phone_verified).toBe(true)
+  })
+})
+
 describe('engine guard', () => {
   const FORCED: Partial<SessionContext> = {
     // What an attacker would need in the session; none of it gets a handler to run

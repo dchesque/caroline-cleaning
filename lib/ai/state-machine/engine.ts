@@ -85,6 +85,24 @@ function guardAccount(state: CarolState, context: SessionContext): CarolState {
     : state
 }
 
+/** A session not used for this long starts again from the greeting, whoever it had identified. */
+const SESSION_IDLE_LIMIT_MS = 24 * 60 * 60_000
+
+/**
+ * Checked once, where the session is loaded: why the stored identity must not be used for this turn, or null.
+ * - `idle`: the last saved turn is more than 24 hours old (or its time cannot be read).
+ * - `unverified`: marked as an existing customer without `phone_verified` (a session from before the code existed).
+ *   A session waiting for its code has `pending_cliente_id` and is not this case: the guard below handles it.
+ */
+function staleIdentity(context: SessionContext): 'idle' | 'unverified' | null {
+  // `_last_activity` is written by updateSession with every saved turn and by nothing else
+  // (the `last_activity` column is also moved by the n8n webhook, which is not the visitor)
+  const last = context._last_activity
+  if (last !== undefined && !(Date.now() - Date.parse(last) <= SESSION_IDLE_LIMIT_MS)) return 'idle'
+  if (context.is_returning === true && context.phone_verified !== true && !context.pending_cliente_id) return 'unverified'
+  return null
+}
+
 type ProcessResult = Awaited<ReturnType<CarolStateMachine['processTurn']>>
 
 export class CarolStateMachine {
@@ -171,6 +189,12 @@ export class CarolStateMachine {
       context = this.initializeContext()
     }
 
+    // Same session id, nothing of the old conversation: it restarts at the greeting
+    const stale = staleIdentity(context)
+    if (stale) {
+      logger.warn('Stored session dropped, conversation restarts', { sessionId, reason: stale })
+      context = { ...this.initializeContext(), browser_context: context.browser_context }
+    }
     const wasVerified = context.phone_verified === true
 
     // Merge incoming browser context (from request) on top of whatever was

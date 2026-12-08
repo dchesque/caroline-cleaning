@@ -149,9 +149,14 @@ export async function POST(req: NextRequest) {
             state: response.state
         })
 
+        // Only what the chat widget reads. The turn's metrics, the client id and the state before stay on the server
+        // (they went to the chat log above).
         return NextResponse.json({
-            success: true,
-            ...response
+            message: response.message,
+            session_id: response.session_id,
+            state: response.state,
+            timestamp: response.timestamp,
+            conversion: response.conversion,
         }, { status: 200 })
 
     } catch (error) {

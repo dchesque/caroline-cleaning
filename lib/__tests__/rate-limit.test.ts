@@ -1,4 +1,4 @@
-import { checkRateLimit, getClientIp } from '../rate-limit'
+import { checkRateLimit, getClientIp, RATE_LIMITS, SMS_CODE_GLOBAL_KEY } from '../rate-limit'
 
 const req = (headers: Record<string, string>) => new Request('http://localhost/', { headers })
 
@@ -91,6 +91,30 @@ describe('checkRateLimit', () => {
       expect(checkRateLimit('a', hour)).toBe(false)
     } finally {
       jest.useRealTimers()
+    }
+  })
+})
+
+describe('RATE_LIMITS.smsCodeGlobal', () => {
+  it('30 codes an hour for the whole process, under one key with no phone in it', () => {
+    expect(RATE_LIMITS.smsCodeGlobal).toMatchObject({ limit: 30, windowMs: 60 * 60_000 })
+    expect(RATE_LIMITS.smsCodeGlobal.prefix).not.toBe(RATE_LIMITS.smsCode.prefix)
+    expect(SMS_CODE_GLOBAL_KEY).not.toMatch(/\d/)
+
+    const now = jest.spyOn(Date, 'now')
+    try {
+      const t0 = 1_800_000_000_000
+      now.mockReturnValue(t0)
+      for (let i = 0; i < 30; i++) expect(checkRateLimit(SMS_CODE_GLOBAL_KEY, RATE_LIMITS.smsCodeGlobal)).toBe(true)
+      expect(checkRateLimit(SMS_CODE_GLOBAL_KEY, RATE_LIMITS.smsCodeGlobal)).toBe(false)
+      now.mockReturnValue(t0 + 59 * 60_000)
+      expect(checkRateLimit(SMS_CODE_GLOBAL_KEY, RATE_LIMITS.smsCodeGlobal)).toBe(false)
+      // The per-phone limit is another bucket
+      expect(checkRateLimit('7045550199', RATE_LIMITS.smsCode)).toBe(true)
+      now.mockReturnValue(t0 + 61 * 60_000)
+      expect(checkRateLimit(SMS_CODE_GLOBAL_KEY, RATE_LIMITS.smsCodeGlobal)).toBe(true)
+    } finally {
+      now.mockRestore()
     }
   })
 })

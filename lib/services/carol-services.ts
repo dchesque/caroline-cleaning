@@ -5,7 +5,7 @@
 import { randomInt } from 'crypto'
 import { createAdminClient } from '@/lib/supabase/server'
 import { logger } from '@/lib/logger'
-import { checkRateLimit, RATE_LIMITS } from '@/lib/rate-limit'
+import { checkRateLimit, RATE_LIMITS, SMS_CODE_GLOBAL_KEY } from '@/lib/rate-limit'
 import { normalizeClock } from '@/lib/ai/state-machine/parsers'
 import { hashVerificationCode } from '@/lib/ai/state-machine/validators'
 import { sendSMS } from '@/lib/twilio'
@@ -1068,13 +1068,18 @@ export class CarolServices {
 
     /**
      * Texts a 6-digit code to the phone and returns only its hash and expiry. `sent: false` when the phone already
-     * got 3 codes this hour, or the SMS could not be sent (Twilio not configured, or failed). The code and the phone
-     * are never logged.
+     * got 3 codes this hour, when 30 were texted this hour to everyone together, or the SMS could not be sent
+     * (Twilio not configured, or failed). The code and the phone are never logged.
      */
     async sendVerificationCode(phone: string, sessionId: string): Promise<{ sent: boolean; codeHash?: string; expiresAt?: string }> {
         const digits = normalizePhone(phone)
-        if (!digits || !checkRateLimit(digits, RATE_LIMITS.smsCode)) {
-            logger.warn('sendVerificationCode: refused', { sessionId, reason: digits ? 'rate_limit' : 'invalid_number' })
+        // The phone's own limit first: a number that is already refused does not use up the limit of everyone
+        const refused = !digits ? 'invalid_number'
+            : !checkRateLimit(digits, RATE_LIMITS.smsCode) ? 'rate_limit'
+            : !checkRateLimit(SMS_CODE_GLOBAL_KEY, RATE_LIMITS.smsCodeGlobal) ? 'global_limit'
+            : null
+        if (!digits || refused) {
+            logger.warn('sendVerificationCode: refused', { sessionId, reason: refused })
             return { sent: false }
         }
 

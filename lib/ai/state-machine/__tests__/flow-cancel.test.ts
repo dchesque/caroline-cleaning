@@ -30,7 +30,7 @@ Which one? (reply with the number)`
 const QUESTION = "Just to confirm: you'd like to cancel your visit on Monday, December 14 at 2:00 PM? (yes / no)"
 
 const customer = (o: Partial<SessionContext> = {}) => makeContext({
-  state: 'DETECT_INTENT', is_returning: true, cliente_id: 'client-001', cliente_nome: 'Jane Doe', cliente_telefone: '7045559876',
+  state: 'DETECT_INTENT', is_returning: true, phone_verified: true, cliente_id: 'client-001', cliente_nome: 'Jane Doe', cliente_telefone: '7045559876',
   cliente_endereco: '456 Oak Ave, Fort Mill, SC 29708', cliente_zip: '29708', ...o,
 })
 

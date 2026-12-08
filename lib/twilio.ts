@@ -41,10 +41,13 @@ export async function sendSMS(to: string, body: string, useWhatsApp: boolean = f
       return { success: true, messageSid: message.sid };
     } catch (error) {
       lastError = error instanceof Error ? error.message : 'SMS send failed';
+      // Twilio's message quotes the destination number: only its error code and HTTP status are logged
+      const { code, status } = (error ?? {}) as { code?: unknown; status?: unknown };
       logger.error('[TWILIO] Send attempt failed', {
         attempt,
         maxRetries: MAX_RETRIES,
-        error: lastError,
+        code,
+        status,
       });
 
       // Don't retry on non-transient errors
