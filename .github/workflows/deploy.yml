@@ -3,7 +3,7 @@ name: Deploy to Production
 
 on:
   push:
-    branches: [main]
+    branches: [master]
   workflow_dispatch:
 
 env:
@@ -33,17 +33,26 @@ jobs:
       - name: Run linter
         run: npm run lint
 
-      # - name: Run type check
-      #   run: npm run type-check
+      - name: Run type check
+        run: npm run type-check
 
-      # - name: Run tests
-      #   run: npm test --if-present
+      - name: Run tests
+        run: npm test
+
+      - name: Build
+        run: npm run build
+        env:
+          # Placeholders only (no real values): next build reads these at compile time.
+          NEXT_PUBLIC_SUPABASE_URL: https://placeholder.supabase.co
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: placeholder-anon-key
 
   # ============================================
   # JOB 2: Build and Push Docker Image
   # ============================================
   build:
     name: Build Docker Image
+    # The owner decides whether image builds and deploys become automatic on push; for now manual only.
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     needs: test
     permissions:
@@ -90,6 +99,8 @@ jobs:
   # ============================================
   deploy:
     name: Deploy to Easypanel
+    # The owner decides whether image builds and deploys become automatic on push; for now manual only.
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     needs: build
     steps:
