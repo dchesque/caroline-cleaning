@@ -37,6 +37,8 @@ interface RecurrenceRow extends RecurrenceRule {
 }
 
 const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday']
+/** A customer with one of these `clientes.status` gets no new visit from a recurrence. The Agenda form warns with the same list. */
+export const NO_NEW_VISITS_STATUS = ['pausado', 'cancelado']
 const HORIZON_DAYS = 60
 const PAGE = 1000 // rows asked per request; the server may give fewer (PostgREST max-rows)
 
@@ -175,7 +177,7 @@ export async function generateRecurringAppointments(
   // Filtered here and not in the query, where NOT IN would also drop a customer with no status. Visits that
   // already exist stay; back to another status, the visits start again from the next day.
   const active = ((recurrences ?? []) as RecurrenceRow[])
-    .filter((rec) => !['pausado', 'cancelado'].includes(rec.clientes?.status ?? ''))
+    .filter((rec) => !NO_NEW_VISITS_STATUS.includes(rec.clientes?.status ?? ''))
 
   // Add-on names, read only when a plan has add-ons. No `ativo` filter: an add-on retired from the catalogue was
   // still sold. A failed read creates nothing: visits are never rewritten, so one created without its add-ons would stay so.

@@ -9,6 +9,7 @@ import { phoneSearchTerm } from '@/lib/formatters'
 import { ServicoTipo, Addon, AddonSelecionado, AppointmentFormData, ClientOption } from '../types'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
 import { runRecurrencesNow } from '@/lib/actions/recurrences'
+import { NO_NEW_VISITS_STATUS } from '@/lib/services/recurrences'
 import { readInactiveRecurrences, recurrenceActivation, type InactiveRecurrence } from '@/lib/recurrence-form'
 
 interface UseAppointmentFormProps {
@@ -318,6 +319,23 @@ export function useAppointmentForm({
                 if (active?.length) {
                     toast.error(agendaT.recurrenceExists)
                     return
+                }
+                // The generator creates no visit for a customer marked paused or cancelled: the series would be saved,
+                // the screen would say "created" and no second visit would ever appear. Asked before anything is
+                // written, so it cannot be missed. A one-time visit is never asked.
+                const { data: customer, error: customerError } = await supabase
+                    .from('clientes')
+                    .select('status')
+                    .eq('id', selectedClient.id)
+                    .single()
+                if (customerError) throw customerError
+                if (NO_NEW_VISITS_STATUS.includes(customer?.status ?? '')) {
+                    const status = t('clients').status[customer.status === 'pausado' ? 'paused' : 'cancelled']
+                    // shortcut: text kept here because lib/admin-i18n was not in this change; move it to agenda.recurrenceCustomerStopped there.
+                    const question = locale === 'pt-BR'
+                        ? `Este cliente está marcado como "${status}". Só esta visita será criada: as próximas visitas da recorrência NÃO serão geradas enquanto o status do cliente não mudar. Salvar mesmo assim?`
+                        : `This client is marked "${status}". Only this visit will be created: the next visits of the recurrence will NOT be generated until the client's status changes. Save anyway?`
+                    if (!confirm(question)) return
                 }
                 const read = await readInactiveRecurrences(supabase, selectedClient.id)
                 if (read.error) throw read.error
