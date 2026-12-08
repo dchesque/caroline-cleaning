@@ -116,9 +116,9 @@ describe('an existing account opens only with the texted code', () => {
     expect(context().phone_verified).toBe(true)
   })
 
-  it('a customer who never had a service goes to the first-visit explanation after the code', async () => {
+  it('a customer who never had a service (and has no visit ahead) goes to the first-visit explanation after the code', async () => {
     const { services, say, context } = setup()
-    services.findCustomerByPhone.mockResolvedValue(found(false))
+    services.findCustomerByPhone.mockResolvedValue({ ...found(false), upcoming_appointments: [] })
     expect(await toCodeStep(say)).toBe(REPLIES.verify_code_sent({}))
     expect(await say(SMS_CODE)).toBe(REPLIES.explain_first_visit_returning({ name: 'John Smith' }))
     expect(context()).toMatchObject({

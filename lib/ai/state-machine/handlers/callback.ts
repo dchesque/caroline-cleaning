@@ -2,7 +2,11 @@
 
 import type { StateHandler } from '../types'
 import { parseClockTime } from '../parsers'
+import { ANY_TIME } from '../../replies'
 import { fireServerConversion } from '@/lib/tracking/server'
+
+/** Answers with no time in them before the call back is scheduled without one. */
+const MAX_TIME_TRIES = 2
 
 /**
  * ASK_CALLBACK_TIME: Ask the user when they'd like to receive a callback.
@@ -13,6 +17,8 @@ export const handleAskCallbackTime: StateHandler = async (_message, _context, _s
   return {
     nextState: 'SCHEDULE_CALLBACK',
     response,
+    // The tries of an earlier call back do not count for this one
+    contextUpdates: { _callback_retries: 0 },
   }
 }
 
@@ -22,16 +28,21 @@ export const handleAskCallbackTime: StateHandler = async (_message, _context, _s
 export const handleScheduleCallback: StateHandler = async (message, context, services, llm) => {
   // "3pm" / "15:00" by code; the model only for what code cannot read, and its HH:MM is schema-checked
   // The time is a hint for a person ("3 or so", "between 2pm and 4pm"), so no unclear-guard here
-  const preferredTime = parseClockTime(message) ?? (await llm.extract('callback_time', message))?.time ?? null
+  let preferredTime = parseClockTime(message) ?? (await llm.extract('callback_time', message))?.time ?? null
 
   if (!preferredTime) {
-    // Stay in SCHEDULE_CALLBACK so the user's next reply (the actual time) is processed here,
-    // not swallowed by ASK_CALLBACK_TIME which only generates a prompt.
-    return {
-      nextState: 'SCHEDULE_CALLBACK',
-      response: await llm.generate('ask_callback_time_again', {}),
-      contextUpdates: { _callback_retries: (context._callback_retries || 0) + 1 },
+    const retries = (context._callback_retries || 0) + 1
+    if (retries < MAX_TIME_TRIES) {
+      // Stay in SCHEDULE_CALLBACK so the user's next reply (the actual time) is processed here,
+      // not swallowed by ASK_CALLBACK_TIME which only generates a prompt.
+      return {
+        nextState: 'SCHEDULE_CALLBACK',
+        response: await llm.generate('ask_callback_time_again', {}),
+        contextUpdates: { _callback_retries: retries },
+      }
     }
+    // Still no time: the customer asked for the call, so it is scheduled and the team picks the time. Never a loop.
+    preferredTime = ANY_TIME
   }
 
   if (!context.cliente_telefone) {
@@ -89,6 +100,7 @@ export const handleScheduleCallback: StateHandler = async (message, context, ser
       nextState: 'DONE',
       response,
       contextUpdates: {
+        _callback_retries: 0,
         pending_conversion: {
           eventId: conversion.eventId,
           eventName: conversion.eventName,

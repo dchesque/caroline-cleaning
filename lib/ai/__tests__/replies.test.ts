@@ -1,4 +1,4 @@
-import { REPLIES, formatDateLong, formatTime12, type ReplyKey } from '../replies'
+import { ANY_TIME, REPLIES, formatDateLong, formatTime12, type ReplyKey } from '../replies'
 
 describe('formatters', () => {
   it('formats dates and times', () => {
@@ -32,6 +32,8 @@ describe('details', () => {
     expect(REPLIES.callback_scheduled({ name: null, time: '14:00' })).toBe('Done! Someone from our team will call you around 2:00 PM.')
     expect(REPLIES.callback_scheduled({ name: null, time: '25:00' })).not.toMatch(/around/)
     expect(REPLIES.callback_scheduled({ name: null, time: 'after lunch' })).toContain('"after lunch"')
+    // No time was given: none is quoted back as what the customer said
+    expect(REPLIES.callback_scheduled({ name: 'John Smith', time: ANY_TIME })).toBe('Done, John! Someone from our team will call you back.')
   })
   it('zip_not_covered caps the list at 8', () => {
     const cities = Array.from({ length: 9 }, (_, i) => `City${i + 1} NC`)

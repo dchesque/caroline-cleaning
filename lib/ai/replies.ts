@@ -66,6 +66,9 @@ type NoData = Record<string, never>
 type Named = { name: string | null }
 type Visit = { date: string; time: string }
 
+/** The preferred time of a call back scheduled when the customer gave none that could be read. */
+export const ANY_TIME = 'any time'
+
 /** What the customer reads when a general question cannot be answered from what the admin stored. */
 export const FAQ_FALLBACK = "I don't have that information, but our team can help. Would you like a call back?"
 
@@ -216,7 +219,9 @@ export const REPLIES = {
     'Sorry, I could not schedule the call back. Could you try again in a moment?',
   callback_scheduled: (d: Named & { time: string }) => {
     const clock = formatTime12(d.time)
-    return `Done${comma(d.name)}! Someone from our team will call you ${clock ? `around ${clock}` : `back (you said: "${d.time}")`}.`
+    // ANY_TIME is ours, not the customer's words: it is not quoted back
+    const when = clock ? `around ${clock}` : d.time === ANY_TIME ? 'back' : `back (you said: "${d.time}")`
+    return `Done${comma(d.name)}! Someone from our team will call you ${when}.`
   },
 
   // ── Extra info ──

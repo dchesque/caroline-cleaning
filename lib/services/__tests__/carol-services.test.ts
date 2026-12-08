@@ -20,7 +20,7 @@ type Query = {
 type Kind = 'count' | 'own' | 'recheck'
 type Options = {
   client?: unknown; rows?: Row[]; slots?: string[]
-  insertError?: unknown; undoError?: unknown; updateError?: unknown; errors?: Partial<Record<Kind, unknown>>
+  insertError?: unknown; undoError?: unknown; updateError?: unknown; readError?: unknown; errors?: Partial<Record<Kind, unknown>>
 }
 
 // A TIME column: '14:00' and '14:00:00' are the same value
@@ -40,7 +40,11 @@ function db(o: Options = {}) {
     if (q.table === 'clientes' && q.op === 'update') {
       return o.updateError ? { data: null, error: o.updateError } : { data: client && client.id === q.eq.id ? [{ id: client.id }] : [], error: null }
     }
-    if (q.table === 'clientes') return { data: client, error: null }
+    // a read by id answers with that client only
+    if (q.table === 'clientes') {
+      if (o.readError) return { data: null, error: o.readError }
+      return { data: client && (q.eq.id === undefined || q.eq.id === client.id) ? client : null, error: null }
+    }
     if (q.table !== 'agendamentos') return { data: null, error: null }
     if (q.op === 'insert') return o.insertError ? { data: null, error: o.insertError } : { data: { id: 'appt-1' }, error: null }
     if (q.op === 'delete') return { error: o.undoError ?? null }
@@ -70,7 +74,7 @@ function db(o: Options = {}) {
           else if (prop === 'not' && a[1] === 'in') {
             const list: string[] = String(a[2]).match(/[\w-]+/g) ?? []
             where(a[0], v => !list.includes(String(v)))
-          } else if (prop !== 'single' && prop !== 'limit') throw new Error(`fake db: filter not supported: ${prop}`)
+          } else if (prop !== 'single' && prop !== 'maybeSingle' && prop !== 'limit') throw new Error(`fake db: filter not supported: ${prop}`)
           return builder
         }
       },
@@ -399,6 +403,40 @@ describe('updateLead', () => {
     db({ updateError: { code: '23514', message: 'violates check', details: 'Failing row contains (John Smith, 9 Oak Ave)' } })
     expect((await new CarolServices().updateLead('c1', ADDRESS)).status).toBe('error')
     expect(JSON.stringify((logger.error as jest.Mock).mock.calls)).not.toMatch(/John|Oak Ave/)
+  })
+})
+
+describe('appendLeadNote', () => {
+  const notes = (notas: string | null) => db({ client: { ...CLIENT, notas } })
+
+  it('keeps the notes on file and adds the line after them', async () => {
+    const { updates } = notes('Gate code 1234. Dog in the yard.')
+    expect(await new CarolServices().appendLeadNote('c1', 'Allergy: bleach')).toEqual({
+      status: 'updated', client_id: 'c1', updated_fields: ['notas'],
+    })
+    expect(updates()).toHaveLength(1)
+    expect(updates()[0].payload).toEqual({ notas: 'Gate code 1234. Dog in the yard.\nAllergy: bleach' })
+  })
+
+  it.each([null, '', '  '])('notes on file %p: the line alone, no leading newline', async current => {
+    const { updates } = notes(current)
+    await new CarolServices().appendLeadNote('c1', 'Allergy: bleach')
+    expect(updates()[0].payload).toEqual({ notas: 'Allergy: bleach' })
+  })
+
+  it('no client has that id: not_found, nothing written', async () => {
+    const { updates } = notes('Gate code 1234')
+    expect((await new CarolServices().appendLeadNote('ghost', 'Allergy: bleach')).status).toBe('not_found')
+    expect(updates()).toHaveLength(0)
+  })
+
+  it('the read fails: error, nothing written (the notes on file are never replaced blind), the log carries the code only', async () => {
+    const { updates } = db({ readError: { code: '57014', message: 'timeout', details: 'John Smith' } })
+    expect((await new CarolServices().appendLeadNote('c1', 'Allergy: bleach')).status).toBe('error')
+    expect(updates()).toHaveLength(0)
+    const logged = JSON.stringify((logger.error as jest.Mock).mock.calls)
+    expect(logged).toContain('57014')
+    expect(logged).not.toMatch(/John|timeout|bleach/)
   })
 })
 

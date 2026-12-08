@@ -128,8 +128,10 @@ export const handleVerifyPhone: StateHandler = async (message, context, services
     reschedule_from_id: null,
   }
 
-  // A customer who has never completed a service → first visit flow
-  if (!result.customer.has_completed_services) {
+  // A customer who has never completed a service → first visit flow. Not one with a visit already ahead (booked
+  // in an earlier chat): that customer must be able to cancel or move it, so the usual path, whatever the status.
+  const visitAhead = (result.upcoming_appointments ?? []).some(a => a.status === 'agendado' || a.status === 'confirmado')
+  if (!result.customer.has_completed_services && !visitAhead) {
     return {
       nextState: 'EXPLAIN_FIRST_VISIT',
       response: '',

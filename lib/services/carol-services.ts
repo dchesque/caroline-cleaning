@@ -764,6 +764,29 @@ export class CarolServices {
     }
 
     /**
+     * Adds a line to the client's notes and keeps what is already there: the current notes are read here, in the
+     * call that writes them. Empty notes: the line alone, no leading newline.
+     */
+    // shortcut: read then write, so two notes for one client in the same instant can lose one; an SQL concat if that ever happens
+    async appendLeadNote(clientId: string, note: string): Promise<UpdateResult> {
+        const { data: row, error } = await this.supabase
+            .from('clientes')
+            .select('notas')
+            .eq('id', clientId)
+            .maybeSingle()
+
+        if (error) {
+            logger.error('appendLeadNote: read failed', { clientId, code: error.code })
+            return { status: 'error', client_id: clientId, updated_fields: [] }
+        }
+        if (!row) {
+            return { status: 'not_found', client_id: clientId, updated_fields: [], message: 'Client not found' }
+        }
+
+        return this.updateLead(clientId, { notas: [cleanValue(row.notas), cleanValue(note)].filter(Boolean).join('\n') })
+    }
+
+    /**
      * Books a visit. Called only after the customer confirmed (Carol) or by the internal actions route.
      * Order: client and address, not a past date, the limit of 3 future one-off visits, the slot list,
      * the per-IP limit, the insert, a re-check for a visit booked at the same moment (undone when it clashes

@@ -78,6 +78,7 @@ export function buildMockServices(initial: SessionContext = makeContext()): jest
     getBusinessInfo: jest.fn(),
     createLead: jest.fn(),
     updateLead: jest.fn(),
+    appendLeadNote: jest.fn(),
     createAppointment: jest.fn(),
     cancelAppointment: jest.fn(),
     confirmAppointment: jest.fn(),

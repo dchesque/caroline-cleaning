@@ -1,21 +1,15 @@
 // lib/ai/state-machine/handlers/faq.ts
 
 import type { StateHandler } from '../types'
-import type { CarolServices } from '@/lib/services/carol-services'
+import type { UpdateResult } from '@/lib/services/carol-services'
 import { logger } from '@/lib/logger'
 import { FAQ_FALLBACK } from '@/lib/ai/replies'
 import { guardFaqAnswer } from '@/lib/ai/llm'
 
-/** True only when there is a client and `updateLead` reports 'updated' with at least one field written. */
-async function saveLeadFields(
-  services: CarolServices,
-  clientId: string | null,
-  updates: Parameters<CarolServices['updateLead']>[1],
-  what: string,
-): Promise<boolean> {
-  if (!clientId) return false
+/** True only when the write reports 'updated' with at least one field written. */
+async function saved(write: () => Promise<UpdateResult>, what: string): Promise<boolean> {
   try {
-    const result = await services.updateLead(clientId, updates)
+    const result = await write()
     return result.status === 'updated' && result.updated_fields.length > 0
   } catch (err) {
     logger.error(`[faq] Failed to save ${what}`, { error: err instanceof Error ? err.message : String(err) })
@@ -79,11 +73,8 @@ export const handleSavePetInfo: StateHandler = async (message, context, services
   const petDetails = extracted?.pets ?? extracted?.details ?? message.trim()
 
   // "Saved" is only said when the record was really updated
-  const saved = await saveLeadFields(services, context.cliente_id, {
-    tem_pets: 'true',
-    pets_detalhes: petDetails,
-  }, 'pet info')
-  if (!saved) {
+  const clientId = context.cliente_id
+  if (!clientId || !(await saved(() => services.updateLead(clientId, { tem_pets: 'true', pets_detalhes: petDetails }), 'pet info'))) {
     return { nextState: 'DETECT_INTENT', response: await llm.generate('update_failed', {}) }
   }
 
@@ -120,10 +111,9 @@ export const handleSaveAllergyInfo: StateHandler = async (message, context, serv
   const extracted = await llm.extract('allergy_info', message)
   const allergyDetails = extracted?.allergies ?? extracted?.details ?? message.trim()
 
-  const saved = await saveLeadFields(services, context.cliente_id, {
-    notas: `Allergies: ${allergyDetails}`,
-  }, 'allergy info')
-  if (!saved) {
+  // Added to the notes on file, never in their place: the service reads them in the call that writes
+  const clientId = context.cliente_id
+  if (!clientId || !(await saved(() => services.appendLeadNote(clientId, `Allergy: ${allergyDetails}`), 'allergy info'))) {
     return { nextState: 'DETECT_INTENT', response: await llm.generate('update_failed', {}) }
   }
 
