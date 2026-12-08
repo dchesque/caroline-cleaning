@@ -11,7 +11,7 @@
 import { REPLIES } from '@/lib/ai/replies'
 import { fireServerConversion } from '@/lib/tracking/server'
 import { notifyAdmins } from '@/lib/services/evolutionService'
-import { handleBookingDone, handleCreateBooking, handleConfirmSummary } from '../handlers/booking'
+import { handleAskAddons, handleBookingDone, handleCreateBooking, handleConfirmSummary } from '../handlers/booking'
 import { handleCreateLead } from '../handlers/customer'
 import { buildMockLlm, buildMockServices, confirmPhoneWithCode, makeContext, startConversation } from './helpers'
 
@@ -142,6 +142,34 @@ describe('new customer books a visit', () => {
     expect(await say('a deep cleaning')).toBe(REPLIES.ask_date({}))
     expect(await say('december 14')).toContain('On Monday, December 14 I have these times open')
     expect(context()).toMatchObject({ state: 'COLLECT_TIME', service_type: 'deep', selected_date: '2026-12-14' })
+  })
+
+  // The admin form blocks the length set on the Serviços screen: the chat must search and book with the same one
+  it('the length of the service is the one the owner stored: times are searched, shown and booked with it', async () => {
+    const { services, say } = setup()
+    services.getServiceDuration.mockImplementation(async (type: string) => (type === 'deep' ? 300 : 180))
+    services.getAddons.mockResolvedValue([{ codigo: 'oven', nome: 'Inside the oven', descricao: null, minutos_adicionais: 30, preco: 30 }])
+    await say('hi')
+    await say('704-555-1234')
+    await say('yes')
+    await say('John Smith')
+    await say(ADDRESS)
+    await say('a deep cleaning')
+    await say('no extras')
+    await say('december 14')
+    expect(services.getAvailableSlots).toHaveBeenLastCalledWith('2026-12-14', 300)
+    expect(await say('2pm')).toContain('• Service: Deep cleaning (about 5 hours)\n')
+    await say('yes')
+    expect(services.createAppointment).toHaveBeenCalledWith(expect.objectContaining({ service_type: 'deep', duration: 300 }))
+  })
+
+  it('add-on minutes are added to the stored length of the service', async () => {
+    const services = buildMockServices()
+    const oven = { codigo: 'oven', nome: 'Inside the oven', descricao: null, minutos_adicionais: 30, preco: 30 }
+    services.getServiceDuration.mockResolvedValue(300)
+    services.getAddons.mockResolvedValue([oven])
+    const r = await handleAskAddons('the oven', makeContext({ service_type: 'deep' }), services, buildMockLlm({ addons_selection: { selected_codigos: ['oven'] } }))
+    expect(r.contextUpdates).toMatchObject({ selected_addons: [oven], duration_minutes: 330 })
   })
 
   // The FAQ reads the same setting out ("Monday to Friday"): Carol must not then offer times on a Saturday

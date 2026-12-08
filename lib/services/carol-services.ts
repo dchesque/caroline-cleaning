@@ -7,7 +7,7 @@ import { createAdminClient } from '@/lib/supabase/server'
 import { logger } from '@/lib/logger'
 import { checkRateLimit, isRateLimited, RATE_LIMITS, SMS_CODE_GLOBAL_KEY } from '@/lib/rate-limit'
 import { normalizeClock } from '@/lib/ai/state-machine/parsers'
-import { hashVerificationCode } from '@/lib/ai/state-machine/validators'
+import { getDurationForService, hashVerificationCode } from '@/lib/ai/state-machine/validators'
 import { sendSMS } from '@/lib/twilio'
 import { getServiceAreaCities } from '@/lib/ai/coverage'
 import { formatTime12 } from '@/lib/ai/replies'
@@ -509,6 +509,22 @@ export class CarolServices {
             minutos_adicionais: a.minutos_adicionais ?? 0,
             preco: a.preco,
         }))
+    }
+
+    /**
+     * Minutes of a service: what the owner set on the Serviços screen (`servicos_tipos.duracao_base_minutos`), the
+     * value the admin's own form uses, so the chat and the admin block the same time. No row for that code, no
+     * usable number or a failed read: the fixed table.
+     */
+    async getServiceDuration(serviceType: string): Promise<number> {
+        const { data, error } = await this.supabase
+            .from('servicos_tipos')
+            .select('duracao_base_minutos')
+            .eq('codigo', serviceType)
+            .limit(1)
+        if (error) logger.warn('getServiceDuration: read failed, using the fixed table', { code: error.code })
+        const minutes = Number(data?.[0]?.duracao_base_minutos)
+        return Number.isFinite(minutes) && minutes > 0 ? minutes : getDurationForService(serviceType)
     }
 
     async getAvailableSlots(date: string, durationMinutes: number, equipeId?: string | null): Promise<SlotsResult> {

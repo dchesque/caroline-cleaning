@@ -21,7 +21,7 @@ type Query = {
 }
 type Kind = 'count' | 'own' | 'recheck' | 'kept'
 type Options = {
-  client?: unknown; clients?: Row[]; rows?: Row[]; slots?: string[]; config?: Row[]
+  client?: unknown; clients?: Row[]; rows?: Row[]; slots?: string[]; config?: Row[]; serviceTypes?: Row[]
   insertError?: unknown; undoError?: unknown; updateError?: unknown; readError?: unknown; tableErrors?: Record<string, unknown>; errors?: Partial<Record<Kind, unknown>>
 }
 
@@ -64,6 +64,7 @@ function db(o: Options = {}) {
       return { data: q.one ? found[0] ?? null : found, error: null }
     }
     if (q.table === 'configuracoes') return { data: pick(o.config ?? [], q), error: null }
+    if (q.table === 'servicos_tipos') return { data: pick(o.serviceTypes ?? [], q), error: null }
     if (q.table !== 'agendamentos') return { data: null, error: null }
     if (q.op === 'insert') return o.insertError ? { data: null, error: o.insertError } : { data: { id: 'appt-1' }, error: null }
     if (q.op === 'delete') return { error: o.undoError ?? null }
@@ -746,6 +747,24 @@ describe('getAvailableSlots', () => {
     // 2099-06-19 is a Friday: Saturday and Sunday are not asked
     const result = await new CarolServices().getAvailableSlotsMultiDay('2099-06-19', 4, 120)
     expect(result.days.map(day => day.date)).toEqual(['2099-06-19', '2099-06-22'])
+  })
+})
+
+describe('getServiceDuration: the length the owner set on the Servicos screen, the one the admin form uses', () => {
+  const stored = [{ codigo: 'regular', duracao_base_minutos: 180 }, { codigo: 'deep', duracao_base_minutos: 300 }, { codigo: 'office', duracao_base_minutos: 0 }]
+
+  it('reads the stored minutes of that service', async () => {
+    db({ serviceTypes: stored })
+    expect(await new CarolServices().getServiceDuration('deep')).toBe(300)
+    expect(await new CarolServices().getServiceDuration('regular')).toBe(180)
+  })
+
+  it('no row for the service, no usable number, or a failed read: the fixed table', async () => {
+    db({ serviceTypes: stored })
+    expect(await new CarolServices().getServiceDuration('visit')).toBe(60)
+    expect(await new CarolServices().getServiceDuration('office')).toBe(120)
+    db({ tableErrors: { servicos_tipos: { code: '57014', message: 'timeout' } } })
+    expect(await new CarolServices().getServiceDuration('deep')).toBe(180)
   })
 })
 

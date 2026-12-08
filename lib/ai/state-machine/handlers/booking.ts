@@ -85,7 +85,7 @@ export const handleConfirmAddress: StateHandler = async (message, context, servi
  * ASK_SERVICE_TYPE: Ask which service type (regular / deep / move_in_out).
  * If the user already stated one, extract and proceed.
  */
-export const handleAskServiceType: StateHandler = async (message, context, _services, llm) => {
+export const handleAskServiceType: StateHandler = async (message, context, services, llm) => {
   if (!message) {
     // Silent entry — ask for service type
     const response = await llm.generate('ask_service_type', {})
@@ -101,7 +101,7 @@ export const handleAskServiceType: StateHandler = async (message, context, _serv
     return askAgain(context, 'ASK_SERVICE_TYPE', await llm.generate('ask_service_type', {}))
   }
 
-  const duration = getDurationForService(serviceType)
+  const duration = await services.getServiceDuration(serviceType)
 
   // Visit appointments skip add-ons (it's an evaluation, not a full service)
   const nextAfterService = serviceType === 'visit' ? 'ASK_DATE' : 'ASK_ADDONS'
@@ -167,7 +167,7 @@ export const handleAskAddons: StateHandler = async (message, context, services, 
 
   const selectedAddons = picked
   const extraMinutes = selectedAddons.reduce((sum, a) => sum + a.minutos_adicionais, 0)
-  const baseMinutes = getDurationForService(context.service_type ?? 'regular')
+  const baseMinutes = await services.getServiceDuration(context.service_type ?? 'regular')
 
   return {
     nextState: 'ASK_DATE',
@@ -197,7 +197,7 @@ export const handleAskDate: StateHandler = async (message, context, services, ll
         // Delegate to the service-type handler by updating context and
         // continuing the booking chain. Use a silent transition so the next
         // handler (ASK_ADDONS or ASK_DATE for visits) runs immediately.
-        const duration = getDurationForService(serviceType)
+        const duration = await services.getServiceDuration(serviceType)
         const nextAfterService = serviceType === 'visit' ? 'ASK_DATE' : 'ASK_ADDONS'
         return {
           nextState: nextAfterService,
@@ -282,7 +282,7 @@ export const handleCollectDate: StateHandler = async (message, context, services
  */
 export const handleCheckAvailability: StateHandler = async (_message, context, services, llm) => {
   const date = context.selected_date
-  const duration = context.duration_minutes ?? getDurationForService(context.service_type ?? 'regular')
+  const duration = context.duration_minutes ?? await services.getServiceDuration(context.service_type ?? 'regular')
 
   if (!date) {
     return {
@@ -326,7 +326,7 @@ export const handleCheckAvailability: StateHandler = async (_message, context, s
  */
 export const handleNoSlots: StateHandler = async (_message, context, services, llm) => {
   const date = context.selected_date
-  const duration = context.duration_minutes ?? getDurationForService(context.service_type ?? 'regular')
+  const duration = context.duration_minutes ?? await services.getServiceDuration(context.service_type ?? 'regular')
 
   if (!date) {
     return { nextState: 'COLLECT_DATE', response: await llm.generate('ask_date', {}) }
