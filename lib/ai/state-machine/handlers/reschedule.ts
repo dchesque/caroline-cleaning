@@ -46,8 +46,10 @@ export const handleConfirmReschedule: StateHandler = async (message, context, _s
         selected_time: null,
         booking_id: null,
         booking_confirmed: false,
-        // Same service as the visit being moved
+        // Same service, length and add-ons as the visit being moved: times are searched for that length
         service_type: selected.service_type ?? context.service_type,
+        duration_minutes: selected.duration_minutes ?? null,
+        selected_addons: selected.addons ?? [],
         retry_count: 0,
       },
     }

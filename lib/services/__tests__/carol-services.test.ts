@@ -19,7 +19,7 @@ type Query = {
   eq: Row // the values of the eq filters, by column
   order: [col: string, ascending: boolean][]; limit?: number; one?: boolean
 }
-type Kind = 'count' | 'own' | 'recheck'
+type Kind = 'count' | 'own' | 'recheck' | 'kept'
 type Options = {
   client?: unknown; clients?: Row[]; rows?: Row[]; slots?: string[]
   insertError?: unknown; undoError?: unknown; updateError?: unknown; readError?: unknown; tableErrors?: Record<string, unknown>; errors?: Partial<Record<Kind, unknown>>
@@ -68,8 +68,9 @@ function db(o: Options = {}) {
     if (q.op === 'delete') return { error: o.undoError ?? null }
     // an update of a visit answers with the rows its filters kept (see `found` below)
     if (q.op === 'update' && o.updateError) return { data: null, error: o.updateError }
-    // count: the future-visits limit; recheck: the race check after the insert (it excludes our id); own: the lost-turn lookup
-    const kind: Kind = q.count ? 'count' : q.cols.includes('id') ? 'recheck' : 'own'
+    // count: the future-visits limit; kept: the visit a move replaces, read by its id; recheck: the race check after
+    // the insert (it excludes our id); own: the lost-turn lookup
+    const kind: Kind = q.count ? 'count' : q.eq.id !== undefined ? 'kept' : q.cols.includes('id') ? 'recheck' : 'own'
     if (o.errors?.[kind]) return { data: null, count: null, error: o.errors[kind] }
     const found = pick(o.rows ?? [], q)
     return q.count ? { count: found.length, error: null } : { data: found, error: null }
@@ -123,7 +124,7 @@ const visit = (o: Row = {}): Row => ({
   id: `v${++rowId}`, cliente_id: 'c1', data: '2099-07-01', horario_inicio: '09:00:00', duracao_minutos: 120,
   status: 'agendado', recorrencia_id: null, ...o,
 })
-const book = (params: Partial<typeof PARAMS> & { client_ip?: string | null; reschedule_from_id?: string | null } = {}) =>
+const book = (params: Partial<typeof PARAMS> & { client_ip?: string | null; reschedule_from_id?: string | null; addons?: any[]; notes?: string } = {}) =>
   new CarolServices().createAppointment({ ...PARAMS, ...params })
 
 const fetchSpy = jest.fn()
@@ -360,6 +361,47 @@ describe('createAppointment', () => {
         { appointmentId: 'appt-1', date: '2099-06-15', time: '14:00', code: '42501', recheckCode: '57014' },
       )
     })
+  })
+})
+
+describe('createAppointment for a move: the new visit keeps what the old one had', () => {
+  const addons = [{ codigo: 'oven', nome: 'Inside the oven', descricao: null, minutos_adicionais: 30, preco: 30 }]
+  const old = (o: Row = {}) => visit({ id: 'old', tipo: 'deep', duracao_minutos: 300, addons, valor: 420, equipe_id: 'team-2', notas: 'Gate code 1234', ...o })
+  const move = (o: Parameters<typeof book>[0] = {}) => book({ reschedule_from_id: 'old', service_type: 'deep', duration: 300, addons, ...o })
+
+  it('the length and add-ons the caller sends, and the price, team and notes of the old visit', async () => {
+    const { rpc, inserts } = db({ rows: [old()] })
+    expect((await move()).status).toBe('created')
+    expect(rpc).toHaveBeenCalledWith('get_available_slots', { p_data: PARAMS.date, p_duracao_minutos: 300, p_equipe_id: null })
+    expect(inserts()[0].payload).toMatchObject({
+      tipo: 'deep', duracao_minutos: 300, horario_fim_estimado: '19:00', addons, valor: 420, equipe_id: 'team-2', notas: 'Gate code 1234',
+    })
+  })
+
+  it('notes given with the move replace the old ones', async () => {
+    const { inserts } = db({ rows: [old()] })
+    await move({ notes: 'Side door' })
+    expect(inserts()[0].payload.notas).toBe('Side door')
+  })
+
+  it('an id of another customer\'s visit copies nothing', async () => {
+    const { inserts } = db({ rows: [old({ cliente_id: 'c2' })] })
+    expect((await move()).status).toBe('created')
+    expect(inserts()[0].payload).toMatchObject({ equipe_id: null, notas: null })
+    expect(inserts()[0].payload).not.toHaveProperty('valor')
+  })
+
+  it('the old visit cannot be read: error, nothing written', async () => {
+    const { inserts } = db({ rows: [old()], errors: { kept: { code: '57014', message: 'timeout' } } })
+    expect(await move()).toEqual({ status: 'error' })
+    expect(inserts()).toHaveLength(0)
+  })
+
+  it('a booking that moves nothing reads no old visit and sets no price', async () => {
+    const { queries, inserts } = db({ rows: [old()] })
+    expect((await book()).status).toBe('created')
+    expect(queries.some(q => q.table === 'agendamentos' && q.op === 'select' && q.eq.id !== undefined)).toBe(false)
+    expect(inserts()[0].payload).not.toHaveProperty('valor')
   })
 })
 

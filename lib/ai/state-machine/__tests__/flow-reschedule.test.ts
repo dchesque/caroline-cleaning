@@ -102,6 +102,35 @@ describe('returning customer reschedules a visit', () => {
     expect(services.createAppointment).toHaveBeenCalledTimes(1)
   })
 
+  it('the moved visit keeps its length and its add-ons: times are searched and the visit is written with them', async () => {
+    // A session that booked something else before: none of it may leak into the move
+    const { services, say, context } = setup({ duration_minutes: 60, selected_addons: [{ codigo: 'fridge', nome: 'Inside the fridge', descricao: null, minutos_adicionais: 30, preco: 25 }] })
+    const addons = [{ codigo: 'oven', nome: 'Inside the oven', descricao: null, minutos_adicionais: 30, preco: 30 }]
+    services.getClientHistory.mockResolvedValue({
+      client_id: 'client-001', total_appointments: 2, total_spent: 0, is_returning: true,
+      appointments: [VISITS[0], { ...VISITS[1], duration_minutes: 300, addons }],
+    })
+
+    await say('I need to reschedule')
+    await say('2')
+    await say('yes')
+    expect(context()).toMatchObject({ reschedule_from_id: 'appt-2', service_type: 'deep', duration_minutes: 300, selected_addons: addons })
+    await say('december 16')
+    expect(services.getAvailableSlots).toHaveBeenCalledWith('2026-12-16', 300)
+    await say('10am')
+    await say('yes')
+    expect(services.createAppointment).toHaveBeenCalledWith(expect.objectContaining({
+      ...NEW_VISIT, service_type: 'deep', duration: 300, addons, reschedule_from_id: 'appt-2',
+    }))
+  })
+
+  it('a visit with no length on the list is moved with the length of its service, not with one left in the session', async () => {
+    const { services, say } = setup({ duration_minutes: 60, selected_addons: [{ codigo: 'fridge', nome: 'Inside the fridge', descricao: null, minutos_adicionais: 30, preco: 25 }] })
+    await toSummary(say)
+    await say('yes')
+    expect(services.createAppointment).toHaveBeenCalledWith(expect.objectContaining({ service_type: 'regular', duration: 120, addons: [] }))
+  })
+
   it('keeps the old visit when the customer gives up', async () => {
     const { services, say, context } = setup()
     await toSummary(say)

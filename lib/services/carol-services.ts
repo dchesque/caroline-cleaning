@@ -911,6 +911,23 @@ export class CarolServices {
             return (await alreadyBooked()) ?? { status: 'conflict', available_times: openTimes }
         }
 
+        // A move keeps what the admin set on the old visit and the chat never holds: price, team, notes.
+        // Only from a visit of this same client; a read that fails writes nothing.
+        let kept: { valor?: number | null; equipe_id?: string | null; notas?: string | null } = {}
+        if (params.reschedule_from_id) {
+            const { data: old, error: oldError } = await this.supabase
+                .from('agendamentos')
+                .select('valor, equipe_id, notas')
+                .eq('id', params.reschedule_from_id)
+                .eq('cliente_id', params.client_id)
+                .limit(1)
+            if (oldError) {
+                logger.error('createAppointment: the visit being moved could not be read', { client_id: params.client_id, code: oldError.code })
+                return { status: 'error' }
+            }
+            kept = old?.[0] ?? {}
+        }
+
         // 4. Limite por IP. checkRateLimit conta sempre, por isso fica colado no insert:
         //    uma tentativa recusada acima (limite, conflito) não gasta as 3 do cliente.
         const ip = params.client_ip
@@ -935,9 +952,10 @@ export class CarolServices {
                 duracao_minutos: params.duration,
                 status: 'agendado',
                 origem: 'chat_carol',
-                notas: cleanValue(params.notes),
+                notas: cleanValue(params.notes) ?? kept.notas ?? null,
                 addons: params.addons && params.addons.length > 0 ? params.addons : [],
-                equipe_id: params.equipe_id ?? null,
+                equipe_id: params.equipe_id ?? kept.equipe_id ?? null,
+                ...(kept.valor != null ? { valor: kept.valor } : {}),
             })
             .select()
             .single()
