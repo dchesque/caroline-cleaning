@@ -42,6 +42,7 @@ export function useAppointmentForm({
     const [selectedClient, setSelectedClient] = useState<ClientOption | null>(null)
     const [addonsSelecionados, setAddonsSelecionados] = useState<AddonSelecionado[]>([])
     const [dataLoaded, setDataLoaded] = useState(false)
+    const [isRecurring, setIsRecurring] = useState(false)
     // the existing visit as it was when the form opened; null for a new one
     const loaded = useRef<{ status: string; slot: string } | null>(null)
 
@@ -127,9 +128,10 @@ export function useAppointmentForm({
                             valor: app.valor?.toString() || '',
                             desconto_percentual: app.desconto_percentual?.toString() || '0',
                             notas: app.notas || '',
-                            frequencia: 'one_time' // Em edição, não mudamos a recorrência aqui para não quebrar a série toda, a menos que especificado
+                            frequencia: 'one_time' // an existing visit never starts a series: the field is not shown (DateTimeSection)
                         })
                         setSelectedClient(app.cliente)
+                        setIsRecurring(!!app.recorrencia_id)
 
                         // Garantir que os addons carregados correspondam ao tipo AddonSelecionado
                         setAddonsSelecionados(snapshotAddons)
@@ -144,6 +146,7 @@ export function useAppointmentForm({
                 }
             } else {
                 setVisitReady(true)
+                setIsRecurring(false)
                 setFormData({
                     data: selectedDate ? format(selectedDate, 'yyyy-MM-dd') : '',
                     horario_inicio: initialStartTime(selectedDate),
@@ -465,6 +468,7 @@ export function useAppointmentForm({
         calculateEndTime: endTime,
         isLoading,
         isSaving,
-        visitReady
+        visitReady,
+        isRecurring
     }
 }

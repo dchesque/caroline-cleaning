@@ -1,5 +1,6 @@
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { Badge } from '@/components/ui/badge'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { HORARIOS } from './constants'
 import { AppointmentFormData } from '../types'
@@ -8,10 +9,14 @@ import { useAdminI18n } from '@/lib/admin-i18n/context'
 interface DateTimeSectionProps {
     formData: AppointmentFormData
     onChange: (updates: Partial<AppointmentFormData>) => void
+    /** An existing visit: the frequency is chosen only when a visit is created. */
+    isEdit: boolean
+    /** The existing visit belongs to a recurrence. */
+    isRecurring: boolean
 }
 
-export function DateTimeSection({ formData, onChange }: DateTimeSectionProps) {
-    const { t } = useAdminI18n()
+export function DateTimeSection({ formData, onChange, isEdit, isRecurring }: DateTimeSectionProps) {
+    const { t, locale } = useAdminI18n()
     const agendaT = t('agenda')
 
     return (
@@ -44,6 +49,18 @@ export function DateTimeSection({ formData, onChange }: DateTimeSectionProps) {
                 </Select>
             </div>
             
+            {/* shortcut: text kept here because lib/admin-i18n was not in this change; move it to agenda.form there. */}
+            {isEdit && isRecurring && (
+                <div className="space-y-2">
+                    <Badge variant="secondary">{locale === 'pt-BR' ? 'Recorrente' : 'Recurring'}</Badge>
+                    <p className="text-xs text-muted-foreground">
+                        {locale === 'pt-BR'
+                            ? 'Mudar esta visita não muda as outras da série.'
+                            : 'Changing this visit does not change the others in the series.'}
+                    </p>
+                </div>
+            )}
+            {!isEdit && (
             <div className="space-y-2">
                 <Label>Frequência *</Label>
                 <Select
@@ -61,6 +78,7 @@ export function DateTimeSection({ formData, onChange }: DateTimeSectionProps) {
                     </SelectContent>
                 </Select>
             </div>
+            )}
         </div>
     )
 }
