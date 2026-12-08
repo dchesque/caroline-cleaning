@@ -66,7 +66,7 @@ Should I book it? (yes / no / change something)",
   "greet_returning": "Hi, John, welcome back! How can I help you today?",
   "guardrail": "I can only help with cleaning and scheduling. Is there something in that area I can help you with?",
   "info_noted": "Got it, I've made a note of that.",
-  "info_updated": "Done, I updated your name and address.",
+  "info_updated": "Done, I updated your name to Jane Roe and your address to 9 Oak Ave, Charlotte, NC 28202.",
   "invalid_date": "I couldn't understand that date. Could you try again, like "next Friday" or 12/14?",
   "invalid_phone": "Hmm, I could not catch that. Could you type your phone number like (704) 555-1234?",
   "invalid_selection": "I couldn't tell which visit you mean. Could you reply with the number from the list?",
@@ -108,7 +108,8 @@ exports[`every reply reads well with no name, empty lists and odd inputs (snapsh
   "callback_free_text": "Done! Someone from our team will call you back (you said: "after lunch").",
   "done_booking_no_name": "You're all set! Your cleaning is booked for Monday, December 14 at 2:00 PM. We'll send you a reminder before the visit.",
   "greet_no_name": "Hi, welcome back! How can I help you today?",
-  "info_updated_three": "Done, I updated your name, address, and email.",
+  "info_updated_one": "Done, I updated your email to jane@example.com.",
+  "info_updated_three": "Done, I updated your name to Jane Roe, your address to 9 Oak Ave, Charlotte, NC 28202, and your email to jane@example.com.",
   "no_upcoming_no_name": "You have no upcoming visits. Would you like to schedule one?",
   "summary_no_duration": "Here's what I have, John:
 • Service: Regular cleaning

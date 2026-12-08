@@ -237,7 +237,9 @@ export const REPLIES = {
   info_noted: (_: NoData) => "Got it, I've made a note of that.",
   ask_update_details: (_: NoData) =>
     'What would you like to update: your name, address or email?',
-  info_updated: (d: { fields: string[] }) => `Done, I updated your ${joinAnd(d.fields)}.`,
+  // The saved value is shown: the model read it from the customer's words, so the customer checks it here
+  info_updated: (d: { saved: { label: string; value: string }[] }) =>
+    `Done, I updated ${joinAnd(d.saved.map(s => `your ${s.label} to ${s.value}`))}.`,
   update_failed: (_: NoData) =>
     "Sorry, I couldn't save that. Would you like to try again, or have someone from our team call you back?",
 

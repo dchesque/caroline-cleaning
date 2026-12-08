@@ -106,8 +106,8 @@ export const handleSavePetInfo: StateHandler = async (message, context, services
     }
   }
 
-  const extracted = await llm.extract('pet_info', message)
-  const petDetails = extracted?.pets ?? extracted?.details ?? message.trim()
+  // What the customer typed, not a paraphrase by the model: the team reads this note before a visit
+  const petDetails = message.trim()
 
   // No client row yet: kept in the session and written when the lead is created. Not called "saved".
   const clientId = context.cliente_id
@@ -121,7 +121,8 @@ export const handleSavePetInfo: StateHandler = async (message, context, services
 
   // "Saved" is only said when the record was really updated
   if (!(await savePets(services, clientId, petDetails))) {
-    return { nextState: 'DETECT_INTENT', response: await llm.generate('update_failed', {}) }
+    // The reply ends with "...or have someone call you back?": the next message answers it
+    return { nextState: 'DETECT_INTENT', response: await llm.generate('update_failed', {}), contextUpdates: { callback_offered: true } }
   }
 
   const response = await llm.generate('pet_info_saved', {})
@@ -148,8 +149,8 @@ export const handleSaveAllergyInfo: StateHandler = async (message, context, serv
     }
   }
 
-  const extracted = await llm.extract('allergy_info', message)
-  const allergyDetails = extracted?.allergies ?? extracted?.details ?? message.trim()
+  // Safety information: what the customer typed, never a paraphrase by the model
+  const allergyDetails = message.trim()
 
   // No client row yet: kept in the session and written when the lead is created. Not called "saved".
   const clientId = context.cliente_id
@@ -162,7 +163,8 @@ export const handleSaveAllergyInfo: StateHandler = async (message, context, serv
   }
 
   if (!(await saveAllergy(services, clientId, allergyDetails))) {
-    return { nextState: 'DETECT_INTENT', response: await llm.generate('update_failed', {}) }
+    // The reply ends with "...or have someone call you back?": the next message answers it
+    return { nextState: 'DETECT_INTENT', response: await llm.generate('update_failed', {}), contextUpdates: { callback_offered: true } }
   }
 
   const response = await llm.generate('allergy_info_saved', {})

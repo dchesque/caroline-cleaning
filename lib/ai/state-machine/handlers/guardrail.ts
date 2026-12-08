@@ -189,7 +189,8 @@ export const handleUpdateClientInfo: StateHandler = async (message, context, ser
       return {
         nextState: 'DETECT_INTENT',
         response: await llm.generate('update_failed', {}),
-        contextUpdates: { update_request: null },
+        // The reply ends with "...or have someone call you back?": the next message answers it
+        contextUpdates: { update_request: null, callback_offered: true },
       }
     }
     if (!covered) {
@@ -241,7 +242,7 @@ export const handleUpdateClientInfo: StateHandler = async (message, context, ser
     return {
       nextState: 'DETECT_INTENT',
       response: await llm.generate('update_failed', {}),
-      contextUpdates: { update_request: null },
+      contextUpdates: { update_request: null, callback_offered: true },
     }
   }
 
@@ -254,7 +255,7 @@ export const handleUpdateClientInfo: StateHandler = async (message, context, ser
   }
   if (written.includes('email')) contextUpdates.cliente_email = updates.email
 
-  const response = await llm.generate('info_updated', { fields: written.map(f => labels[f]) })
+  const response = await llm.generate('info_updated', { saved: written.map(f => ({ label: labels[f], value: String(updates[f]) })) })
 
   return {
     nextState: 'DETECT_INTENT',

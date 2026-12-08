@@ -171,7 +171,7 @@ const SAMPLE: { [K in ReplyKey]: Parameters<(typeof REPLIES)[K]>[0] } = {
   ask_callback_time: {}, callback_need_phone: {}, callback_error: {},
   callback_scheduled: { name: 'John Smith', time: '14:00' },
   ask_pet_info: {}, pet_info_saved: {}, ask_allergy_info: {}, allergy_info_saved: {},
-  info_noted: {}, ask_update_details: {}, info_updated: { fields: ['name', 'address'] },
+  info_noted: {}, ask_update_details: {}, info_updated: { saved: [{ label: 'name', value: 'Jane Roe' }, { label: 'address', value: '9 Oak Ave, Charlotte, NC 28202' }] },
   deflect_price: {}, guardrail: {}, goodbye: { name: 'John Smith' },
 }
 
@@ -202,7 +202,10 @@ describe('every reply', () => {
       summary_odd_duration: REPLIES.confirm_summary({ ...(SAMPLE.confirm_summary), duration: 140 }),
       summary_no_duration: REPLIES.confirm_summary({ ...(SAMPLE.confirm_summary), duration: 0 }),
       callback_free_text: REPLIES.callback_scheduled({ name: null, time: 'after lunch' }),
-      info_updated_three: REPLIES.info_updated({ fields: ['name', 'address', 'email'] }),
+      info_updated_three: REPLIES.info_updated({
+        saved: [{ label: 'name', value: 'Jane Roe' }, { label: 'address', value: '9 Oak Ave, Charlotte, NC 28202' }, { label: 'email', value: 'jane@example.com' }],
+      }),
+      info_updated_one: REPLIES.info_updated({ saved: [{ label: 'email', value: 'jane@example.com' }] }),
     }).toMatchSnapshot()
   })
 })

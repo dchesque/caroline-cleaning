@@ -361,7 +361,8 @@ describe('"update my address"', () => {
     const { services, say, context } = asked(customer(), NEW_ADDRESS)
     services.updateLead.mockResolvedValue({ status: 'updated', client_id: 'client-001', updated_fields: ['endereco_completo', 'zip_code'] })
 
-    expect(await say(REQUEST)).toBe(REPLIES.info_updated({ fields: ['address'] }))
+    // The value that was saved is in the reply: the customer can see what the model read
+    expect(await say(REQUEST)).toBe('Done, I updated your address to 55 Oak St, Fort Mill, SC 29708.')
     expect(services.checkZipCoverage).toHaveBeenCalledWith('29708')
     expect(services.updateLead).toHaveBeenCalledTimes(1)
     expect(services.updateLead).toHaveBeenCalledWith('client-001', { endereco_completo: NEW_ADDRESS, zip_code: '29708' })
@@ -394,12 +395,25 @@ describe('"update my address"', () => {
     expect(context()).toMatchObject({ cliente_endereco: OLD_ADDRESS, cliente_zip: '29708' })
   })
 
+  it.each([
+    ['the area check failed', (s: ReturnType<typeof chat>['services']) => s.checkZipCoverage.mockRejectedValue(new Error('network'))],
+    ['the write failed', (s: ReturnType<typeof chat>['services']) => s.updateLead.mockRejectedValue(new Error('network'))],
+  ])('"...or have someone call you back?" (%s): a yes is read by code and asks the time of the call', async (_why, fail) => {
+    const { services, llm, say } = asked(customer(), NEW_ADDRESS)
+    fail(services)
+
+    expect(await say(REQUEST)).toBe(REPLIES.update_failed({}))
+    const asked_model = llm.classifyIntent.mock.calls.length
+    expect(await say('yes')).toBe(REPLIES.ask_callback_time({}))
+    expect(llm.classifyIntent.mock.calls.length).toBe(asked_model) // not the model: it would read "yes" as nothing
+  })
+
   it('a name or an email is saved with no area check', async () => {
     const { services, llm, say } = chat(customer(), { client_update: { updates: { email: 'jane@example.com' } } })
     llm.classifyIntent.mockResolvedValue('update_info')
     services.updateLead.mockResolvedValue({ status: 'updated', client_id: 'client-001', updated_fields: ['email'] })
 
-    expect(await say('my email is jane@example.com')).toBe(REPLIES.info_updated({ fields: ['email'] }))
+    expect(await say('my email is jane@example.com')).toBe(REPLIES.info_updated({ saved: [{ label: 'email', value: 'jane@example.com' }] }))
     expect(services.checkZipCoverage).not.toHaveBeenCalled()
   })
 })
@@ -418,6 +432,24 @@ describe('allergy info', () => {
     expect(context().allergy_info).toBe('bleach')
   })
 
+  it('the note is what the customer typed, never a paraphrase by the model', async () => {
+    const SAID = 'I am allergic to bleach and ammonia, please never use them'
+    const allergy = chat(customer({ state: 'SAVE_ALLERGY_INFO' }), { allergy_info: { allergies: 'Sensitive to some cleaning products' } })
+    allergy.services.appendLeadNote.mockResolvedValue({ status: 'updated', client_id: 'client-001', updated_fields: ['notas'] })
+    await allergy.say(`  ${SAID}  `)
+    expect(allergy.services.appendLeadNote).toHaveBeenCalledWith('client-001', `Allergy: ${SAID}`)
+    expect(allergy.context().allergy_info).toBe(SAID)
+    expect(allergy.llm.extract).not.toHaveBeenCalled()
+
+    const PETS = 'two dogs, Rex bites strangers'
+    const pets = chat(customer({ state: 'SAVE_PET_INFO' }), { pet_info: { pets: 'Two friendly dogs' } })
+    pets.services.updateLead.mockResolvedValue({ status: 'updated', client_id: 'client-001', updated_fields: ['tem_pets', 'pets_detalhes'] })
+    await pets.say(PETS)
+    expect(pets.services.updateLead).toHaveBeenCalledWith('client-001', { tem_pets: 'true', pets_detalhes: PETS })
+    expect(pets.context().pets_info).toBe(PETS)
+    expect(pets.llm.extract).not.toHaveBeenCalled()
+  })
+
   it.each([
     ['not_found', () => Promise.resolve({ status: 'not_found', client_id: 'client-001', updated_fields: [] })],
     ['a failure', () => Promise.reject(new Error('network'))],
@@ -427,6 +459,7 @@ describe('allergy info', () => {
     llm.classifyIntent.mockResolvedValue('unknown')
 
     expect(await say('bleach')).toBe(REPLIES.update_failed({}))
+    expect(await say('yes')).toBe(REPLIES.ask_callback_time({})) // the reply offered the call back
   })
 })
 
