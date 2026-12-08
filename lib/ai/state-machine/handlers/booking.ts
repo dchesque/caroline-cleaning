@@ -222,7 +222,7 @@ export const handleAskDate: StateHandler = async (message, context, services, ll
 
   // If the user already supplied a date in this message, try to extract and validate it
   if (message && message.trim()) {
-    const dateStr = validDate(await readDate(message, llm), todayNY(), message)
+    const dateStr = validDate(await readDate(message, llm), todayNY(), message, await services.getClosedWeekdays())
 
     if (dateStr) {
       // Valid date provided inline — skip the prompt and go straight to availability check
@@ -249,19 +249,19 @@ export const handleAskDate: StateHandler = async (message, context, services, ll
 const dateProblemReply = (problem: DateProblem, date: string | null, llm: CarolLLM) =>
   problem === 'today' ? llm.generate('date_same_day', {})
   : problem === 'past' ? llm.generate('date_in_past', {})
-  : problem === 'sunday' ? llm.generate('date_is_sunday', {})
+  : problem === 'closed' ? llm.generate('date_closed', { date: date as string })
   : problem === 'too_far' ? llm.generate('date_too_far', { days: MAX_DAYS_AHEAD })
   : problem === 'weekday' ? llm.generate('date_weekday_mismatch', { date: date as string })
   : llm.generate('invalid_date', {})
 
 /**
  * COLLECT_DATE: Extract and validate the date from user input.
- * Must be in the future and not a Sunday.
+ * Must be in the future and on a day the company works.
  */
-export const handleCollectDate: StateHandler = async (message, context, _services, llm) => {
+export const handleCollectDate: StateHandler = async (message, context, services, llm) => {
   const today = todayNY()
   const candidate = await readDate(message, llm)
-  const problem = dateProblem(candidate, today, message)
+  const problem = dateProblem(candidate, today, message, await services.getClosedWeekdays())
 
   if (problem) return askAgain(context, 'COLLECT_DATE', await dateProblemReply(problem, candidate, llm))
   const dateStr = candidate as string
@@ -595,7 +595,7 @@ export const handleCreateBooking: StateHandler = async (message, context, servic
   if (typeof visit === 'string') return collectMissing(visit, llm)
 
   // The summary can wait past midnight (or for days) before the "yes": the date is checked again before any write
-  const problem = dateProblem(visit.date, todayNY(), '')
+  const problem = dateProblem(visit.date, todayNY(), '', await services.getClosedWeekdays())
   if (problem) {
     return {
       nextState: 'COLLECT_DATE',

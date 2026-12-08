@@ -21,7 +21,7 @@ type Query = {
 }
 type Kind = 'count' | 'own' | 'recheck' | 'kept'
 type Options = {
-  client?: unknown; clients?: Row[]; rows?: Row[]; slots?: string[]
+  client?: unknown; clients?: Row[]; rows?: Row[]; slots?: string[]; config?: Row[]
   insertError?: unknown; undoError?: unknown; updateError?: unknown; readError?: unknown; tableErrors?: Record<string, unknown>; errors?: Partial<Record<Kind, unknown>>
 }
 
@@ -63,6 +63,7 @@ function db(o: Options = {}) {
       const found = pick(o.clients ?? (client ? [client] : []), q)
       return { data: q.one ? found[0] ?? null : found, error: null }
     }
+    if (q.table === 'configuracoes') return { data: pick(o.config ?? [], q), error: null }
     if (q.table !== 'agendamentos') return { data: null, error: null }
     if (q.op === 'insert') return o.insertError ? { data: null, error: o.insertError } : { data: { id: 'appt-1' }, error: null }
     if (q.op === 'delete') return { error: o.undoError ?? null }
@@ -738,6 +739,13 @@ describe('getAvailableSlots', () => {
     const result = await new CarolServices().getAvailableSlotsMultiDay('2099-06-15', 3, 120)
     expect(result.days.map(day => day.date)).toEqual(['2099-06-16', '2099-06-17'])
     expect(result.total_available).toBe(2)
+  })
+
+  it('listing several days leaves out the weekdays the settings close, not only Sunday', async () => {
+    db({ slots: ['10:00'], config: [{ chave: 'operating_days', valor: ['monday', 'tuesday', 'wednesday', 'thursday', 'friday'] }] })
+    // 2099-06-19 is a Friday: Saturday and Sunday are not asked
+    const result = await new CarolServices().getAvailableSlotsMultiDay('2099-06-19', 4, 120)
+    expect(result.days.map(day => day.date)).toEqual(['2099-06-19', '2099-06-22'])
   })
 })
 

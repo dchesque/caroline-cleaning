@@ -130,10 +130,10 @@ const ROWS: Row[] = [
   },
   {
     state: 'COLLECT_DATE', phrase: 'how about Sunday of next week?', parser: 'date', model: 'extract(date)',
-    expected: 'date_is_sunday asked again, no date',
+    expected: 'date_closed asked again, no date',
     context: atDate,
     check: t => {
-      expect(t.reply).toBe(REPLIES.date_is_sunday({}))
+      expect(t.reply).toBe(REPLIES.date_closed({ date: '2026-12-13' }))
       expect(t.ctx).toMatchObject({ state: 'COLLECT_DATE', selected_date: null })
       expect(t.services.getAvailableSlots).not.toHaveBeenCalled()
     },

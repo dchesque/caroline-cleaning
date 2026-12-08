@@ -131,7 +131,9 @@ export const REPLIES = {
   ask_date: (_: NoData) => 'What date works best for you?',
   invalid_date: (_: NoData) =>
     "I couldn't understand that date. Could you try again, like \"next Friday\" or 12/14?",
-  date_is_sunday: (_: NoData) => "We don't work on Sundays. Could you pick another date?",
+  // The weekday of a date on a day the settings (operating_days) leave out
+  date_closed: (d: { date: string }) =>
+    `We don't work on ${formatDateLong(d.date).split(',')[0]}s. Could you pick another date?`,
   date_in_past: (_: NoData) => 'That date has already passed. Could you pick a future date?',
   date_same_day: (_: NoData) =>
     "I can't book a visit for today. Could you pick a date from tomorrow on?",

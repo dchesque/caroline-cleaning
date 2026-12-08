@@ -49,8 +49,8 @@ You can pick one or more, or say skip.",
 • Address: 123 Main St, Fort Mill, SC 29708
 • Phone: (704) 555-1234
 Should I book it? (yes / no / change something)",
+  "date_closed": "We don't work on Sundays. Could you pick another date?",
   "date_in_past": "That date has already passed. Could you pick a future date?",
-  "date_is_sunday": "We don't work on Sundays. Could you pick another date?",
   "date_same_day": "I can't book a visit for today. Could you pick a date from tomorrow on?",
   "date_too_far": "I can only book up to 90 days ahead. Could you pick an earlier date?",
   "date_weekday_mismatch": "Thursday, December 10 doesn't match the day you mentioned. Which date did you mean?",

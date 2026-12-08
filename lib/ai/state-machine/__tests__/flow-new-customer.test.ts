@@ -144,6 +144,24 @@ describe('new customer books a visit', () => {
     expect(context()).toMatchObject({ state: 'COLLECT_TIME', service_type: 'deep', selected_date: '2026-12-14' })
   })
 
+  // The FAQ reads the same setting out ("Monday to Friday"): Carol must not then offer times on a Saturday
+  it('a weekday the settings close is refused like a Sunday, and no times are looked up for it', async () => {
+    const { services, say, context } = setup()
+    services.getClosedWeekdays.mockResolvedValue([0, 6])
+    await say('hi')
+    await say('704-555-1234')
+    await say('yes')
+    await say('John Smith')
+    await say(ADDRESS)
+    await say('regular cleaning')
+
+    expect(await say('december 12')).toBe("We don't work on Saturdays. Could you pick another date?")
+    expect(context()).toMatchObject({ state: 'COLLECT_DATE', selected_date: null })
+    expect(services.getAvailableSlots).not.toHaveBeenCalled()
+    expect(await say('sunday')).toBe("We don't work on Sundays. Could you pick another date?")
+    expect(await say('december 14')).toContain('On Monday, December 14 I have these times open')
+  })
+
   it('"no" at the summary: nothing created, nothing cancelled', async () => {
     const { services, say, context } = setup()
     await toSummary(say)
@@ -478,8 +496,10 @@ describe('booking handlers: guards', () => {
   it.each([
     ['left open for days: the date has passed', '2026-12-05', REPLIES.date_in_past({})],
     ['confirmed after midnight: the date is today', '2026-12-07', REPLIES.date_same_day({})],
+    ['for a weekday the settings closed meanwhile', '2026-12-12', REPLIES.date_closed({ date: '2026-12-12' })],
   ])('a summary %s: nothing is booked and Carol asks for a new date', async (_what, selected_date, reply) => {
     const services = buildMockServices()
+    services.getClosedWeekdays.mockResolvedValue([0, 6])
     services.createAppointment.mockResolvedValue({ status: 'created', appointment_id: 'appt-001' })
     const r = await handleCreateBooking('', booked({ selected_date }), services, buildMockLlm())
     expect(r).toMatchObject({ nextState: 'COLLECT_DATE', response: reply })

@@ -148,6 +148,20 @@ describe('getBusinessInfo', () => {
     db([...hours, { chave: 'operating_days', valor: '{broken' }])
     expect((await new CarolServices().getBusinessInfo()).hours).toBe('8:00 AM to 6:00 PM')
   })
+  // The same setting the FAQ reads out: Carol must not offer a day she has just said is closed
+  it('the closed weekdays are the ones the stored operating days leave out; nothing readable stored closes only Sunday', async () => {
+    const asked = db([{ chave: 'operating_days', valor: ['monday', 'tuesday', 'wednesday', 'thursday', 'friday'] }])
+    expect(await new CarolServices().getClosedWeekdays()).toEqual([0, 6])
+    expect(asked[0]).toEqual({ table: 'configuracoes', keys: ['operating_days'] })
+    db([{ chave: 'operating_days', valor: '["Sunday","monday"]' }])
+    expect(await new CarolServices().getClosedWeekdays()).toEqual([2, 3, 4, 5, 6])
+    for (const rows of [[], [{ chave: 'operating_days', valor: '{broken' }], [{ chave: 'operating_days', valor: [] }], [{ chave: 'operating_days', valor: ['segunda'] }]]) {
+      db(rows)
+      expect(await new CarolServices().getClosedWeekdays()).toEqual([0])
+    }
+    db(null, { code: '57014', message: 'boom' })
+    expect(await new CarolServices().getClosedWeekdays()).toEqual([0])
+  })
   it('never throws on a malformed faq_items, and invents no default', async () => {
     db([{ chave: 'faq_items', valor: '{not json' }])
     const facts = await new CarolServices().getBusinessInfo()

@@ -72,6 +72,7 @@ export function buildMockServices(initial: SessionContext = makeContext()): jest
     })),
     getClientHistory: jest.fn(),
     getAddons: jest.fn(async () => []),
+    getClosedWeekdays: jest.fn(async () => [0]), // Sunday only: what the service answers when no operating days are stored
     getAvailableSlots: jest.fn(),
     getAvailableSlotsMultiDay: jest.fn(),
     checkZipCoverage: jest.fn(),

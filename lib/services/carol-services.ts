@@ -347,6 +347,15 @@ function getNowNY(): Date {
     return new Date(nowStr)
 }
 
+const WEEKDAY_CODES = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday']
+
+/** The `operating_days` setting as business-config stores it: ['monday', ...], or that as JSON text. Missing or unreadable: []. */
+function operatingDays(raw: unknown): string[] {
+    let days = raw
+    if (typeof days === 'string') { try { days = JSON.parse(days) } catch { days = [] } }
+    return (Array.isArray(days) ? days : []).filter((d): d is string => typeof d === 'string' && d.trim() !== '').map(d => d.trim())
+}
+
 // ═══════════════════════════════════════════
 // SERVICE CLASS
 // ═══════════════════════════════════════════
@@ -557,13 +566,14 @@ export class CarolServices {
         const result: MultiDaySlotsResult = { days: [], duration_requested: durationMinutes, total_available: 0 }
 
         const start = new Date(startDate + 'T12:00:00')
+        const closed = await this.getClosedWeekdays()
 
         const dayPromises = Array.from({ length: days }, (_, i) => {
             const current = new Date(start)
             current.setDate(current.getDate() + i)
 
-            // Pular domingos
-            if (current.getDay() === 0) return Promise.resolve(null)
+            // A day the company does not work is not offered
+            if (closed.includes(current.getDay())) return Promise.resolve(null)
 
             const dateStr = `${current.getFullYear()}-${String(current.getMonth() + 1).padStart(2, '0')}-${String(current.getDate()).padStart(2, '0')}`
             const dayOfWeek = current.getDay()
@@ -618,6 +628,21 @@ export class CarolServices {
         }
     }
 
+    /**
+     * The weekdays (0 = Sunday) the company does not work: the ones the `operating_days` setting leaves out, the same
+     * setting the FAQ reads out. Nothing stored, nothing readable or a failed read: only Sunday (the rule before the
+     * setting was read here). Never throws: a settings read must not stop a booking.
+     */
+    async getClosedWeekdays(): Promise<number[]> {
+        const { data, error } = await this.supabase.from('configuracoes').select('chave, valor').in('chave', ['operating_days'])
+        if (error) logger.warn('getClosedWeekdays: read failed, only Sunday is closed', { code: error.code })
+        const row = ((data ?? []) as { chave: string; valor: unknown }[]).find(r => r.chave === 'operating_days')
+        const open = operatingDays(row?.valor).map(d => d.toLowerCase())
+        const closed = WEEKDAY_CODES.map((_, day) => day).filter(day => !open.includes(WEEKDAY_CODES[day]))
+        // Not one known weekday stored (7 closed days): that is an unreadable setting, not a company that never works
+        return closed.length < 7 ? closed : [0]
+    }
+
     /** Throws when the read fails: the FAQ handler then shows the fixed fallback instead of guessing. */
     async getBusinessInfo(): Promise<BusinessFacts> {
         const { data, error } = await this.supabase
@@ -646,12 +671,8 @@ export class CarolServices {
         const end = formatTime12(text(raw.horario_fim))
         const cities = await getServiceAreaCities()
         const phone = text(raw.empresa_telefone)
-        // Same shape business-config stores: ['monday', ...]; a row that is missing or unreadable adds nothing
-        let days: unknown = raw.operating_days
-        if (typeof days === 'string') { try { days = JSON.parse(days) } catch { days = [] } }
-        const dayNames = (Array.isArray(days) ? days : [])
-            .filter((d): d is string => typeof d === 'string' && d.trim() !== '')
-            .map(d => d.trim().charAt(0).toUpperCase() + d.trim().slice(1))
+        // A row that is missing or unreadable adds nothing
+        const dayNames = operatingDays(raw.operating_days).map(d => d.charAt(0).toUpperCase() + d.slice(1))
         const times = start && end ? `${start} to ${end}` : ''
 
         return {
