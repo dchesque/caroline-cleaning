@@ -1,5 +1,8 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { addDays, differenceInCalendarDays, format, getDate, getDay, isValid, parseISO, startOfWeek } from 'date-fns'
+import {
+  addDays, differenceInCalendarDays, endOfMonth, format, getDate, getDay, getDaysInMonth, isValid, parseISO,
+  startOfMonth, startOfWeek,
+} from 'date-fns'
 import { logger } from '@/lib/logger'
 import { todayNY } from '@/lib/utils'
 
@@ -30,7 +33,7 @@ interface RecurrenceRow extends RecurrenceRule {
 
 const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday']
 const HORIZON_DAYS = 60
-const PAGE = 1000 // PostgREST returns at most this many rows per request
+const PAGE = 1000 // rows asked per request; the server may give fewer (PostgREST max-rows)
 
 const iso = (d: Date) => format(d, 'yyyy-MM-dd')
 const weekdayName = (value: unknown) => String(value ?? '').trim().toLowerCase()
@@ -39,9 +42,9 @@ function chosenWeekdays(rec: RecurrenceRule): string[] {
   const preferred = weekdayName(rec.dia_preferido)
   const list = (rec.dias_semana ?? []).map(weekdayName)
   // dias_semana has a column DEFAULT of ['monday'], so a row saved without it (Agenda form, contract page)
-  // carries a Monday nobody chose. The client modals always put dia_preferido inside the list they save:
-  // a list that leaves it out is that default, and dia_preferido is the real day.
-  const days = list.length > 0 && (!WEEKDAYS.includes(preferred) || list.includes(preferred)) ? list : [preferred]
+  // carries a Monday nobody chose: exactly that list next to another dia_preferido is the default, not a choice.
+  const isColumnDefault = list.join() === 'monday' && WEEKDAYS.includes(preferred) && preferred !== 'monday'
+  const days = list.length > 0 && !isColumnDefault ? list : [preferred]
   return days.filter((day) => WEEKDAYS.includes(day))
 }
 
@@ -66,7 +69,10 @@ function unusable(rec: RecurrenceRule): string | null {
  * The first chosen weekday on or after `data_inicio` is the first visit and the reference for the rest:
  * - weekly: every chosen weekday of every week;
  * - biweekly: every chosen weekday of that visit's week (Sunday to Saturday) and of every second week after it;
- * - monthly: the same position in the month as that visit (2nd Tuesday). A month without it gets none.
+ * - monthly: the same position in the month as that visit (2nd Tuesday). A first visit on a 5th one
+ *   (day 29 to 31) means the last one of every month, since most months have only four.
+ *
+ * `from` only cuts the list: it never changes which weeks or which position are "on".
  */
 export function occurrences(rec: RecurrenceRule, from: string, to: string): { date: string; service: string }[] {
   if (unusable(rec) || !isValid(parseISO(from)) || !isValid(parseISO(to))) return []
@@ -84,7 +90,10 @@ export function occurrences(rec: RecurrenceRule, from: string, to: string): { da
     const day = WEEKDAYS[getDay(d)]
     if (!days.includes(day)) continue
     if (rec.frequencia === 'biweekly' && Math.floor(differenceInCalendarDays(d, firstWeek) / 7) % 2 !== 0) continue
-    if (rec.frequencia === 'monthly' && Math.ceil(getDate(d) / 7) !== position) continue
+    if (rec.frequencia === 'monthly') {
+      const inPosition = position === 5 ? getDate(d) + 7 > getDaysInMonth(d) : Math.ceil(getDate(d) / 7) === position
+      if (!inPosition) continue
+    }
     result.push({ date: iso(d), service: serviceFor(rec, day) })
   }
   return result
@@ -96,14 +105,32 @@ function endTime(start: string, minutes: number): string {
   return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`
 }
 
+interface VisitRow {
+  cliente_id: string
+  recorrencia_id: string
+  e_recorrente: true
+  tipo: string
+  data: string
+  horario_inicio: string
+  horario_fim_estimado: string
+  duracao_minutos: number
+  valor: number | null
+  status: 'agendado'
+}
+
 /**
  * Creates the visits that active recurrences ask for from tomorrow through today + 60 days (New York)
  * and that do not exist yet. Safe to run any number of times.
  *
- * A day is taken when a visit with the same recurrence and date exists, whatever its status or time: a
- * visit cancelled for that day is not created again.
- * shortcut: a visit moved to another day leaves its original day looking empty (no column records the
- * original date), so that day is generated again; add such a column before relying on moved visits.
+ * Three rules decide that a date is NOT created:
+ * 1. It is on or before the recurrence's `ultimo_agendamento` (the last date ever generated for it). What
+ *    was generated once is the admin's from then on: a visit deleted or moved to another day is not put
+ *    back, and a change of weekdays takes effect after the last generated visit. NULL = whole window.
+ * 2. A visit with the same recurrence and date exists, whatever its status or time (covers a run that
+ *    died before writing `ultimo_agendamento`, and two runs at once).
+ * 3. Monthly only: the calendar month already holds any visit of the recurrence, whatever its status or day.
+ *
+ * `error` is set when something was not created; `created` still says how many visits were.
  */
 export async function generateRecurringAppointments(
   supabase: SupabaseClient,
@@ -119,23 +146,28 @@ export async function generateRecurringAppointments(
     return { created: 0, error: 'read_failed' }
   }
 
-  const wanted: Record<string, unknown>[] = []
+  const wanted: VisitRow[] = []
+  const monthly = new Set<string>()
   for (const rec of (recurrences ?? []) as RecurrenceRow[]) {
-    const reason = unusable(rec) ?? (/^\d{1,2}:\d{2}/.test(rec.horario ?? '') ? null : 'invalid_time')
+    const horario = rec.horario ?? ''
+    const reason = unusable(rec) ?? (/^\d{1,2}:\d{2}/.test(horario) ? null : 'invalid_time')
     if (reason) {
       logger.warn('[recurrences] recurrence skipped', { recurrenceId: rec.id, reason })
       continue
     }
+    if (rec.frequencia === 'monthly') monthly.add(rec.id)
+    const last = parseISO(rec.ultimo_agendamento ?? '')
+    const after = isValid(last) ? iso(addDays(last, 1)) : from
     const duration = rec.duracao_minutos || 180
-    for (const { date, service } of occurrences(rec, from, to)) {
+    for (const { date, service } of occurrences(rec, after > from ? after : from, to)) {
       wanted.push({
         cliente_id: rec.cliente_id,
         recorrencia_id: rec.id,
         e_recorrente: true,
         tipo: service,
         data: date,
-        horario_inicio: rec.horario,
-        horario_fim_estimado: endTime(rec.horario as string, duration),
+        horario_inicio: horario,
+        horario_fim_estimado: endTime(horario, duration),
         duracao_minutos: duration,
         valor: rec.valor,
         status: 'agendado',
@@ -144,48 +176,77 @@ export async function generateRecurringAppointments(
   }
   if (wanted.length === 0) return { created: 0 }
 
+  // Whole calendar months at both ends, for rule 3.
+  const readFrom = iso(startOfMonth(parseISO(from)))
+  const readTo = iso(endOfMonth(parseISO(to)))
+
   // Two runs at once: with the unique index of migration 40 the slower insert fails as a whole (23505).
   // It then reads again and inserts only what is still missing; a second failure is an error.
   for (let attempt = 1; ; attempt++) {
-    const taken = new Set<string>()
-    for (let offset = 0; ; offset += PAGE) {
+    const taken = new Set<string>() // 'recurrence|YYYY-MM-DD' and 'recurrence|YYYY-MM'
+    for (let offset = 0; ; ) {
       const { data, error } = await supabase
         .from('agendamentos')
         .select('recorrencia_id, data')
         .not('recorrencia_id', 'is', null)
-        .gte('data', from)
-        .lte('data', to)
+        .gte('data', readFrom)
+        .lte('data', readTo)
         .order('id')
         .range(offset, offset + PAGE - 1)
       if (error) {
         logger.error('[recurrences] could not read existing visits', { code: error.code })
         return { created: 0, error: 'read_failed' }
       }
-      for (const visit of data ?? []) taken.add(`${visit.recorrencia_id}|${visit.data}`)
-      if (!data || data.length < PAGE) break
+      if (!data || data.length === 0) break // only an empty page ends it: a short page may be the server's own cap
+      for (const visit of data) {
+        taken.add(`${visit.recorrencia_id}|${visit.data}`)
+        taken.add(`${visit.recorrencia_id}|${String(visit.data).slice(0, 7)}`)
+      }
+      offset += data.length
     }
 
-    const missing = wanted.filter((row) => !taken.has(`${row.recorrencia_id}|${row.data}`))
+    const byRecurrence = new Map<string, VisitRow[]>()
+    for (const row of wanted) {
+      if (taken.has(`${row.recorrencia_id}|${row.data}`)) continue
+      if (monthly.has(row.recorrencia_id) && taken.has(`${row.recorrencia_id}|${row.data.slice(0, 7)}`)) continue
+      byRecurrence.set(row.recorrencia_id, [...(byRecurrence.get(row.recorrencia_id) ?? []), row])
+    }
+    const missing = [...byRecurrence.values()].flat()
     if (missing.length === 0) return { created: 0 }
 
     const { error } = await supabase.from('agendamentos').insert(missing)
-    if (error) {
-      if (error.code === '23505' && attempt === 1) continue
-      logger.error('[recurrences] insert failed, nothing was created', { code: error.code, rows: missing.length, attempt })
+    if (error?.code === '23505') {
+      if (attempt === 1) continue
+      logger.error('[recurrences] insert hit a unique violation twice, nothing was created', { code: error.code, rows: missing.length })
       return { created: 0, error: 'insert_failed' }
     }
 
-    // Only now that the visits exist: the date of the last visit generated for each recurrence.
-    const last = new Map<string, string>()
-    for (const row of missing) last.set(row.recorrencia_id as string, row.data as string) // rows are in date order per recurrence
-    for (const rec of recurrences as RecurrenceRow[]) {
-      const date = last.get(rec.id)
-      if (!date || (rec.ultimo_agendamento && rec.ultimo_agendamento >= date)) continue
-      const { error: updateError } = await supabase.from('recorrencias').update({ ultimo_agendamento: date }).eq('id', rec.id)
-      if (updateError) logger.error('[recurrences] could not update ultimo_agendamento', { recurrenceId: rec.id, code: updateError.code })
+    let refused = 0
+    if (error) {
+      // One row the database refuses takes the whole insert down with it. Each recurrence alone, so that
+      // a bad one (a service code agendamentos.tipo does not accept) stops only itself.
+      logger.warn('[recurrences] insert failed, trying one recurrence at a time', { code: error.code, rows: missing.length })
+      for (const [recurrenceId, rows] of byRecurrence) {
+        const { error: ownError } = await supabase.from('agendamentos').insert(rows)
+        if (!ownError) continue
+        logger.error('[recurrences] visits of a recurrence were refused', { recurrenceId, code: ownError.code, rows: rows.length })
+        byRecurrence.delete(recurrenceId)
+        refused++
+      }
     }
 
-    logger.info('[recurrences] visits created', { created: missing.length, recurrences: last.size })
-    return { created: missing.length }
+    // Only for visits that now exist. Their dates are all after the old value, so it only moves forward.
+    let created = 0
+    for (const [recurrenceId, rows] of byRecurrence) {
+      created += rows.length
+      const { error: updateError } = await supabase
+        .from('recorrencias')
+        .update({ ultimo_agendamento: rows[rows.length - 1].data }) // rows are in date order
+        .eq('id', recurrenceId)
+      if (updateError) logger.error('[recurrences] could not update ultimo_agendamento', { recurrenceId, code: updateError.code })
+    }
+
+    logger.info('[recurrences] visits created', { created, recurrences: byRecurrence.size, refused })
+    return refused > 0 ? { created, error: 'insert_failed' } : { created }
   }
 }

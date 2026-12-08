@@ -76,9 +76,20 @@ describe('occurrences', () => {
       .toEqual(['2026-12-14', '2026-12-28', '2027-01-11'])
   })
 
-  it('monthly "5th Friday" skips a month without one', () => {
+  it('monthly from a 5th Friday means the last Friday of each month', () => {
     const rec = { ...base, frequencia: 'monthly', dia_preferido: 'friday', data_inicio: '2027-01-29' }
-    expect(dates(rec, '2027-01-29', '2027-05-31')).toEqual(['2027-01-29', '2027-04-30'])
+    expect(dates(rec, '2027-01-29', '2027-05-31')).toEqual(['2027-01-29', '2027-02-26', '2027-03-26', '2027-04-30', '2027-05-28'])
+  })
+
+  it('monthly from a 4th Friday stays the 4th, also in a month with five', () => {
+    const rec = { ...base, frequencia: 'monthly', dia_preferido: 'friday', data_inicio: '2027-02-26' }
+    expect(dates(rec, '2027-02-26', '2027-04-30')).toEqual(['2027-02-26', '2027-03-26', '2027-04-23'])
+  })
+
+  it('biweekly keeps its phase when the range starts later', () => {
+    const rec = { ...base, frequencia: 'biweekly', data_inicio: '2026-12-07' }
+    expect(dates(rec, '2026-12-15', '2027-01-20')).toEqual(['2026-12-21', '2027-01-04', '2027-01-18'])
+    expect(dates(rec, '2026-12-22', '2027-01-20')).toEqual(['2027-01-04', '2027-01-18'])
   })
 
   it('never before data_inicio', () => {
@@ -97,6 +108,15 @@ describe('occurrences', () => {
     expect(dates({ ...old, dias_semana: [] }, '2026-12-07', '2026-12-20')).toEqual(['2026-12-10', '2026-12-17'])
   })
 
+  it('a list that leaves dia_preferido out is still the list, unless it is exactly the default', () => {
+    expect(dates({ ...base, dias_semana: ['wednesday', 'friday'] }, '2026-12-07', '2026-12-20'))
+      .toEqual(['2026-12-09', '2026-12-11', '2026-12-16', '2026-12-18'])
+    expect(dates({ ...base, dias_semana: ['monday', 'friday'], dia_preferido: 'thursday' }, '2026-12-07', '2026-12-13'))
+      .toEqual(['2026-12-07', '2026-12-11'])
+    expect(dates({ ...base, dias_semana: ['monday'], dia_preferido: 'thursday' }, '2026-12-07', '2026-12-13')).toEqual(['2026-12-10'])
+    expect(dates({ ...base, dias_semana: ['monday'], dia_preferido: null }, '2026-12-07', '2026-12-13')).toEqual(['2026-12-07'])
+  })
+
   it('unknown frequency or no usable weekday gives nothing', () => {
     expect(occurrences({ ...base, frequencia: 'one_time' }, '2026-12-07', '2026-12-21')).toEqual([])
     expect(occurrences({ ...base, dia_preferido: 'segunda' }, '2026-12-07', '2026-12-21')).toEqual([])
@@ -107,19 +127,24 @@ describe('occurrences', () => {
 // ── generateRecurringAppointments: Supabase mocked at the boundary ─────────────────────────────────────────
 
 type Row = Record<string, any>
-const PAGE = 1000 // PostgREST never returns more rows than this per request
 
-function fakeSupabase(recs: Row[], visits: Row[] = []) {
-  const calls = { reads: 0, inserts: [] as Row[][], updates: [] as Row[] }
-  const insertErrors: (Row | null)[] = []
-  const state = { updateError: null as Row | null, beforeInsert: undefined as undefined | (() => void) }
+// pageSize: the most rows the server gives per request (PostgREST max-rows; 1000 unless the project lowered it)
+function fakeSupabase(recs: Row[], visits: Row[] = [], pageSize = 1000) {
+  const PAGE = pageSize
+  const calls = { scans: 0, inserts: [] as Row[][], updates: [] as Row[] } // scans: passes over the existing visits
+  const insertErrors: (Row | null)[] = [] // answers to the next inserts, in order
+  const state = {
+    updateError: null as Row | null,
+    beforeInsert: undefined as undefined | (() => void),
+    reject: undefined as undefined | ((rows: Row[]) => Row | null), // a constraint: refuses any insert holding a bad row
+  }
 
   const run = (table: string, q: Row) => {
     if (table === 'recorrencias' && q.op === 'select') {
       return { data: recs.filter((r) => r.ativo === true), error: null }
     }
     if (table === 'agendamentos' && q.op === 'select') {
-      calls.reads++
+      if (q.range[0] === 0) calls.scans++
       const rows = visits
         .filter((v) => v.recorrencia_id && v.data >= q.lo && v.data <= q.hi)
         .slice(q.range[0], Math.min(q.range[1] + 1, q.range[0] + PAGE))
@@ -128,7 +153,7 @@ function fakeSupabase(recs: Row[], visits: Row[] = []) {
     if (table === 'agendamentos' && q.op === 'insert') {
       state.beforeInsert?.()
       calls.inserts.push(q.rows)
-      const error = insertErrors.shift() ?? null
+      const error = insertErrors.shift() ?? state.reject?.(q.rows) ?? null
       if (!error) visits.push(...q.rows)
       return { error }
     }
@@ -222,13 +247,115 @@ describe('generateRecurringAppointments', () => {
     expect(db.calls.updates).toHaveLength(1)
   })
 
-  it('second run creates nothing even when the existing visits do not fit in one page', async () => {
+  it.each([1000, 400])('no existing visit looks missing when 1200 of them come %i per page', async (pageSize) => {
     const everyDay = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday']
     const recs = Array.from({ length: 20 }, (_, i) => rec({ id: `rec-${i}`, cliente_id: `cli-${i}`, dias_semana: everyDay }))
+    const first = fakeSupabase(recs)
+    expect(await generateRecurringAppointments(first.client, TODAY)).toEqual({ created: 1200 })
+
+    // same visits, recurrences that have no watermark: only the (recurrence, date) check can stop a second copy
+    const db = fakeSupabase(recs, first.visits, pageSize)
+    expect(await generateRecurringAppointments(db.client, TODAY)).toEqual({ created: 0 })
+    expect(db.calls.inserts).toHaveLength(0)
+  })
+
+  it('never creates a date on or before ultimo_agendamento, even when that day holds no visit', async () => {
+    const db = fakeSupabase([rec({ ultimo_agendamento: '2026-12-21' })])
+    expect(await generateRecurringAppointments(db.client, TODAY)).toEqual({ created: 6 })
+    expect(db.calls.inserts[0].map((r) => r.data)).toEqual(MONDAYS.slice(2)) // 12-14 and 12-21 stay empty
+    expect(db.calls.updates).toEqual([{ id: 'rec-1', ultimo_agendamento: '2027-02-01' }])
+  })
+
+  it('ultimo_agendamento NULL fills the whole window', async () => {
+    const db = fakeSupabase([rec({ ultimo_agendamento: null })])
+    expect(await generateRecurringAppointments(db.client, TODAY)).toEqual({ created: 8 })
+    expect(db.calls.inserts[0].map((r) => r.data)).toEqual(MONDAYS)
+  })
+
+  // The fake applies the ultimo_agendamento updates to its recurrences, like the database would.
+  const withWatermarks = (db: ReturnType<typeof fakeSupabase>, recs: Row[]) =>
+    db.calls.updates.forEach((u) => Object.assign(recs.find((r) => r.id === u.id) as Row, { ultimo_agendamento: u.ultimo_agendamento }))
+
+  it('a visit deleted inside the generated range is not created again', async () => {
+    const recs = [rec()]
     const db = fakeSupabase(recs)
-    expect(await generateRecurringAppointments(db.client, TODAY)).toEqual({ created: 1200 })
+    await generateRecurringAppointments(db.client, TODAY)
+    withWatermarks(db, recs)
+    db.visits.splice(db.visits.findIndex((v) => v.data === '2027-01-04'), 1)
+
     expect(await generateRecurringAppointments(db.client, TODAY)).toEqual({ created: 0 })
     expect(db.calls.inserts).toHaveLength(1)
+  })
+
+  it('a visit moved to another day does not bring its original day back', async () => {
+    const recs = [rec()]
+    const db = fakeSupabase(recs)
+    await generateRecurringAppointments(db.client, TODAY)
+    withWatermarks(db, recs)
+    ;(db.visits.find((v) => v.data === '2027-01-11') as Row).data = '2027-01-13'
+
+    expect(await generateRecurringAppointments(db.client, TODAY)).toEqual({ created: 0 })
+    // a week later the window has one new Monday: only that one
+    expect(await generateRecurringAppointments(db.client, '2026-12-14')).toEqual({ created: 1 })
+    expect(db.calls.inserts[1].map((r) => r.data)).toEqual(['2027-02-08'])
+  })
+
+  it('biweekly after ultimo_agendamento keeps the phase of data_inicio', async () => {
+    const biweekly = { frequencia: 'biweekly', data_inicio: '2026-12-07' }
+    const plain = fakeSupabase([rec(biweekly)])
+    await generateRecurringAppointments(plain.client, TODAY)
+    expect(plain.calls.inserts[0].map((r) => r.data)).toEqual(['2026-12-21', '2027-01-04', '2027-01-18', '2027-02-01'])
+
+    for (const ultimo of ['2026-12-21', '2026-12-28']) { // the second one is not even a visit day
+      const db = fakeSupabase([rec({ ...biweekly, ultimo_agendamento: ultimo })])
+      await generateRecurringAppointments(db.client, TODAY)
+      expect(db.calls.inserts[0].map((r) => r.data)).toEqual(['2027-01-04', '2027-01-18', '2027-02-01'])
+    }
+  })
+
+  describe('monthly: a calendar month that already holds a visit of the recurrence is covered', () => {
+    // Started Tue 2026-10-13 (2nd Tuesday). The old job counted 28 days: 01-05 and 02-02 (1st Tuesdays).
+    // The pattern now says 01-12, 02-09, 03-09.
+    const monthly = { frequencia: 'monthly', dia_preferido: 'tuesday', data_inicio: '2026-10-13' }
+    const oldVisits = () => [
+      { recorrencia_id: 'rec-1', data: '2027-01-05', status: 'agendado' },
+      { recorrencia_id: 'rec-1', data: '2027-02-02', status: 'cancelado' },
+    ]
+
+    it.each([null, '2027-02-02'])('nothing in January or February (ultimo_agendamento %s)', async (ultimo) => {
+      const db = fakeSupabase([rec({ ...monthly, ultimo_agendamento: ultimo })], oldVisits())
+      expect(await generateRecurringAppointments(db.client, '2026-12-20')).toEqual({ created: 0 }) // window to 02-18
+      expect(db.calls.inserts).toHaveLength(0)
+    })
+
+    it('the first date created is in the first month without a visit, after the last generated one', async () => {
+      const db = fakeSupabase([rec({ ...monthly, ultimo_agendamento: '2027-02-02' })], oldVisits())
+      expect(await generateRecurringAppointments(db.client, '2027-01-20')).toEqual({ created: 1 }) // window 01-21 .. 03-21
+      expect(db.calls.inserts[0].map((r) => r.data)).toEqual(['2027-03-09'])
+    })
+
+    it('counts a visit of that month outside the window, before it or after it', async () => {
+      // 4th Tuesday: 12-22 and 01-26 in the window. December already has a visit on 12-01, before the window.
+      const early = fakeSupabase(
+        [rec({ ...monthly, data_inicio: '2026-10-27' })],
+        [{ recorrencia_id: 'rec-1', data: '2026-12-01', status: 'concluido' }]
+      )
+      await generateRecurringAppointments(early.client, TODAY)
+      expect(early.calls.inserts[0].map((r) => r.data)).toEqual(['2027-01-26'])
+
+      // 1st Tuesday: 01-05 and 02-02 in the window (it ends 02-05). February has a visit on 02-20, after the window.
+      const late = fakeSupabase(
+        [rec({ ...monthly, data_inicio: '2026-10-06' })],
+        [{ recorrencia_id: 'rec-1', data: '2027-02-20', status: 'agendado' }]
+      )
+      await generateRecurringAppointments(late.client, TODAY)
+      expect(late.calls.inserts[0].map((r) => r.data)).toEqual(['2027-01-05'])
+    })
+
+    it('does not apply to weekly: another visit in the month covers only its own day', async () => {
+      const db = fakeSupabase([rec()], [{ recorrencia_id: 'rec-1', data: '2026-12-16', status: 'agendado' }])
+      expect(await generateRecurringAppointments(db.client, TODAY)).toEqual({ created: 8 })
+    })
   })
 
   it('does not re-create a day that already has a visit, whatever its status or time', async () => {
@@ -237,7 +364,7 @@ describe('generateRecurringAppointments', () => {
       { recorrencia_id: 'rec-1', data: '2026-12-21', status: 'agendado', horario_inicio: '09:00:00' },
     ])
     expect(await generateRecurringAppointments(db.client, TODAY)).toEqual({ created: 6 })
-    expect(db.calls.reads).toBe(1)
+    expect(db.calls.scans).toBe(1)
     expect(db.calls.inserts[0].map((r) => r.data)).toEqual(MONDAYS.slice(2))
   })
 
@@ -268,11 +395,25 @@ describe('generateRecurringAppointments', () => {
 
   it('insert error: nothing reported as created, ultimo_agendamento untouched', async () => {
     const db = fakeSupabase([rec()])
-    db.insertErrors.push({ code: '23514', message: 'check violation' })
+    db.state.reject = () => ({ code: '23514', message: 'check violation' })
     expect(await generateRecurringAppointments(db.client, TODAY)).toEqual({ created: 0, error: 'insert_failed' })
-    expect(db.calls.inserts).toHaveLength(1)
+    expect(db.calls.inserts).toHaveLength(2) // all together, then the recurrence alone
     expect(db.calls.updates).toHaveLength(0)
     expect(logger.error).toHaveBeenCalledTimes(1)
+  })
+
+  it('one recurrence with a bad row does not block the others, and the run still reports an error', async () => {
+    const db = fakeSupabase([rec(), rec({ id: 'rec-2', cliente_id: 'cli-2', tipo_servico: 'not-a-type' }), rec({ id: 'rec-3', cliente_id: 'cli-3' })])
+    db.state.reject = (rows) => (rows.some((r) => r.tipo === 'not-a-type') ? { code: '23514', message: 'check violation' } : null)
+
+    expect(await generateRecurringAppointments(db.client, TODAY)).toEqual({ created: 16, error: 'insert_failed' })
+    expect(db.calls.inserts.map((rows) => rows.length)).toEqual([24, 8, 8, 8]) // one insert, then one per recurrence
+    expect(db.visits.map((v) => v.recorrencia_id).sort()).toEqual([...Array(8).fill('rec-1'), ...Array(8).fill('rec-3')])
+    expect(db.calls.updates).toEqual([
+      { id: 'rec-1', ultimo_agendamento: '2027-02-01' },
+      { id: 'rec-3', ultimo_agendamento: '2027-02-01' },
+    ])
+    expect((logger.error as jest.Mock).mock.calls).toEqual([[expect.any(String), { recurrenceId: 'rec-2', code: '23514', rows: 8 }]])
   })
 
   it('unique violation (another run got there first): one re-read, then only what is still missing', async () => {
@@ -284,7 +425,7 @@ describe('generateRecurringAppointments', () => {
       db.visits.push(...MONDAYS.slice(0, 3).map((data) => ({ recorrencia_id: 'rec-1', data, status: 'agendado' })))
     }
     expect(await generateRecurringAppointments(db.client, TODAY)).toEqual({ created: 5 })
-    expect(db.calls.reads).toBe(2)
+    expect(db.calls.scans).toBe(2)
     expect(db.calls.inserts).toHaveLength(2)
     expect(db.calls.inserts[0]).toHaveLength(8)
     expect(db.calls.inserts[1].map((r) => r.data)).toEqual(MONDAYS.slice(3))
@@ -302,15 +443,15 @@ describe('generateRecurringAppointments', () => {
   it('a failed ultimo_agendamento update is logged; the visits still count', async () => {
     const db = fakeSupabase([rec({ ultimo_agendamento: '2027-03-01' }), rec({ id: 'rec-2', cliente_id: 'cli-2' })])
     db.state.updateError = { code: '42501' }
-    expect(await generateRecurringAppointments(db.client, TODAY)).toEqual({ created: 16 })
-    // rec-1 already points past the window: it is never moved backwards
+    expect(await generateRecurringAppointments(db.client, TODAY)).toEqual({ created: 8 })
+    // rec-1 already points past the window: nothing is created for it and its date is never moved backwards
     expect(db.calls.updates).toEqual([{ id: 'rec-2', ultimo_agendamento: '2027-02-01' }])
     expect(logger.error).toHaveBeenCalledTimes(1)
   })
 
   it('logs ids and counts only', async () => {
     const db = fakeSupabase([rec({ id: 'rec-bad', frequencia: 'yearly' }), rec()])
-    db.insertErrors.push({ code: '23514', message: 'row for Jane Doe, 123 Main St', details: '7045551234' })
+    db.state.reject = () => ({ code: '23514', message: 'row for Jane Doe, 123 Main St', details: '7045551234' })
     await generateRecurringAppointments(db.client, TODAY)
     const logged = JSON.stringify([...(logger.warn as jest.Mock).mock.calls, ...(logger.error as jest.Mock).mock.calls])
     expect(logged).not.toMatch(/Jane|Main St|7045551234/)

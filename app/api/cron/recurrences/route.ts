@@ -31,7 +31,8 @@ export async function GET(request: NextRequest) {
 
         const result = await generateRecurringAppointments(createAdminClient());
         if (result.error) {
-            return NextResponse.json({ success: false, error: 'Internal server error' }, { status: 500 });
+            // created can be above 0: one recurrence was refused and the others went through
+            return NextResponse.json({ success: false, error: 'Internal server error', created: result.created }, { status: 500 });
         }
         return NextResponse.json({ success: true, created: result.created });
 
