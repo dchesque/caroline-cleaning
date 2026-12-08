@@ -827,26 +827,37 @@ export class CarolServices {
     }
 
     /**
-     * Adds a line to the client's notes and keeps what is already there: the current notes are read here, in the
-     * call that writes them. Empty notes: the line alone, no leading newline.
+     * Adds a line to a text column of the client and keeps what is already there: the current text is read here, in
+     * the call that writes it. Nothing on file: the line alone, no leading newline.
      */
-    // shortcut: read then write, so two notes for one client in the same instant can lose one; an SQL concat if that ever happens
-    async appendLeadNote(clientId: string, note: string): Promise<UpdateResult> {
+    // shortcut: read then write, so two lines for one client in the same instant can lose one; an SQL concat if that ever happens
+    private async appendLine(clientId: string, column: 'notas' | 'pets_detalhes', line: string, also: UpdateLeadParams = {}): Promise<UpdateResult> {
         const { data: row, error } = await this.supabase
             .from('clientes')
-            .select('notas')
+            .select(column)
             .eq('id', clientId)
             .maybeSingle()
 
         if (error) {
-            logger.error('appendLeadNote: read failed', { clientId, code: error.code })
+            logger.error('appendLine: read failed', { clientId, column, code: error.code })
             return { status: 'error', client_id: clientId, updated_fields: [] }
         }
         if (!row) {
             return { status: 'not_found', client_id: clientId, updated_fields: [], message: 'Client not found' }
         }
 
-        return this.updateLead(clientId, { notas: [cleanValue(row.notas), cleanValue(note)].filter(Boolean).join('\n') })
+        const current = (row as Record<string, unknown>)[column]
+        return this.updateLead(clientId, { ...also, [column]: [cleanValue(current), cleanValue(line)].filter(Boolean).join('\n') })
+    }
+
+    /** Adds a line to the client's notes; the notes on file stay. */
+    async appendLeadNote(clientId: string, note: string): Promise<UpdateResult> {
+        return this.appendLine(clientId, 'notas', note)
+    }
+
+    /** Adds what the customer wrote about pets after what is on file (it may hold an instruction for the team), and marks the client as having pets. */
+    async appendPetDetails(clientId: string, details: string): Promise<UpdateResult> {
+        return this.appendLine(clientId, 'pets_detalhes', details, { tem_pets: 'true' })
     }
 
     /**

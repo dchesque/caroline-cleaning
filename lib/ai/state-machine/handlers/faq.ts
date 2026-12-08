@@ -18,10 +18,10 @@ async function saved(write: () => Promise<UpdateResult>, what: string): Promise<
   }
 }
 
+// Both are added to what is on file, never in its place: the service reads it in the call that writes
 const savePets = (services: CarolServices, clientId: string, pets: string) =>
-  saved(() => services.updateLead(clientId, { tem_pets: 'true', pets_detalhes: pets }), 'pet info')
+  saved(() => services.appendPetDetails(clientId, pets), 'pet info')
 
-// Added to the notes on file, never in their place: the service reads them in the call that writes
 const saveAllergy = (services: CarolServices, clientId: string, allergy: string) =>
   saved(() => services.appendLeadNote(clientId, `Allergy: ${allergy}`), 'allergy info')
 

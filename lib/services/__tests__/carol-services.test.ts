@@ -707,6 +707,30 @@ describe('appendLeadNote', () => {
   })
 })
 
+describe('appendPetDetails', () => {
+  // What is on file may be an instruction the team reads before a visit: a new line never replaces it
+  it('keeps the pet details on file and adds what the customer wrote after them', async () => {
+    const { updates } = db({ client: { ...CLIENT, pets_detalhes: '2 large dogs, keep the back gate closed' } })
+    expect(await new CarolServices().appendPetDetails('c1', 'I also got a cat')).toEqual({
+      status: 'updated', client_id: 'c1', updated_fields: ['tem_pets', 'pets_detalhes'],
+    })
+    expect(updates()).toHaveLength(1)
+    expect(updates()[0].payload).toEqual({ tem_pets: true, pets_detalhes: '2 large dogs, keep the back gate closed\nI also got a cat' })
+  })
+
+  it('nothing on file: what the customer wrote alone', async () => {
+    const { updates } = db({ client: { ...CLIENT, pets_detalhes: null } })
+    await new CarolServices().appendPetDetails('c1', 'one cat')
+    expect(updates()[0].payload).toEqual({ tem_pets: true, pets_detalhes: 'one cat' })
+  })
+
+  it('no client has that id: not_found, nothing written', async () => {
+    const { updates } = db()
+    expect((await new CarolServices().appendPetDetails('ghost', 'one cat')).status).toBe('not_found')
+    expect(updates()).toHaveLength(0)
+  })
+})
+
 describe('getAvailableSlots', () => {
   const RPC_ERROR = { data: null, error: { code: 'PGRST202', message: 'Could not find the function' } }
 
