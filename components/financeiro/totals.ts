@@ -23,13 +23,13 @@ export function sumRevenue(rows: Row[]) {
     }
 }
 
-/** Expense cards: every row counts in the total; pending is whatever is not paid. */
+/**
+ * Expenses, one rule for every screen (Resumo, Despesas, Relatórios): a cost counts when it is paid.
+ * `total` is that number; `pending` (whatever is not paid) is shown apart and is not in it.
+ */
 export function sumExpenses(rows: Row[]) {
-    return {
-        total: sumValor(rows),
-        paid: sumValor(rows.filter(r => r.status === 'pago')),
-        pending: sumValor(rows.filter(r => r.status !== 'pago')),
-    }
+    const paid = sumValor(rows.filter(r => r.status === 'pago'))
+    return { total: paid, paid, pending: sumValor(rows.filter(r => r.status !== 'pago')) }
 }
 
 /** One item per category, biggest first. */
@@ -42,10 +42,10 @@ export function sumByCategory(rows: Row[]): { name: string; value: number }[] {
     return Array.from(groups, ([name, group]) => ({ name, value: sumValor(group) })).sort((a, b) => b.value - a.value)
 }
 
-/** Report totals: revenue is paid `receita` (the rule of `fetchRevenueTotal`), expenses are every `custo`. */
+/** Totals of a period: revenue is paid `receita` (the rule of `fetchRevenueTotal`), expenses are `sumExpenses` of the `custo` rows. */
 export function reportTotals(rows: Row[]) {
     const revenue = sumValor(rows.filter(r => r.tipo === 'receita' && r.status === 'pago'))
-    const expenses = sumValor(rows.filter(r => r.tipo === 'custo'))
+    const expenses = sumExpenses(rows.filter(r => r.tipo === 'custo')).total
     const profit = Math.round((revenue - expenses) * 100) / 100
     return { revenue, expenses, profit, margin: revenue > 0 ? (profit / revenue) * 100 : 0 }
 }

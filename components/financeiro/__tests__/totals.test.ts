@@ -19,9 +19,23 @@ describe('finance totals', () => {
         expect(sumRevenue([{ valor: 300, status: 'reembolsado' }])).toEqual({ total: 0, paid: 0, pending: 0, average: 0 })
     })
 
-    it('expenses: total of every row, pending is what is not paid', () => {
-        expect(sumExpenses([{ valor: 10.1, status: 'pago' }, { valor: 20.2, status: 'pendente' }]))
-            .toEqual({ total: 30.3, paid: 10.1, pending: 20.2 })
+    it('expenses: the total is the paid rows; pending is apart', () => {
+        expect(sumExpenses([{ valor: 10.1, status: 'pago' }, { valor: 20.2, status: 'pago' }, { valor: 5, status: 'pendente' }]))
+            .toEqual({ total: 30.3, paid: 30.3, pending: 5 })
+    })
+
+    it('one rule on every screen: Resumo and Despesas (sumExpenses) and Relatórios (reportTotals, monthlyTotals) give the same expenses', () => {
+        // today 2026-12-08: a paid $500 expense dated the 15th, and a cost not paid yet
+        const month = [
+            { valor: 500, tipo: 'custo', status: 'pago', data: '2026-12-15' },
+            { valor: 80, tipo: 'custo', status: 'pendente', data: '2026-12-03' },
+            { valor: 900, tipo: 'receita', status: 'pago', data: '2026-12-20' },
+        ]
+        const costs = month.filter(r => r.tipo === 'custo')
+        expect(sumExpenses(costs).total).toBe(500)
+        expect(reportTotals(month).expenses).toBe(500)
+        expect(reportTotals(month).profit).toBe(400)
+        expect(monthlyTotals(month, ['2026-12'])[0].expenses).toBe(500)
     })
 
     it('groups by category, biggest first', () => {
@@ -39,6 +53,7 @@ describe('finance totals', () => {
             { valor: 500, tipo: 'receita', status: 'pendente', data: '2026-12-01' },
             { valor: 200, tipo: 'receita', status: 'pago', data: '2026-12-08' },
             { valor: 250, tipo: 'custo', status: 'pago', data: '2026-12-02' },
+            { valor: 70, tipo: 'custo', status: 'pendente', data: '2026-12-03' },
         ]
         expect(reportTotals(rows)).toEqual({ revenue: 1200, expenses: 250, profit: 950, margin: (950 / 1200) * 100 })
         expect(reportTotals([]).margin).toBe(0)

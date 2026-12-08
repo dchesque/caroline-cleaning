@@ -119,7 +119,7 @@ export default function DespesasPage() {
 
     const processStats = (data: Transaction[]) => {
         const { total, paid, pending } = sumExpenses(data)
-        const chart = sumByCategory(data)
+        const chart = sumByCategory(data.filter(t => t.status === 'pago')) // the chart splits the total, so the same rows
         setChartData(chart)
 
         setStats({

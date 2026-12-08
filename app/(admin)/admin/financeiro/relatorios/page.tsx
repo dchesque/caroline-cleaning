@@ -34,7 +34,7 @@ import {
     PieChart,
     Pie
 } from 'recharts'
-import { formatCurrency, todayNY } from '@/lib/utils'
+import { formatCurrency } from '@/lib/utils'
 import { getDateRange, type Period } from '@/lib/date-range'
 import { exportToExcel } from '@/lib/export-utils'
 import { format, eachMonthOfInterval, parseISO } from 'date-fns'
@@ -64,14 +64,12 @@ export default function RelatoriosPage() {
 
     const [loading, setLoading] = useState(true)
     const [period, setPeriod] = useState('this_year')
-    // The rows of the selected period, up to today: cards, charts and CSV all read this one list.
+    // The rows of the whole selected period (the same days Resumo, Receitas and Despesas read): cards, charts and CSV all read this one list.
     const [filteredTransactions, setTransactions] = useState<FinanceTransaction[]>([])
     const supabase = createClient()
 
-    // `data` is a DATE column: the range is YYYY-MM-DD strings. Future-dated rows stay out.
-    const { start, end: periodEnd } = getDateRange(PERIOD_MAP[period] ?? 'year')
-    const today = todayNY()
-    const end = periodEnd < today ? periodEnd : today
+    // `data` is a DATE column: the range is YYYY-MM-DD strings.
+    const { start, end } = getDateRange(PERIOD_MAP[period] ?? 'year')
 
     useEffect(() => {
         let cancelled = false
@@ -109,7 +107,7 @@ export default function RelatoriosPage() {
     }, [filteredTransactions, currentLocale, start, end])
 
     const categoryData = useMemo(
-        () => sumByCategory(filteredTransactions.filter(t => t.tipo === 'custo')),
+        () => sumByCategory(filteredTransactions.filter(t => t.tipo === 'custo' && t.status === 'pago')), // the rows of the expenses card
         [filteredTransactions],
     )
 

@@ -2,7 +2,7 @@ import { createClient } from '@/lib/supabase/server'
 import { getDateRange, fetchRevenueTotal } from '@/lib/date-range'
 import { FinanceiroContent } from '@/components/financeiro/financeiro-content'
 import { fetchAll } from '@/lib/supabase/fetch-all'
-import { sumValor } from '@/components/financeiro/totals'
+import { sumValor, sumExpenses } from '@/components/financeiro/totals'
 
 export default async function FinanceiroPage() {
     const supabase = await createClient()
@@ -18,13 +18,12 @@ export default async function FinanceiroPage() {
 
     // Paged (one request stops at 1,000 rows); a failed read throws, like the revenue above, instead of showing $0.
     const [currentExpenses, pending] = await Promise.all([
-        // Current month expenses
-        fetchAll<{ valor: number }>((from, to) =>
+        // Current month costs; sumExpenses decides which ones count, the same as Despesas and Relatórios
+        fetchAll<{ valor: number; status: string }>((from, to) =>
             supabase
                 .from('financeiro')
-                .select('valor')
+                .select('valor, status')
                 .eq('tipo', 'custo')
-                .eq('status', 'pago')
                 .gte('data', current.start)
                 .lte('data', current.end)
                 .order('id')
@@ -44,7 +43,7 @@ export default async function FinanceiroPage() {
 
     const totalCurrentRevenue = cur.total
     const totalLastRevenue = prev.total
-    const totalExpenses = sumValor(currentExpenses)
+    const totalExpenses = sumExpenses(currentExpenses).total
     const totalPending = sumValor(pending)
     const profit = sumValor([{ valor: totalCurrentRevenue }, { valor: -totalExpenses }])
 
