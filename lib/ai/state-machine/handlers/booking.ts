@@ -11,6 +11,7 @@ import { askAgain, readDate, readYesNo } from './ask-again'
 import { fireServerConversion } from '@/lib/tracking/server'
 import { todayNY } from '@/lib/utils'
 import { logger } from '@/lib/logger'
+import { notifyAdmins } from '@/lib/services/evolutionService'
 
 /** Service type from the customer's words: the parser first, then the model (checked against the closed list). */
 async function readServiceType(message: string, llm: CarolLLM) {
@@ -480,14 +481,11 @@ export const handleConfirmSummary: StateHandler = async (message, context, servi
   // written the visit. Cancel it, or a later booking here would be skipped as "already booked".
   // Only such an id gets here: every way into a new summary clears booking_id first.
   if (context.booking_id) {
-    let cancelled = false
     try {
-      cancelled = (await services.cancelAppointment(context.booking_id, visit.client_id, 'Declined at the summary')).status === 'cancelled'
+      // not_found is as good as cancelled: that visit is already cancelled or past, nothing is left to cancel
+      await services.cancelAppointment(context.booking_id, visit.client_id, 'Declined at the summary')
     } catch {
-      // answered below
-    }
-    // Still booked: do not say "I won't book it", and keep booking_id so the next "no" tries again
-    if (!cancelled) {
+      // Still booked: do not say "I won't book it", and keep booking_id so the next "no" tries again
       return { nextState: 'CONFIRM_SUMMARY', response: await llm.generate('cancel_error', {}) }
     }
     cleared.booking_id = null
@@ -497,6 +495,17 @@ export const handleConfirmSummary: StateHandler = async (message, context, servi
   if (intent === 'correction') {
     // A date or time inside the correction is not applied in the same turn: clear and ask
     return { nextState: 'ASK_DATE', response: await llm.generate('booking_correction', {}), contextUpdates: cleared }
+  }
+
+  // "no" to the new time of a reschedule: the move is over. Say the old visit stays, and forget it here, so that
+  // whatever the customer asks next ("yes, Friday") is not booked as if the old visit had been dealt with.
+  if (context.reschedule_from_id) {
+    const old = (context.appointments ?? []).find(a => a.id === context.reschedule_from_id)
+    return {
+      nextState: 'DETECT_INTENT',
+      response: await llm.generate('reschedule_aborted', { date: old?.date, time: old?.time }),
+      contextUpdates: { ...cleared, reschedule_from_id: null },
+    }
   }
 
   return { nextState: 'DETECT_INTENT', response: await llm.generate('booking_cancelled_by_user', {}), contextUpdates: cleared }
@@ -636,6 +645,8 @@ export const handleCreateBooking: StateHandler = async (message, context, servic
       logger.error('[reschedule] new visit booked, old visit not cancelled', {
         appointmentId: result.appointment_id, rescheduleFromId: oldId, status,
       })
+      // The reply promises the team: tell them, with the two ids only. Never awaited, never throws.
+      void notifyAdmins('rescheduleOldVisitKept', { new_id: result.appointment_id, old_id: oldId })
       moved = await llm.generate('reschedule_old_kept', { date: visit.date, time: visit.time })
     }
   }

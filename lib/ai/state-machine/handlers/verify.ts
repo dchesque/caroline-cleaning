@@ -124,6 +124,8 @@ export const handleVerifyPhone: StateHandler = async (message, context, services
     is_returning: true,
     canal_preferencia: (result.customer.preferred_channel as 'sms' | 'whatsapp') ?? null,
     pets_info: result.customer.pets_details ?? null,
+    // The account is read anew: a reschedule left unfinished before this does not go on into what comes next
+    reschedule_from_id: null,
   }
 
   // A customer who has never completed a service → first visit flow

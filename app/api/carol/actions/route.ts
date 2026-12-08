@@ -70,11 +70,11 @@ export async function POST(request: NextRequest) {
 
             case 'cancel_appointment': {
                 // The visit is cancelled only as a visit of this client: the id alone is never enough
-                const { appointment_id, cliente_id, reason } = params
-                if (typeof appointment_id !== 'string' || !appointment_id || typeof cliente_id !== 'string' || !cliente_id) {
-                    return NextResponse.json({ error: 'appointment_id and cliente_id are required' }, { status: 400 })
+                const { appointment_id, client_id, reason } = params
+                if (typeof appointment_id !== 'string' || !appointment_id || typeof client_id !== 'string' || !client_id) {
+                    return NextResponse.json({ error: 'appointment_id and client_id are required' }, { status: 400 })
                 }
-                result = await actionCancelAppointment(services, appointment_id, cliente_id, typeof reason === 'string' ? reason : '')
+                result = await actionCancelAppointment(services, appointment_id, client_id, typeof reason === 'string' ? reason : '')
                 break
             }
 
@@ -99,9 +99,10 @@ export async function POST(request: NextRequest) {
             created_at: new Date().toISOString()
         })
 
-        // No upcoming visit with that id belongs to that client: never answered as a success
-        if (action === 'cancel_appointment' && result?.status === 'not_found') {
-            return NextResponse.json({ success: false, action, result }, { status: 404 })
+        // A cancel is a success only when the visit was cancelled. not_found: no upcoming visit with that id
+        // belongs to that client. Anything else: the cancel failed.
+        if (action === 'cancel_appointment' && result?.status !== 'cancelled') {
+            return NextResponse.json({ success: false, action, result }, { status: result?.status === 'not_found' ? 404 : 500 })
         }
 
         return NextResponse.json({

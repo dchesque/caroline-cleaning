@@ -374,12 +374,17 @@ describe('booking handlers: guards', () => {
       expect(r.contextUpdates).toMatchObject({ booking_id: null, booking_confirmed: false, selected_date: null, selected_time: null })
     })
 
-    it.each([
-      ['the service finds no such visit of this client', () => Promise.resolve({ status: 'not_found' })],
-      ['the service throws', () => Promise.reject(new Error('network'))],
-    ])('the cancel fails (%s): Carol says so and keeps the visit in the context', async (_how, outcome) => {
+    it('that visit is already gone (not_found): nothing is left to cancel, so it is forgotten and "no" is not stuck on an error', async () => {
       const services = buildMockServices()
-      ;(services.cancelAppointment as jest.Mock).mockImplementation(outcome)
+      services.cancelAppointment.mockResolvedValue({ status: 'not_found' })
+      const r = await handleConfirmSummary('no', booked({ booking_id: 'old-1', booking_confirmed: true }), services, buildMockLlm())
+      expect(r).toMatchObject({ nextState: 'DETECT_INTENT', response: REPLIES.booking_cancelled_by_user({}) })
+      expect(r.contextUpdates).toMatchObject({ booking_id: null, booking_confirmed: false, selected_date: null, selected_time: null })
+    })
+
+    it('the cancel fails (the service throws): Carol says so and keeps the visit in the context', async () => {
+      const services = buildMockServices()
+      services.cancelAppointment.mockRejectedValue(new Error('network'))
       const r = await handleConfirmSummary('no', booked({ booking_id: 'old-1' }), services, buildMockLlm())
       expect(r).toMatchObject({ nextState: 'CONFIRM_SUMMARY', response: REPLIES.cancel_error({}) })
       expect(r.response).not.toBe(REPLIES.booking_cancelled_by_user({}))

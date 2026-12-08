@@ -111,6 +111,12 @@ Which one? (reply with the number)`)
       'Done — I moved your visit from Monday, December 14 at 2:00 PM to Wednesday, December 16 at 10:00 AM.')
   })
 
+  it('reschedule_aborted says the visit stays, and which one when it is known', () => {
+    expect(REPLIES.reschedule_aborted({ date: '2026-12-14', time: '14:00' })).toBe(
+      "Okay, I've kept your visit on Monday, December 14 at 2:00 PM as it is. Is there anything else I can help with?")
+    expect(REPLIES.reschedule_aborted({})).toBe("Okay, I've kept your visit as it is. Is there anything else I can help with?")
+  })
+
   it('reschedule_old_kept says the new visit is booked and never that the old one is gone', () => {
     const text = REPLIES.reschedule_old_kept({ date: '2026-12-16', time: '10:00' })
     expect(text).toContain('booked for Wednesday, December 16 at 10:00 AM')

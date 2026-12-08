@@ -28,16 +28,16 @@ describe('POST /api/carol/actions: cancel_appointment', () => {
   })
 
   it.each([
-    ['no cliente_id', { appointment_id: 'a1' }],
-    ['an empty cliente_id', { appointment_id: 'a1', cliente_id: '' }],
-    ['no appointment_id', { cliente_id: 'c1' }],
+    ['no client_id', { appointment_id: 'a1' }],
+    ['an empty client_id', { appointment_id: 'a1', client_id: '' }],
+    ['no appointment_id', { client_id: 'c1' }],
   ])('%s: 400, nothing is cancelled', async (_what, params) => {
     expect((await cancel(params)).status).toBe(400)
     expect(cancelAppointment).not.toHaveBeenCalled()
   })
 
   it('cancels as that client only', async () => {
-    const res = await cancel({ appointment_id: 'a1', cliente_id: 'c1', reason: 'Customer called' })
+    const res = await cancel({ appointment_id: 'a1', client_id: 'c1', reason: 'Customer called' })
     expect(res.status).toBe(200)
     expect(cancelAppointment).toHaveBeenCalledWith('a1', 'c1', 'Customer called')
     expect(await res.json()).toMatchObject({ success: true, result: { status: 'cancelled' } })
@@ -45,8 +45,15 @@ describe('POST /api/carol/actions: cancel_appointment', () => {
 
   it('a visit that is not of that client is answered as not found, never as success', async () => {
     cancelAppointment.mockResolvedValue({ status: 'not_found' })
-    const res = await cancel({ appointment_id: 'a1', cliente_id: 'c2' })
+    const res = await cancel({ appointment_id: 'a1', client_id: 'c2' })
     expect(res.status).toBe(404)
     expect(await res.json()).toMatchObject({ success: false, result: { status: 'not_found' } })
+  })
+
+  it('a cancel that fails is answered as a failure, never as success', async () => {
+    cancelAppointment.mockRejectedValue(new Error('cancelAppointment failed'))
+    const res = await cancel({ appointment_id: 'a1', client_id: 'c1' })
+    expect(res.status).toBe(500)
+    expect(await res.json()).toMatchObject({ success: false, result: { status: 'error' } })
   })
 })

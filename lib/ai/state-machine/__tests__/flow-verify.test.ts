@@ -101,6 +101,14 @@ describe('an existing account opens only with the texted code', () => {
     expect(services.findCustomerByPhone).toHaveBeenCalledTimes(2) // the lookup, then the read once the code is right
   })
 
+  it.each([true, false])('opening the account forgets a reschedule left unfinished (completed services: %s)', async completed => {
+    const { services, say, context } = parked('VERIFY_PHONE', { reschedule_from_id: 'appt-9' })
+    services.findCustomerByPhone.mockResolvedValue(found(completed))
+
+    await say(SMS_CODE)
+    expect(context()).toMatchObject({ phone_verified: true, cliente_id: 'client-001', reschedule_from_id: null })
+  })
+
   it.each(['123 456', '123-456', 'my code is 123456', '123456.'])('the code typed as "%s" is accepted', async typed => {
     const { say, context } = setup()
     await toCodeStep(say)

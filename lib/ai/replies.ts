@@ -197,8 +197,9 @@ export const REPLIES = {
     'Sorry, I could not cancel that visit. Could you try again?',
   cancel_aborted: (_: NoData) =>
     "Okay, I've kept your visit as it is. Is there anything else I can help with?",
-  reschedule_aborted: (_: NoData) =>
-    "Okay, I've kept your visit as it is. Is there anything else I can help with?",
+  // The visit is named when it is at hand (a "no" to the new time, several turns after the visit was chosen)
+  reschedule_aborted: (d: Partial<Visit>) =>
+    `Okay, I've kept your visit${d.date && d.time ? ` on ${formatDateLong(d.date)} at ${formatTime12(d.time)}` : ''} as it is. Is there anything else I can help with?`,
   // The old visit is cancelled only when the new one is booked, so it must not be called cancelled here.
   reschedule_pick_date: (_: NoData) => 'Sure, what new date would you like?',
   reschedule_done: (d: Visit & { old_date: string; old_time: string }) =>

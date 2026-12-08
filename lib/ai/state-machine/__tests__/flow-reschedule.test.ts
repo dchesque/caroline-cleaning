@@ -7,12 +7,14 @@
 
 import { REPLIES } from '@/lib/ai/replies'
 import { logger } from '@/lib/logger'
+import { notifyAdmins } from '@/lib/services/evolutionService'
 import { handleCreateBooking } from '../handlers/booking'
 import { buildMockLlm, buildMockServices, makeContext, startConversation } from './helpers'
 import type { SessionContext } from '../types'
 
 jest.mock('@/lib/utils', () => ({ ...jest.requireActual('@/lib/utils'), todayNY: () => '2026-12-07' })) // a Monday
 jest.mock('@/lib/logger', () => ({ logger: { debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn() } }))
+jest.mock('@/lib/services/evolutionService', () => ({ notifyAdmins: jest.fn(async () => undefined) }))
 jest.mock('@/lib/tracking/server', () => ({
   fireServerConversion: jest.fn((input: { eventName: string; userData?: unknown; customData?: unknown }) => ({
     eventId: 'evt-1', eventName: input.eventName, userData: input.userData, customData: input.customData,
@@ -61,7 +63,10 @@ async function toSummary(say: (message: string) => Promise<string>): Promise<str
   return say('10am')
 }
 
-beforeEach(() => (logger.error as jest.Mock).mockClear())
+beforeEach(() => {
+  ;(logger.error as jest.Mock).mockClear()
+  ;(notifyAdmins as jest.Mock).mockClear()
+})
 
 describe('returning customer reschedules a visit', () => {
   it('keeps the old visit until the new one exists', async () => {
@@ -90,6 +95,7 @@ describe('returning customer reschedules a visit', () => {
     expect(services.createAppointment.mock.invocationCallOrder[0]).toBeLessThan(services.cancelAppointment.mock.invocationCallOrder[0])
     expect(context()).toMatchObject({ state: 'COLLECT_PREFERENCE', booking_id: 'appt-new', reschedule_from_id: null })
     expect(logger.error).not.toHaveBeenCalled()
+    expect(notifyAdmins).not.toHaveBeenCalled()
 
     expect(await say('sms')).toBe(REPLIES.done_booking({ name: 'Jane Doe', ...NEW_VISIT }))
     expect(services.cancelAppointment).toHaveBeenCalledTimes(1)
@@ -100,9 +106,20 @@ describe('returning customer reschedules a visit', () => {
     const { services, say, context } = setup()
     await toSummary(say)
 
-    expect(await say('no')).toBe(REPLIES.booking_cancelled_by_user({}))
-    expect(context().state).toBe('DETECT_INTENT')
+    // She says the visit stays, and which one: "I won't book it" alone says nothing about the old visit
+    expect(await say('no')).toBe("Okay, I've kept your visit on Monday, December 14 at 2:00 PM as it is. Is there anything else I can help with?")
+    // The move is over here: whatever the customer asks next is not taken for it
+    expect(context()).toMatchObject({ state: 'DETECT_INTENT', reschedule_from_id: null, selected_date: null, selected_time: null })
     expect(services.createAppointment).not.toHaveBeenCalled()
+    expect(services.cancelAppointment).not.toHaveBeenCalled()
+  })
+
+  it('a correction at the summary is still the same move: the old visit stays remembered', async () => {
+    const { services, say, context } = setup()
+    await toSummary(say)
+
+    expect(await say('change the date')).toBe(REPLIES.booking_correction({}))
+    expect(context()).toMatchObject({ state: 'ASK_DATE', reschedule_from_id: 'appt-1' })
     expect(services.cancelAppointment).not.toHaveBeenCalled()
   })
 
@@ -195,6 +212,9 @@ describe('returning customer reschedules a visit', () => {
     // One line, with the two ids and the status only
     expect(logger.error).toHaveBeenCalledTimes(1)
     expect((logger.error as jest.Mock).mock.calls[0][1]).toEqual({ appointmentId: 'appt-new', rescheduleFromId: 'appt-1', status })
+    // "our team will take care of that": the team is told, with the two ids and nothing else
+    expect(notifyAdmins).toHaveBeenCalledTimes(1)
+    expect(notifyAdmins).toHaveBeenCalledWith('rescheduleOldVisitKept', { new_id: 'appt-new', old_id: 'appt-1' })
   })
 
   it('ignores an appointment id that is not in the session list', async () => {
@@ -221,6 +241,7 @@ describe('CREATE_BOOKING on a reschedule: guards', () => {
     expect(services.cancelAppointment).not.toHaveBeenCalled()
     expect(r.response).toBe(`${REPLIES.reschedule_old_kept(NEW_VISIT)}\n\n${REPLIES.ask_preference({})}`)
     expect(r.contextUpdates).toMatchObject({ booking_id: 'appt-new', reschedule_from_id: null })
+    expect(notifyAdmins).toHaveBeenCalledWith('rescheduleOldVisitKept', { new_id: 'appt-new', old_id: 'not-mine' })
   })
 
   it('the "new" visit is the old one itself (same day and time asked again): it is not cancelled', async () => {
