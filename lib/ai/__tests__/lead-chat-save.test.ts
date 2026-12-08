@@ -13,6 +13,7 @@ const mockDb = {
   lookupError: null as { message: string } | null,
   zipError: null as { message: string } | null,
   updateError: null as { message: string } | null,
+  insertError: null as { message: string } | null,
   lookups: [] as unknown[],
   lookupShape: [] as unknown[],
   inserts: [] as Array<Record<string, unknown>>,
@@ -53,6 +54,8 @@ jest.mock('@/lib/supabase/server', () => ({
       insert: (row: Record<string, unknown>) => ({
         select: () => ({
           single: async () => {
+            // a failed insert stores nothing
+            if (mockDb.insertError) return { data: null, error: mockDb.insertError }
             mockDb.inserts.push(row)
             return { data: { id: 'new-1' }, error: null }
           },
@@ -104,6 +107,7 @@ beforeEach(() => {
   mockDb.lookupError = null
   mockDb.zipError = null
   mockDb.updateError = null
+  mockDb.insertError = null
   mockDb.lookupShape = []
   mockDb.lookups = []
   mockDb.inserts = []
@@ -448,6 +452,37 @@ describe('lead writes per IP', () => {
     const result = await saveLeadForTest(complete({ phone: '7045550023', leadId: 'new-1' }), 's1', { clientIp: '203.0.113.11' })
     expect(result).toMatchObject({ id: 'new-1', isNew: true })
     expect(mockDb.updates).toHaveLength(1)
+  })
+
+  // Only a lead really created counts: a failed write must not use up the limit of the final save.
+  it('three failed early inserts leave the final save able to store the lead and alert once', async () => {
+    mockDb.insertError = { message: 'db down' }
+    for (let i = 0; i < 3; i++) {
+      const turn = await post('7045550031', '203.0.113.12')
+      expect(turn.context.leadId).toBeNull()
+    }
+    expect(mockDb.inserts).toHaveLength(0)
+    expect(notifyAdmins).not.toHaveBeenCalled()
+
+    mockDb.insertError = null
+    const result = await saveLeadForTest(complete({ phone: '7045550031' }), 's1', { clientIp: '203.0.113.12' })
+    expect(result).toMatchObject({ id: 'new-1', isNew: true })
+    expect(mockDb.inserts).toEqual([expect.objectContaining({ telefone: '7045550031', status: 'lead' })])
+    expect(notifyAdmins).toHaveBeenCalledTimes(1)
+  })
+
+  it('a failed early save keeps the row id the conversation already has', async () => {
+    mockDb.lookupError = { message: 'db down' }
+    mockDb.llm = [{ finish_reason: 'stop', message: { content: 'Got it. What is your ZIP code?' } }]
+    const turn = await processLeadMessage({
+      message: 'sorry, my number is 704-555-0033',
+      sessionId: 's1',
+      history: [],
+      context: { ...defaultLeadContext(), name: 'John Smith', phone: '7045550032', leadId: 'row-1' },
+      browserContext: { clientIp: '203.0.113.13' },
+    })
+    expect(turn.context.phone).toBe('7045550033')
+    expect(turn.context.leadId).toBe('row-1')
   })
 })
 

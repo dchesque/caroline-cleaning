@@ -16,7 +16,7 @@ import type { ToolCallRecord } from '@/lib/services/chat-logger'
 import { fireServerConversion, type ServerConversionResult } from '@/lib/tracking/server'
 import type { BrowserContext } from '@/lib/tracking/browser-context'
 import { getServiceAreaCities, formatCoverageForPrompt, type CoverageCities } from '@/lib/ai/coverage'
-import { checkRateLimit, type RateLimitConfig } from '@/lib/rate-limit'
+import { checkRateLimit, isRateLimited, type RateLimitConfig } from '@/lib/rate-limit'
 
 export type { LeadContext }
 export { defaultLeadContext }
@@ -518,14 +518,23 @@ const TECHNICAL_ERROR_MESSAGES = [
 // ─── Lead persistence ─────────────────────────────────────────────────────────
 
 // The context comes from the browser, so a single POST can add a lead row and message the owners.
-// New rows and alerts are capped at 3 per hour per IP, like RATE_LIMITS.booking.
+// New rows and alerts are capped at 3 per hour per IP, like RATE_LIMITS.booking. Completing the row
+// this conversation already created is not counted, and neither is a write that failed.
 const LEAD_WRITE_LIMIT: RateLimitConfig = { prefix: 'lead-write', limit: 3, windowMs: 60 * 60_000 }
 
-/** An unknown IP is not limited: it would be one bucket for every visitor of the site. */
+/**
+ * Looks at the limit and counts nothing: a write that fails must not use it up (see countLeadWrite).
+ * An unknown IP is not limited: it would be one bucket for every visitor of the site.
+ */
 function leadWriteAllowed(ip?: string): boolean {
-  if (!ip || ip === 'unknown' || checkRateLimit(ip, LEAD_WRITE_LIMIT)) return true
+  if (!ip || ip === 'unknown' || !isRateLimited(ip, LEAD_WRITE_LIMIT)) return true
   logger.warn('[lead-chat] lead write limit reached for this IP, nothing saved')
   return false
+}
+
+/** Called once a lead is really on file and the admins are being told: a new row, or someone on file who wrote again. */
+function countLeadWrite(ip?: string): void {
+  if (ip && ip !== 'unknown') checkRateLimit(ip, LEAD_WRITE_LIMIT)
 }
 
 interface SaveLeadResult {
@@ -628,6 +637,7 @@ async function saveLead(context: LeadContext, sessionId: string, browserContext?
 
         // An incomplete row from an earlier visit becomes actionable now: same alert as the insert path.
         if (!announced) {
+          countLeadWrite(browserContext?.clientIp)
           void notifyAdmins('newLead', {
             name: context.name,
             phone: context.phone,
@@ -655,7 +665,10 @@ async function saveLead(context: LeadContext, sessionId: string, browserContext?
         return { id: existingId, isNew: announced, conversion }
       }
       // Someone the team already knows came back (lead, client or former client).
-      if (!announced) await announceReturning(supabase, { id: existingId, status: existingStatus }, context.name, phone)
+      if (!announced) {
+        countLeadWrite(browserContext?.clientIp)
+        await announceReturning(supabase, { id: existingId, status: existingStatus }, context.name, phone)
+      }
       logger.info('[lead-chat] phone already on file', { id: existingId, status: existingStatus })
       return { id: existingId, isNew: false }
     }
@@ -679,6 +692,7 @@ async function saveLead(context: LeadContext, sessionId: string, browserContext?
     }
 
     const leadId = (data as { id: string }).id
+    countLeadWrite(browserContext?.clientIp)
 
     // Fire-and-forget admin notification via Evolution API
     void notifyAdmins('newLead', {
@@ -741,6 +755,7 @@ async function saveIncompleteLead(
     if (!leadWriteAllowed(clientIp)) return null
 
     if (existing) {
+      countLeadWrite(clientIp)
       await announceReturning(supabase, existing as { id: string; status: string | null }, context.name, phone)
       return { id: existing.id as string }
     }
@@ -763,6 +778,7 @@ async function saveIncompleteLead(
       return null
     }
 
+    countLeadWrite(clientIp)
     void notifyAdmins('newLead', {
       name: context.name,
       phone: context.phone,
@@ -951,7 +967,9 @@ export async function processLeadMessage(req: LeadChatRequest): Promise<LeadChat
   // shortcut: a phone corrected later gets its own row and alert and the first row stays behind as
   // an incomplete lead; move the row by id if those show up in the leads list.
   if (updatedContext.phone && (extracted.phone || !updatedContext.leadId)) {
-    updatedContext.leadId = (await saveIncompleteLead(updatedContext, req.browserContext?.clientIp))?.id ?? null
+    // A save that failed keeps the id the conversation already has; the next turn tries again only without one.
+    const saved = await saveIncompleteLead(updatedContext, req.browserContext?.clientIp)
+    if (saved) updatedContext.leadId = saved.id
   }
 
   // The ZIP could not be checked (database error): ask to try again, count no rejection.
