@@ -67,7 +67,10 @@ describe('new customer books a visit', () => {
   it('the model conversation: nothing is written before the yes', async () => {
     const { services, llm, say, context } = setup()
 
-    expect(await say('hi')).toBe(REPLIES.ask_phone({}))
+    // The widget has already greeted and asked for the phone: no second introduction
+    const first = await say('hi')
+    expect(first).toBe(REPLIES.ask_phone_retry({}))
+    expect(first).not.toMatch(/Carol|Hi\b/)
     expect(await say('704-555-1234')).toBe('Just to confirm: your number is (704) 555-1234, correct?')
     expect(await say('yes')).toBe(REPLIES.ask_name({}))
     expect(services.findCustomerByPhone).toHaveBeenCalledWith('7045551234')

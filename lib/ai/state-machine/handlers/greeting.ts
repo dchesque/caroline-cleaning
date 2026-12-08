@@ -36,8 +36,8 @@ export const handleGreeting: StateHandler = async (message, context, services, l
     }
   }
 
-  // No phone found: ask for it
-  const response = await llm.generate('ask_phone', {})
+  // No phone found: ask for it. The widget has already greeted and asked once, so no second introduction.
+  const response = await llm.generate('ask_phone_retry', {})
 
   return {
     nextState: 'COLLECT_PHONE',

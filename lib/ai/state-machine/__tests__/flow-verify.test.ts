@@ -461,7 +461,7 @@ describe('an identity that is old or was never verified is dropped when the sess
       const { services, say, context } = session({ ...ACCOUNT_IN_SESSION, state, intent_flow: 'cancel', _last_activity: ago(1) })
 
       const reply = await say('yes, cancel my visit')
-      expect(reply).toBe(REPLIES.ask_phone({}))
+      expect(reply).toBe(REPLIES.ask_phone_retry({}))
       expect(reply).not.toMatch(ACCOUNT)
       restarted(context())
       expect(services.getClientHistory).not.toHaveBeenCalled()
@@ -470,7 +470,7 @@ describe('an identity that is old or was never verified is dropped when the sess
 
   it('a verified session idle for 25 hours restarts', async () => {
     const { services, say, context } = session({ ...ACCOUNT_IN_SESSION, state: 'DETECT_INTENT', phone_verified: true, _last_activity: ago(25) })
-    expect(await say('cancel my visit')).toBe(REPLIES.ask_phone({}))
+    expect(await say('cancel my visit')).toBe(REPLIES.ask_phone_retry({}))
     restarted(context())
     expect(services.getClientHistory).not.toHaveBeenCalled()
   })
@@ -488,14 +488,14 @@ describe('an identity that is old or was never verified is dropped when the sess
     expect(fresh.context().cliente_id).toBe('lead-1')
 
     const old = session({ ...lead, _last_activity: ago(25) })
-    expect(await old.say('cancel my visit')).toBe(REPLIES.ask_phone({}))
+    expect(await old.say('cancel my visit')).toBe(REPLIES.ask_phone_retry({}))
     restarted(old.context())
     expect(old.services.getClientHistory).not.toHaveBeenCalled()
   })
 
   it('a last-activity time that cannot be read counts as old', async () => {
     const { say, context } = session({ ...ACCOUNT_IN_SESSION, state: 'DETECT_INTENT', phone_verified: true, _last_activity: 'yesterday' })
-    expect(await say('cancel my visit')).toBe(REPLIES.ask_phone({}))
+    expect(await say('cancel my visit')).toBe(REPLIES.ask_phone_retry({}))
     restarted(context())
   })
 
@@ -503,7 +503,7 @@ describe('an identity that is old or was never verified is dropped when the sess
     const { services, say, context } = session({
       state: 'DETECT_INTENT', cliente_id: 'lead-1', cliente_nome: 'Mary Jones', cliente_telefone: '7045550000', _last_activity: undefined,
     })
-    expect(await say('cancel my visit')).toBe(REPLIES.ask_phone({}))
+    expect(await say('cancel my visit')).toBe(REPLIES.ask_phone_retry({}))
     restarted(context())
     expect(services.getClientHistory).not.toHaveBeenCalled()
   })

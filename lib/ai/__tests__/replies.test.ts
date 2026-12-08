@@ -132,7 +132,7 @@ Which one? (reply with the number)`)
 
 const VISIT = { date: '2026-12-14', time: '14:00' }
 const SAMPLE: { [K in ReplyKey]: Parameters<(typeof REPLIES)[K]>[0] } = {
-  ask_phone: {}, ask_phone_retry: {}, invalid_phone: {}, max_retries_phone: {},
+  ask_phone_retry: {}, invalid_phone: {}, max_retries_phone: {},
   confirm_phone: { phone: '7045551234' },
   ask_name: {}, greet_returning: { name: 'John Smith' }, ask_intent: { name: 'John Smith' }, no_client_id: {},
   verify_code_sent: {}, verify_code_resent: {}, verify_ask_code: {}, verify_wrong_code: {}, verify_expired: {},

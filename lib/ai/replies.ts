@@ -76,8 +76,6 @@ export const REPLIES = {
   // ── Phone and identity ──
   ask_phone_lookup: (_: NoData) => 'Could you share your phone number so I can pull up your account? 😊',
   ask_correct_phone: (_: NoData) => 'No problem! What is the correct phone number? 😊',
-  ask_phone: (_: NoData) =>
-    'Hi, I\'m Carol from Chesque Premium Cleaning! To get started, could you share your phone number with me?',
   ask_phone_retry: (_: NoData) =>
     "I'll need your phone number to help with that. Could you share it with me?",
   invalid_phone: (_: NoData) =>
