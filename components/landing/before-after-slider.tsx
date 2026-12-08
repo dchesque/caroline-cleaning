@@ -1,10 +1,13 @@
 'use client';
 import { useRef, useState, PointerEvent } from 'react';
 import { BeforeAfterCaption } from './before-after-caption';
+import { BeforeAfterImage } from './before-after-image';
 
-export function BeforeAfterSlider({ antes, depois, titulo, tipoServico, cidade }: {
+const SIZES = '(max-width: 768px) 100vw, 50vw';
+
+export function BeforeAfterSlider({ antes, depois, titulo, tipoServico, cidade, priority }: {
   antes: string; depois: string; titulo: string;
-  tipoServico?: string | null; cidade?: string | null;
+  tipoServico?: string | null; cidade?: string | null; priority?: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState(50);
@@ -37,19 +40,18 @@ export function BeforeAfterSlider({ antes, depois, titulo, tipoServico, cidade }
     <div
       ref={ref}
       data-slider
-      className="relative aspect-[4/3] w-full overflow-hidden rounded-xl bg-neutral-100 select-none touch-none"
+      className="relative aspect-[4/3] w-full overflow-hidden rounded-xl bg-neutral-100 select-none touch-pan-y"
       onPointerDown={onDown}
       onPointerMove={onMove}
       onPointerUp={onUp}
       onPointerCancel={onUp}
     >
-      <img src={depois} alt={`${titulo} — after`}
-           className="absolute inset-0 h-full w-full object-cover"
-           loading="lazy" decoding="async" draggable={false} />
-      <img src={antes} alt={`${titulo} — before`}
-           className="absolute inset-0 h-full w-full object-cover"
+      <BeforeAfterImage src={depois} alt={`${titulo} — after`} fill sizes={SIZES}
+           className="object-cover" priority={priority} draggable={false} />
+      <BeforeAfterImage src={antes} alt={`${titulo} — before`} fill sizes={SIZES}
+           className="object-cover"
            style={{ clipPath: `inset(0 ${100 - pos}% 0 0)` }}
-           loading="lazy" decoding="async" draggable={false} />
+           draggable={false} />
       <span className="absolute left-3 top-3 rounded-full bg-black/60 px-2 py-0.5 text-xs text-white backdrop-blur">Before</span>
       <span className="absolute right-3 top-3 rounded-full bg-black/60 px-2 py-0.5 text-xs text-white backdrop-blur">After</span>
       <div className="absolute inset-y-0 pointer-events-none" style={{ left: `${pos}%` }}>
