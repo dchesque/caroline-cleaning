@@ -566,6 +566,8 @@ async function saveLead(context: LeadContext, sessionId: string, browserContext?
     if (existing) {
       const existingId = (existing as { id: string; status: string | null }).id
       const existingStatus = (existing as { id: string; status: string | null }).status
+      // This conversation already put the row on file and told the admins (saveIncompleteLead): no second alert.
+      const announced = context.leadId === existingId
       if (existingStatus === 'lead_incomplete') {
         const { error: updateError } = await supabase
           .from('clientes')
@@ -582,20 +584,18 @@ async function saveLead(context: LeadContext, sessionId: string, browserContext?
         }
         logger.info('[lead-chat] upgraded lead_incomplete → lead', { id: existingId })
 
-        // Notify admins via Evolution API — the upgrade IS when the lead
-        // becomes actionable (full name + address arrived). Same payload as
-        // the insert path so admin operators see a consistent message.
-        void notifyAdmins('newLead', {
-          name: context.name,
-          phone: context.phone,
-          source: 'Lead Chat',
-        })
+        // An incomplete row from an earlier visit becomes actionable now: same alert as the insert path.
+        if (!announced) {
+          void notifyAdmins('newLead', {
+            name: context.name,
+            phone: context.phone,
+            source: 'Lead Chat',
+          })
+        }
 
         // The transition lead_incomplete → lead IS the conversion moment;
         // fire Lead CAPI here so it isn't lost (insert path below also fires).
-        // Note: isNew stays false — the row already existed, so downstream
-        // copy ("Welcome back") sees this as a returning user. Only the
-        // conversion + admin notification side-effects fire on this branch.
+        // isNew: the row of this conversation reads "all saved"; one from an earlier visit reads "welcome back".
         const conversion = fireServerConversion({
           eventName: 'Lead',
           userData: {
@@ -610,11 +610,11 @@ async function saveLead(context: LeadContext, sessionId: string, browserContext?
           },
           browserContext,
         })
-        return { id: existingId, isNew: false, conversion }
+        return { id: existingId, isNew: announced, conversion }
       }
       // Someone the team already knows came back (lead or former client): tell them. Active clients are not leads.
       const returningLead = existingStatus !== 'ativo'
-      if (returningLead) {
+      if (returningLead && !announced) {
         void notifyAdmins('newLead', {
           name: context.name,
           phone,
@@ -911,6 +911,14 @@ export async function processLeadMessage(req: LeadChatRequest): Promise<LeadChat
 
   Object.assign(updatedContext, extracted)
 
+  // The phone goes on file the turn it arrives, so a visitor who leaves after it is still a lead.
+  // Once per conversation: leadId marks it, and save_lead later completes that same row.
+  // shortcut: a phone corrected later gets its own row and alert and the first row stays behind as
+  // an incomplete lead; move the row by id if those show up in the leads list.
+  if (updatedContext.phone && (extracted.phone || !updatedContext.leadId)) {
+    updatedContext.leadId = (await saveIncompleteLead(updatedContext))?.id ?? null
+  }
+
   // The ZIP could not be checked (database error): ask to try again, count no rejection.
   if (zipCheckFailed) {
     return { message: pickRandom(TECHNICAL_ERROR_MESSAGES), context: updatedContext, timestamp, llmCalls, toolCalls }
@@ -988,33 +996,29 @@ export async function processLeadMessage(req: LeadChatRequest): Promise<LeadChat
   }
 
   // Fallback: the prompt below tells the model to promise a call (5+ attempts on one field, or 3
-  // off-topic messages). With a phone in hand, save what we have so the promise is kept.
+  // off-topic messages). The promise is kept when the phone is on file (saved above): close the lead.
   const maxAttempts = Math.max(
     updatedContext.attempts.name,
     updatedContext.attempts.zip,
     updatedContext.attempts.address,
   )
   let fallbackSaved = false
-  if ((maxAttempts >= 5 || updatedContext.offTopicCount >= 3) && updatedContext.phone && !updatedContext.leadSaved) {
-    const partial = await saveIncompleteLead(updatedContext)
-    if (partial) {
-      fallbackSaved = true
-      updatedContext.leadSaved = true
-      updatedContext.leadId = partial.id
-      toolCalls.push({
-        tool: 'save_lead',
-        args: {
-          name: updatedContext.name,
-          phone: updatedContext.phone,
-          zip: updatedContext.zip ?? '',
-          address: updatedContext.address ?? '',
-          incomplete: true,
-        },
-        result: { id: partial.id, isNew: true },
-        success: true,
-        duration_ms: 0,
-      })
-    }
+  if ((maxAttempts >= 5 || updatedContext.offTopicCount >= 3) && updatedContext.phone && updatedContext.leadId && !updatedContext.leadSaved) {
+    fallbackSaved = true
+    updatedContext.leadSaved = true
+    toolCalls.push({
+      tool: 'save_lead',
+      args: {
+        name: updatedContext.name,
+        phone: updatedContext.phone,
+        zip: updatedContext.zip ?? '',
+        address: updatedContext.address ?? '',
+        incomplete: true,
+      },
+      result: { id: updatedContext.leadId, isNew: true },
+      success: true,
+      duration_ms: 0,
+    })
   }
 
   const coverage = await getServiceAreaCities()

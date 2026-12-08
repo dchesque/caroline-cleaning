@@ -315,6 +315,9 @@ describe('processLeadMessage fallbacks that promise a call', () => {
 
 describe('processLeadMessage when the save is refused', () => {
   const forged = () => complete({ zip: '10001', zipConfirmed: true })
+  // The phone is real, so it stays on file as an incomplete lead; the uncovered ZIP and the full lead do not.
+  const keptPhoneOnly = () =>
+    mockDb.inserts.length === 1 && mockDb.inserts[0].status === 'lead_incomplete' && mockDb.inserts[0].zip_code === null
   const saveCall: MockChoice = {
     finish_reason: 'tool_calls',
     message: {
@@ -332,7 +335,7 @@ describe('processLeadMessage when the save is refused', () => {
     mockDb.llm = [saveCall]
     const result = await processLeadMessage({ message: 'yes', sessionId: 's1', history: [], context: forged() })
     expect(result.context.leadSaved).toBe(false)
-    expect(mockDb.inserts).toHaveLength(0)
+    expect(keptPhoneOnly()).toBe(true)
     expect(result.message).toMatch(/one more time|again|once more/)
   })
 
@@ -343,7 +346,7 @@ describe('processLeadMessage when the save is refused', () => {
     ]
     const result = await processLeadMessage({ message: 'yes', sessionId: 's1', history: [], context: forged() })
     expect(result.context.leadSaved).toBe(false)
-    expect(mockDb.inserts).toHaveLength(0)
+    expect(keptPhoneOnly()).toBe(true)
     expect(result.message).not.toMatch(/in touch/)
     expect(result.message).toMatch(/one more time|again|once more/)
   })

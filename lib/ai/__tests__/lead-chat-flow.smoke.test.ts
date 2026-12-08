@@ -68,6 +68,8 @@ jest.mock('@/lib/supabase/server', () => ({
         select: () => ({
           single: async () => {
             mockState.inserts.push({ table, row })
+            // the next phone lookup finds this row
+            mockState.existing = { id: 'lead-1', status: String(row.status) }
             return { data: { id: 'lead-1' }, error: null }
           },
         }),
@@ -149,9 +151,19 @@ describe('whole conversation', () => {
     await say('704555123', text('Hmm, could you share the full phone number?'))
     expect(context.phone).toBeNull()
 
-    // 5. A formatted phone is stored as 10 digits.
+    // 5. A formatted phone is stored as 10 digits, and is on file at once as an incomplete lead.
     await say('(704) 555-1234', text('Got it! What is your ZIP code?'))
     expect(context.phone).toBe('7045551234')
+    expect(context.leadId).toBe('lead-1')
+    expect(context.leadSaved).toBe(false)
+    expect(mockState.inserts).toHaveLength(1)
+    expect(mockState.inserts[0].row).toMatchObject({
+      nome: 'Maria Silva',
+      telefone: '7045551234',
+      status: 'lead_incomplete',
+      origem: 'lead_chat',
+    })
+    expect(notifyAdmins).toHaveBeenCalledTimes(1)
 
     // 6. An uncovered ZIP is refused by the code (no model call) and counted.
     const rejected = await say('10001')
@@ -165,10 +177,12 @@ describe('whole conversation', () => {
     expect(context.zip).toBe('29708')
     expect(context.zipConfirmed).toBe(true)
     expect(context.leadSaved).toBe(false)
-    expect(mockState.inserts).toHaveLength(0)
+    expect(mockState.inserts).toHaveLength(1)
+    expect(mockState.updates).toHaveLength(0)
 
     // 8. The address comes through the tool call. The model gets name casing, phone and ZIP wrong
-    //    on purpose: the saved row must carry the context's values.
+    //    on purpose: the saved row must carry the context's values. The save completes the row of
+    //    step 5: no second row, no second alert.
     const saved = await say(
       '12 Oak St, Fort Mill',
       saveCall({ name: 'MARIA SILVA', phone: '7045559999', zip: '28202', address: '12 Oak St, Fort Mill' }),
@@ -177,15 +191,13 @@ describe('whole conversation', () => {
     expect(context.leadSaved).toBe(true)
     expect(context.address).toBe('12 Oak St, Fort Mill')
     expect(mockState.inserts).toHaveLength(1)
-    expect(mockState.inserts[0].table).toBe('clientes')
-    expect(mockState.inserts[0].row).toMatchObject({
-      nome: 'Maria Silva',
-      telefone: '7045551234',
-      zip_code: '29708',
-      endereco_completo: '12 Oak St, Fort Mill',
-      status: 'lead',
-      origem: 'lead_chat',
+    expect(mockState.updates).toHaveLength(1)
+    expect(mockState.updates[0]).toMatchObject({
+      table: 'clientes',
+      id: 'lead-1',
+      patch: { nome: 'Maria Silva', zip_code: '29708', endereco_completo: '12 Oak St, Fort Mill', status: 'lead' },
     })
+    expect(saved.conversion).toMatchObject({ eventName: 'Lead' })
     expect(notifyAdmins).toHaveBeenCalledTimes(1)
 
     // 9. After the save, a question gets the closing question; nothing is saved again.
@@ -193,6 +205,7 @@ describe('whole conversation', () => {
     expect(closing.message).toMatch(/any other questions/)
     expect(context.askedClosingQuestion).toBe(true)
     expect(mockState.inserts).toHaveLength(1)
+    expect(mockState.updates).toHaveLength(1)
 
     // 10. "no" ends the chat.
     await say('no')
@@ -207,12 +220,30 @@ describe('single-turn flows', () => {
   const run = (message: string, context: LeadContext) =>
     processLeadMessage({ message, sessionId: 's1', history: [], context })
 
-  it('a second uncovered ZIP ends the chat without saving', async () => {
+  it('the phone is on file from the turn it arrives, once, when the visitor leaves after it', async () => {
+    mockState.llm = [text('Got it! What is your ZIP code?')]
+    const first = await run('(704) 555-1234', { ...defaultLeadContext(), name: 'Maria' })
+    expect(first.context.leadSaved).toBe(false)
+    expect(first.context.leadId).toBe('lead-1')
+    expect(mockState.inserts).toHaveLength(1)
+    expect(mockState.inserts[0].row).toMatchObject({ nome: 'Maria', telefone: '7045551234', status: 'lead_incomplete' })
+    expect(notifyAdmins).toHaveBeenCalledTimes(1)
+
+    // a later turn of the same conversation writes and alerts nothing more
+    mockState.llm = [text('No problem! What is your ZIP code?')]
+    await run('one sec', first.context)
+    expect(mockState.inserts).toHaveLength(1)
+    expect(mockState.updates).toHaveLength(0)
+    expect(notifyAdmins).toHaveBeenCalledTimes(1)
+  })
+
+  it('a second uncovered ZIP ends the chat with the phone already on file', async () => {
     const res = await run('10001', complete({ zip: null, zipConfirmed: false, address: null, zipRejectedCount: 1 }))
     expect(res.message).toMatch(/can't help right now/)
     expect(res.context.zipRejectedCount).toBe(2)
     expect(res.llmCalls).toHaveLength(0)
-    expect(mockState.inserts).toHaveLength(0)
+    expect(mockState.inserts).toHaveLength(1)
+    expect(mockState.inserts[0].row).toMatchObject({ telefone: '7045551234', status: 'lead_incomplete' })
   })
 
   it('forces save_lead when the model says goodbye without calling it', async () => {
@@ -225,7 +256,8 @@ describe('single-turn flows', () => {
     expect(res.context.leadSaved).toBe(true)
     expect(res.message).toMatch(/Perfect, John/)
     expect(mockState.inserts).toHaveLength(1)
-    expect(mockState.inserts[0].table).toBe('clientes')
+    expect(mockState.updates).toHaveLength(1)
+    expect(mockState.updates[0]).toMatchObject({ table: 'clientes', patch: { status: 'lead' } })
     expect(notifyAdmins).toHaveBeenCalledTimes(1)
   })
 
@@ -235,7 +267,7 @@ describe('single-turn flows', () => {
     const res = await run('yes', complete())
     expect(res.context.leadSaved).toBe(true)
     expect(res.context.leadId).toBe('old-id-42')
-    expect(res.message).toMatch(/Welcome back, John/)
+    expect(res.message).toMatch(/Perfect, John/)
     expect(mockState.inserts).toHaveLength(0)
     expect(mockState.updates).toHaveLength(1)
     expect(mockState.updates[0]).toMatchObject({
@@ -288,8 +320,8 @@ describe('single-turn flows', () => {
       ],
       context: complete({ name: 'Pricing' }),
     })
-    expect(mockState.inserts).toHaveLength(1)
-    expect(mockState.inserts[0].row).toMatchObject({ nome: 'Maria Silva' })
+    expect(mockState.updates).toHaveLength(1)
+    expect(mockState.updates[0].patch).toMatchObject({ nome: 'Maria Silva', status: 'lead' })
     expect(res.context.name).toBe('Maria Silva')
     expect(res.message).toMatch(/Perfect, Maria!/)
   })
