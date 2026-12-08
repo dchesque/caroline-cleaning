@@ -29,7 +29,7 @@ import {
 import { useAdminI18n } from '@/lib/admin-i18n/context'
 import { formatCurrencyInput } from '@/lib/formatters'
 import { HORARIOS } from '@/components/agenda/appointment-form/constants'
-import { readRecurrenceActivation, recurrenceChange, recurrenceFormFromRow, recurrenceInputError, type InactiveRecurrence, type RecurrenceActivation, type RecurrenceForm } from '@/lib/recurrence-form'
+import { readInactiveRecurrences, recurrenceActivation, recurrenceChange, recurrenceFormFromRow, recurrenceInputError, type RecurrenceForm, type RecurrenceWrite } from '@/lib/recurrence-form'
 import { runRecurrencesNow } from '@/lib/actions/recurrences'
 
 interface EditClientModalProps {
@@ -327,15 +327,13 @@ export function EditClientModal({ open, onOpenChange, clientId, onSuccess }: Edi
                 return
             }
 
-            // A new recurrence for a customer who had one before (switched to one-time earlier): the newest old row is
-            // turned back on instead of inserting (recurrenceActivation: the rule shared with the contract page and the Agenda form).
-            let inactive: InactiveRecurrence | null = null
-            let activation: RecurrenceActivation = 'insert'
+            // A new recurrence for a customer with no active one: a new row, or an old row turned back on when it still
+            // has live visits ahead (recurrenceActivation: the rule shared with the contract page and the Agenda form).
+            let activation: RecurrenceWrite | null = null
             if (change && !loadedRecurrence && formData.frequencia !== 'one_time') {
-                const reusable = await readRecurrenceActivation(supabase, clientId)
-                if (reusable.error) throw reusable.error
-                inactive = reusable.row
-                activation = reusable.plan
+                const read = await readInactiveRecurrences(supabase, clientId)
+                if (read.error) throw read.error
+                activation = recurrenceActivation(read.inactive, read.liveAhead, change)
             }
 
             const servicoPrincipal = formData.diasServicos[0]?.servico || 'regular'
@@ -374,17 +372,13 @@ export function EditClientModal({ open, onOpenChange, clientId, onSuccess }: Edi
 
             // 2. Recurrence
             if (change) {
-                // data_inicio belongs to a new row only: a row turned back on keeps its own. With no visit ahead its
-                // ultimo_agendamento is cleared, so the visits are generated from tomorrow.
-                const { data_inicio: _newRowOnly, ...columns } = change
-                const reactivate = activation === 'reuse_reset' ? { ...columns, ultimo_agendamento: null } : columns
                 // Switching to one-time turns off EVERY active row of the customer, not only the one loaded.
                 const { error: recurrenceError } = formData.frequencia === 'one_time'
                     ? await supabase.from('recorrencias').update(change).eq('cliente_id', clientId).eq('ativo', true)
                     : loadedRecurrence
                         ? await supabase.from('recorrencias').update(change).eq('id', loadedRecurrence.id)
-                        : inactive
-                            ? await supabase.from('recorrencias').update(reactivate).eq('id', inactive.id)
+                        : activation?.kind === 'reuse'
+                            ? await supabase.from('recorrencias').update(activation.columns).eq('id', activation.row.id)
                             : await supabase.from('recorrencias').insert([{ cliente_id: clientId, ...change }])
                 if (recurrenceError) {
                     // The customer is already saved: say so, refresh the page behind and keep the modal open to retry.
@@ -395,6 +389,8 @@ export function EditClientModal({ open, onOpenChange, clientId, onSuccess }: Edi
                 }
 
                 if (formData.frequencia !== 'one_time') {
+                    // An old row was turned back on: its visits stay, so the new day/time/price start after them.
+                    if (activation?.kind === 'reuse') toast.warning(clientsT.modal.recurrenceReused)
                     // The customer and recurrence are saved: a failure here only delays the visits to the nightly job.
                     // The call itself can reject (network drop, tab older than the last deploy): same warning, never "not saved".
                     const generated = await runRecurrencesNow().catch(() => ({ error: 'unreachable' }))
@@ -432,10 +428,10 @@ export function EditClientModal({ open, onOpenChange, clientId, onSuccess }: Edi
                 ) : loadFailed ? (
                     <div className="space-y-4 p-4">
                         <p role="alert" className="text-sm text-red-600">
-                            Não foi possível carregar os dados deste cliente. Nada pode ser salvo: feche e abra o cliente de novo.
+                            {clientsT.modal.loadFailed}
                         </p>
                         <div className="flex justify-end">
-                            <Button variant="outline" onClick={() => onOpenChange(false)}>Fechar</Button>
+                            <Button variant="outline" onClick={() => onOpenChange(false)}>{t('common').close}</Button>
                         </div>
                     </div>
                 ) : (

@@ -145,7 +145,12 @@ export async function generateRecurringAppointments(
   const to = iso(addDays(parseISO(today), HORIZON_DAYS))
 
   // shortcut: one request, so more than 1000 active recurrences would be cut short; page it like the read below if that day comes.
-  const { data: recurrences, error: recError } = await supabase.from('recorrencias').select('*').eq('ativo', true)
+  // An archived customer (clientes.deleted_at) gets no new visits, even with a recurrence left on or turned on again.
+  const { data: recurrences, error: recError } = await supabase
+    .from('recorrencias')
+    .select('*, clientes!inner(deleted_at)')
+    .eq('ativo', true)
+    .is('clientes.deleted_at', null)
   if (recError) {
     logger.error('[recurrences] could not read recurrences', { code: recError.code })
     return { created: 0, error: 'read_failed' }

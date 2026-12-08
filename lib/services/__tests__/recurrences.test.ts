@@ -148,7 +148,9 @@ function fakeSupabase(recs: Row[], visits: Row[] = [], pageSize = 1000) {
 
   const run = (table: string, q: Row) => {
     if (table === 'recorrencias' && q.op === 'select') {
-      return { data: recs.filter((r) => r.ativo === true), error: null }
+      // .is('clientes.deleted_at', null) on the inner join: rows of an archived customer do not come back
+      const live = (r: Row) => !(q.is?.[0] === 'clientes.deleted_at' && q.is[1] === null && r.clientes?.deleted_at)
+      return { data: recs.filter((r) => r.ativo === true && live(r)), error: null }
     }
     if (table === 'agendamentos' && q.op === 'select') {
       if (q.range[0] === 0) calls.scans++
@@ -185,6 +187,7 @@ function fakeSupabase(recs: Row[], visits: Row[] = [], pageSize = 1000) {
       not: () => chain,
       order: () => chain,
       eq: (col: string, val: unknown) => { q.eq = [col, val]; return chain },
+      is: (col: string, val: unknown) => { q.is = [col, val]; return chain },
       gte: (_c: string, v: string) => { q.lo = v; return chain },
       lte: (_c: string, v: string) => { q.hi = v; return chain },
       range: (a: number, b: number) => { q.range = [a, b]; return chain },
@@ -385,6 +388,15 @@ describe('generateRecurringAppointments', () => {
     expect(await generateRecurringAppointments(db.client, TODAY)).toEqual({ created: 6 })
     expect(db.calls.scans).toBe(1)
     expect(db.calls.inserts[0].map((r) => r.data)).toEqual(MONDAYS.slice(2))
+  })
+
+  it('creates nothing for an archived customer, even with an active recurrence', async () => {
+    const db = fakeSupabase([
+      rec({ clientes: { deleted_at: null } }),
+      rec({ id: 'rec-archived', cliente_id: 'cli-2', clientes: { deleted_at: '2026-12-01T15:00:00Z' } }),
+    ])
+    expect(await generateRecurringAppointments(db.client, TODAY)).toEqual({ created: 8 })
+    expect(db.calls.inserts[0].every((r) => r.recorrencia_id === 'rec-1')).toBe(true)
   })
 
   it('stops at data_fim and ignores an expired recurrence', async () => {
