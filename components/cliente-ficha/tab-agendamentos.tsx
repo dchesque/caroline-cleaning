@@ -453,7 +453,7 @@ export function TabAgendamentos({ clientId }: TabAgendamentosProps) {
                                     </TableRow>
                                 </TableHeader>
                                 <TableBody>
-                                    {history.slice(0, 10).map((app) => (
+                                    {history.map((app) => (
                                         <TableRow key={app.id}>
                                             <TableCell>{format(parseISO(app.data), "dd/MM/yyyy")}</TableCell>
                                             <TableCell>{TIPO_LABELS[app.tipo] || app.tipo}</TableCell>
