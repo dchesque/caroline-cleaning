@@ -656,6 +656,7 @@ export function ClientModal({ open, onOpenChange, onSuccess }: ClientModalProps)
 
                             <div className="space-y-2">
                                 <Label>{clientsT.modal.fields.addons}</Label>
+                                <p className="text-xs text-muted-foreground">{clientsT.modal.fields.addonsNote}</p>
                                 <div className="grid grid-cols-2 gap-2">
                                     {addonsDisponiveis.map(addon => (
                                         <div
@@ -664,7 +665,7 @@ export function ClientModal({ open, onOpenChange, onSuccess }: ClientModalProps)
                                             className={`p-2 border rounded cursor-pointer flex items-center gap-2 ${formData.addonsSelecionados.includes(addon.codigo) ? 'bg-[#FDF8F6] border-[#C48B7F]' : 'hover:bg-gray-50'}`}
                                         >
                                             <Checkbox checked={formData.addonsSelecionados.includes(addon.codigo)} />
-                                            <span className="text-sm">{addon.nome} (+${addon.preco})</span>
+                                            <span className="text-sm">{addon.nome}</span>
                                         </div>
                                     ))}
                                 </div>

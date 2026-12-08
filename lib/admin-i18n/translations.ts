@@ -437,6 +437,7 @@ export const translations = {
                     noDays: 'Nenhum dia configurado.',
                     addDay: 'Adicionar Dia',
                     addons: 'Add-ons',
+                    addonsNote: 'Só anotação: aparecem na ficha do cliente, mas NÃO entram no valor nem nas visitas geradas pela recorrência. Some o preço no valor base e marque o add-on em cada visita, pela Agenda.',
                     accessType: 'Tipo de Acesso',
                     accessTypes: {
                         clientHome: 'Cliente em casa',
@@ -1905,6 +1906,7 @@ export const translations = {
                     noDays: 'No days configured.',
                     addDay: 'Add Day',
                     addons: 'Add-ons',
+                    addonsNote: 'A note only: they show in the client record, but are NOT added to the price or to the visits the recurrence generates. Add their price to the base value and tick the add-on on each visit, in the Agenda.',
                     accessType: 'Access Type',
                     accessTypes: {
                         clientHome: 'Client at home',
