@@ -4,6 +4,7 @@ import { toast } from 'sonner'
 import { format } from 'date-fns'
 import { deriveOpenState } from './duration'
 import { endTime, formDuration, formValues, initialStartTime, overlapping, recurrenceRow, visitPayload } from './save-payload'
+import { cleanSearchTerm } from './client-search'
 import { phoneSearchTerm } from '@/lib/formatters'
 import { ServicoTipo, Addon, AddonSelecionado, AppointmentFormData, ClientOption } from '../types'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
@@ -191,26 +192,33 @@ export function useAppointmentForm({
 
     // Buscar clientes com debounce
     useEffect(() => {
-        if (clientSearch.length < 2) {
+        const term = cleanSearchTerm(clientSearch)
+        if (term.length < 2) {
             setClients([])
             return
         }
 
         const searchClients = async () => {
             setIsLoading(true)
-            const { data } = await supabase
+            const { data, error } = await supabase
                 .from('clientes')
                 .select('id, nome, telefone, endereco_completo')
                 .is('deleted_at', null)
-                .or(`nome.ilike.%${clientSearch}%,telefone.ilike.%${phoneSearchTerm(clientSearch)}%`)
+                .or(`nome.ilike.%${term}%,telefone.ilike.%${phoneSearchTerm(term)}%`)
                 .limit(5)
 
+            // a failed search must not look like "no such client": the admin would register the client again
+            if (error) {
+                console.error('Client search failed:', error.code)
+                toast.error(t('common').error)
+            }
             setClients(data || [])
             setIsLoading(false)
         }
 
         const debounce = setTimeout(searchClients, 300)
         return () => clearTimeout(debounce)
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- `t` is only the text of the error toast: a language switch must not search again
     }, [clientSearch, supabase])
 
     // The numbers of the summary card are the ones saved: both come from save-payload.ts
