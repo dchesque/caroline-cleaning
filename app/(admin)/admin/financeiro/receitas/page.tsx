@@ -11,7 +11,7 @@ import {
     TableHeader,
     TableRow,
 } from '@/components/ui/table'
-import { TransactionForm } from '@/components/financeiro/transaction-form'
+import { TransactionForm, notifyPaymentReceived } from '@/components/financeiro/transaction-form'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
 import { Badge } from '@/components/ui/badge'
 import { TrendingUp, DollarSign, Clock, Edit2, Plus, Search, Download, Filter, Loader2, MoreHorizontal, CheckCircle2, Trash2, Calendar as CalendarIcon } from 'lucide-react'
@@ -45,6 +45,7 @@ interface Transaction {
     categoria: string
     status: string
     forma_pagamento?: string
+    clientes?: { nome?: string | null } | null
 }
 
 const PERIOD_MAP: Record<string, Period> = {
@@ -91,7 +92,7 @@ export default function ReceitasPage() {
             const data = await fetchAll<Transaction>((from, to) => {
                 let query = supabase
                     .from('financeiro')
-                    .select('*')
+                    .select('*, clientes(nome)')
                     .eq('tipo', 'receita')
                     .gte('data', start)
                     .lte('data', end)
@@ -124,14 +125,26 @@ export default function ReceitasPage() {
         setStats({ totalPeriod: total, totalPaid: paid, totalPending: pending, average })
     }
 
-    const handleMarkAsPaid = async (id: string) => {
+    const handleMarkAsPaid = async (transaction: Transaction) => {
         try {
-            const { error } = await supabase
+            // Only a pending row becomes paid; `data` is empty when someone already changed it
+            const { data, error } = await supabase
                 .from('financeiro')
                 .update({ status: 'pago' })
-                .eq('id', id)
+                .eq('id', transaction.id)
+                .eq('status', 'pendente')
+                .select('id')
 
             if (error) throw error
+            if (data?.length) {
+                notifyPaymentReceived({
+                    name: transaction.clientes?.nome,
+                    amount: Number(transaction.valor),
+                    method: transaction.forma_pagamento,
+                    description: transaction.descricao,
+                    date: transaction.data,
+                })
+            }
             toast.success(revT.toast.operationSuccess)
             fetchTransactions()
         } catch (error) {
@@ -370,7 +383,7 @@ export default function ReceitasPage() {
                                                     </DropdownMenuTrigger>
                                                     <DropdownMenuContent align="end" className="w-[160px]">
                                                         {transaction.status === 'pendente' && (
-                                                            <DropdownMenuItem onClick={() => handleMarkAsPaid(transaction.id)}>
+                                                            <DropdownMenuItem onClick={() => handleMarkAsPaid(transaction)}>
                                                                 <CheckCircle2 className="w-4 h-4 mr-2 text-green-600" />
                                                                 {revT.table.markAsPaid}
                                                             </DropdownMenuItem>
