@@ -63,7 +63,7 @@ import {
     XCircle,
 } from 'lucide-react'
 import { toast } from 'sonner'
-import { format } from 'date-fns'
+import { format, parseISO } from 'date-fns'
 import { diffMembers } from './diff-members'
 
 interface Membro {
@@ -597,7 +597,7 @@ export default function EquipePage() {
                                             )}
                                             <div className="flex items-center gap-2">
                                                 <Calendar className="w-4 h-4" />
-                                                {teamT.card.since} {format(new Date(membro.data_admissao), 'MMM yyyy')}
+                                                {teamT.card.since} {membro.data_admissao ? format(parseISO(membro.data_admissao), 'MMM yyyy') : ''}
                                             </div>
                                         </div>
                                     </CardContent>
