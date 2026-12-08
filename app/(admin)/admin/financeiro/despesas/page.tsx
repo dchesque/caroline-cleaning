@@ -36,7 +36,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { getDateRange, type Period } from '@/lib/date-range'
 import { exportToExcel } from '@/lib/export-utils'
-import { sumExpenses, sumByCategory } from '@/components/financeiro/totals'
+import { sumExpenses, expensesByCategory } from '@/components/financeiro/totals'
 import { fetchAll } from '@/lib/supabase/fetch-all'
 import Link from 'next/link'
 
@@ -119,7 +119,7 @@ export default function DespesasPage() {
 
     const processStats = (data: Transaction[]) => {
         const { total, paid, pending } = sumExpenses(data)
-        const chart = sumByCategory(data.filter(t => t.status === 'pago')) // the chart splits the total, so the same rows
+        const chart = expensesByCategory(data) // splits the total, so the same rows
         setChartData(chart)
 
         setStats({

@@ -15,6 +15,7 @@ import { format, parseISO } from 'date-fns'
 import { toast } from 'sonner'
 import { todayNY } from '@/lib/utils'
 import { fetchAll } from '@/lib/supabase/fetch-all'
+import { monthlyTotals } from './totals'
 import { ptBR } from 'date-fns/locale'
 
 export function RevenueChart() {
@@ -40,14 +41,13 @@ export function RevenueChart() {
                         .lte('data', end)
                         .order('id')
                         .range(from, to))
-                const revenue = rows.filter(r => r.tipo === 'receita' && r.status === 'pago')
-                const expenses = rows.filter(r => r.tipo === 'custo')
-                const months = [-5, -4, -3, -2, -1, 0].map(offset => {
-                    const d = at(offset)
-                    const key = d.toISOString().slice(0, 7)
-                    const sum = (list: typeof rows) => list.filter(r => r.data.slice(0, 7) === key).reduce((acc, r) => acc + Number(r.valor), 0)
-                    return { month: format(parseISO(`${key}-01`), 'MMM', { locale: ptBR }), receita: sum(revenue), despesa: sum(expenses) }
-                })
+                // monthlyTotals carries the rule of the cards above (paid revenue, paid cost)
+                const keys = [-5, -4, -3, -2, -1, 0].map(offset => at(offset).toISOString().slice(0, 7))
+                const months = monthlyTotals(rows, keys).map(t => ({
+                    month: format(parseISO(`${t.month}-01`), 'MMM', { locale: ptBR }),
+                    receita: t.revenue,
+                    despesa: t.expenses,
+                }))
                 setData(months)
             } catch (e) {
                 const message = e instanceof Error ? e.message : String(e)

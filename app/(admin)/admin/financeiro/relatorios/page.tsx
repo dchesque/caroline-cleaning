@@ -40,7 +40,7 @@ import { exportToExcel } from '@/lib/export-utils'
 import { format, eachMonthOfInterval, parseISO } from 'date-fns'
 import { LoadError } from '@/components/analytics/load-error'
 import { fetchAll } from '@/lib/supabase/fetch-all'
-import { reportTotals, monthlyTotals, sumByCategory } from '@/components/financeiro/totals'
+import { reportTotals, monthlyTotals, expensesByCategory } from '@/components/financeiro/totals'
 import { ptBR, enUS } from 'date-fns/locale'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
 import type { FinanceTransaction } from '@/components/financeiro/types'
@@ -105,7 +105,7 @@ export default function RelatoriosPage() {
     }, [filteredTransactions, currentLocale, start, end])
 
     const categoryData = useMemo(
-        () => sumByCategory(filteredTransactions.filter(t => t.tipo === 'custo' && t.status === 'pago')), // the rows of the expenses card
+        () => expensesByCategory(filteredTransactions),
         [filteredTransactions],
     )
 

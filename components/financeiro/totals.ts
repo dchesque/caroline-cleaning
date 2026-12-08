@@ -42,6 +42,11 @@ export function sumByCategory(rows: Row[]): { name: string; value: number }[] {
     return Array.from(groups, ([name, group]) => ({ name, value: sumValor(group) })).sort((a, b) => b.value - a.value)
 }
 
+/** The expenses card split by category: the same rows `sumExpenses` counts (paid `custo`). */
+export function expensesByCategory(rows: Row[]) {
+    return sumByCategory(rows.filter(r => r.tipo === 'custo' && r.status === 'pago'))
+}
+
 /** Totals of a period: revenue is paid `receita` (the rule of `fetchRevenueTotal`), expenses are `sumExpenses` of the `custo` rows. */
 export function reportTotals(rows: Row[]) {
     const revenue = sumValor(rows.filter(r => r.tipo === 'receita' && r.status === 'pago'))

@@ -1,4 +1,5 @@
-import { sumValor, sumRevenue, sumExpenses, sumByCategory, reportTotals, monthlyTotals } from '../totals'
+import { sumValor, sumRevenue, sumExpenses, sumByCategory, expensesByCategory, reportTotals, monthlyTotals } from '../totals'
+import { getDateRange } from '@/lib/date-range'
 
 describe('finance totals', () => {
     it('sums in cents, with no float drift', () => {
@@ -27,15 +28,20 @@ describe('finance totals', () => {
     it('one rule on every screen: Resumo and Despesas (sumExpenses) and Relatórios (reportTotals, monthlyTotals) give the same expenses', () => {
         // today 2026-12-08: a paid $500 expense dated the 15th, and a cost not paid yet
         const month = [
-            { valor: 500, tipo: 'custo', status: 'pago', data: '2026-12-15' },
-            { valor: 80, tipo: 'custo', status: 'pendente', data: '2026-12-03' },
+            { valor: 500, tipo: 'custo', status: 'pago', data: '2026-12-15', categoria: 'Produtos' },
+            { valor: 80, tipo: 'custo', status: 'pendente', data: '2026-12-03', categoria: 'Gas' },
             { valor: 900, tipo: 'receita', status: 'pago', data: '2026-12-20' },
         ]
         const costs = month.filter(r => r.tipo === 'custo')
         expect(sumExpenses(costs).total).toBe(500)
         expect(reportTotals(month).expenses).toBe(500)
         expect(reportTotals(month).profit).toBe(400)
-        expect(monthlyTotals(month, ['2026-12'])[0].expenses).toBe(500)
+        // the Resumo chart bar and the Relatórios line are monthlyTotals; the category charts are expensesByCategory
+        expect(monthlyTotals(month, ['2026-11', '2026-12']).map(m => [m.revenue, m.expenses])).toEqual([[0, 0], [900, 500]])
+        expect(expensesByCategory(month)).toEqual([{ name: 'Produtos', value: 500 }])
+        // and every screen reads the whole period, never cut at today
+        expect(getDateRange('month', '2026-12-08')).toEqual({ start: '2026-12-01', end: '2026-12-31' })
+        expect(getDateRange('year', '2026-12-08').end).toBe('2026-12-31')
     })
 
     it('groups by category, biggest first', () => {
