@@ -6,6 +6,7 @@ import { useEffect } from 'react'
 export function ChatOffFallback() {
     useEffect(() => {
         const onOpenChat = () => {
+            if (/^\/contrato\/[^/]+\/assinar(\/|$)/.test(window.location.pathname)) return // signing page (same test as chat-widget.tsx): leaving would lose the form
             const form = document.getElementById('contact')
             if (form) form.scrollIntoView({ behavior: 'smooth' })
             else window.location.assign('/#contact')

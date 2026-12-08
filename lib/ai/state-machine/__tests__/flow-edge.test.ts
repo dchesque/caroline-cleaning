@@ -327,6 +327,94 @@ describe('call back', () => {
       nothingRecorded(services)
     })
 
+  // ── The sentence table: how each answer must end, through the real handlers ──
+  // "offer" = the answer to "would you like a call back?"; "time question" = the call was already accepted.
+  // `from` is the step that made the offer. The model finds no time, unless the row gives one (`model`).
+  // Two rules it protects: a refusal never records a call back; an accepted call back is never dropped.
+  type Ends = 'refused' | 'time asked' | 'recorded' | 'any time' | 'back to the time step' | 'back to the date step' | 'new request'
+  interface Row { at: 'offer' | 'time question'; say: string; ends: Ends; from: CarolState | null; time?: string; model?: string }
+  const rows = (at: Row['at'], ends: Ends, sentences: string[], o: Partial<Row> = {}): Row[] =>
+    sentences.map(say => ({ at, say, ends, from: at === 'offer' ? null : 'ASK_CALLBACK_TIME', ...o }))
+
+  it.each<Row>([
+    ...rows('offer', 'refused', [
+      'no', 'no thanks', "I don't want a call", "I don't want a call, it's too late", "no, don't call me after all",
+      'not now, maybe later', 'no call before I decide', "no thanks, I'll call you at 2pm", "no, don't call me at 5",
+      "don't call me before noon", 'not in the morning',
+    ]),
+    ...rows('offer', 'time asked', ['yes', 'yes please', 'ok', 'call me', 'ok call me', 'yes but call after 5', 'sure, tomorrow morning']),
+    ...rows('offer', 'back to the time step', ['ok 2pm then'], { from: 'COLLECT_TIME' }),
+    ...rows('offer', 'back to the date step', ['ok 2pm then'], { from: 'ASK_DATE' }),
+    ...rows('offer', 'back to the date step', ['ok 2pm then'], { from: 'COLLECT_DATE' }),
+    ...rows('offer', 'recorded', ['ok 2pm then'], { time: '14:00' }),
+    ...rows('offer', 'recorded', ['yes, call me at 2pm'], { from: 'COLLECT_TIME', time: '14:00' }),
+    ...rows('offer', 'new request', ['ok I just want to book for friday']),
+    ...rows('time question', 'refused', [
+      'no', 'no thanks', "I don't want a call", "I don't want a call, it's too late", "I said I don't want a call",
+      'no call please', 'no call before I decide', "no, don't call me after all", "no thanks, I'll call you at 2pm",
+      "no, don't call me at 5",
+    ]),
+    ...rows('time question', 'any time', [
+      'not in the morning', 'any time but lunch', 'no rush', 'no specific time', 'no, anytime is fine',
+      "I don't have a preference", "it doesn't really matter", "I can't do mornings", "don't call me before noon",
+    ]),
+    ...rows('time question', 'recorded', ['2pm'], { time: '14:00' }),
+    // No am/pm: code does not guess the half of the day, the model reads it
+    ...rows('time question', 'recorded', ['around 3'], { time: '15:00', model: '15:00' }),
+    ...rows('time question', 'recorded', ['after 5'], { time: '17:00', model: '17:00' }),
+  ])('$at (offer made by $from): "$say" → $ends', async ({ at, say: sentence, ends, from, time, model }) => {
+    const start = (o: Partial<SessionContext> = {}) => chat(
+      booking({ state: at === 'offer' ? 'ASK_CALLBACK_TIME' : 'SCHEDULE_CALLBACK', previousState: from, ...o }),
+      model ? { callback_time: { time: model } } : {},
+    )
+
+    if (ends === 'refused') {
+      // At the time question also after one answer with no time in it: the next one would be scheduled as "any time"
+      for (const _callback_retries of at === 'offer' ? [0] : [0, 1]) {
+        const c = start({ _callback_retries })
+        expect(await c.say(sentence)).toBe(REPLIES.anything_else({}))
+        expect(c.context().state).toBe('DETECT_INTENT')
+        expect(c.llm.extract).not.toHaveBeenCalled() // no time is looked for in a refusal
+        await c.say(sentence) // said again: still nothing
+        nothingRecorded(c.services)
+      }
+      return
+    }
+
+    const { services, llm, say, context } = start()
+    const reply = await say(sentence)
+    expect(reply).not.toBe(REPLIES.anything_else({})) // never the reply to a refusal
+    if (ends === 'recorded') {
+      expect(services.scheduleCallback).toHaveBeenCalledTimes(1)
+      expect(services.scheduleCallback).toHaveBeenCalledWith(expect.objectContaining({ preferred_time: time }))
+      expect(context().state).toBe('DONE')
+      return
+    }
+    if (ends === 'any time') {
+      expect(reply).toBe(REPLIES.ask_callback_time_again({}))
+      expect(context().state).toBe('SCHEDULE_CALLBACK')
+      expect(await say(sentence)).toBe('Done, Jane! Someone from our team will call you back.')
+      expect(services.scheduleCallback).toHaveBeenCalledTimes(1)
+      expect(services.scheduleCallback).toHaveBeenCalledWith(expect.objectContaining({ preferred_time: 'any time' }))
+      return
+    }
+    nothingRecorded(services)
+    if (ends === 'time asked') {
+      expect(reply).toBe(REPLIES.ask_callback_time({}))
+      expect(context().state).toBe('SCHEDULE_CALLBACK')
+      expect(llm.classifyIntent).not.toHaveBeenCalled()
+    } else if (ends === 'back to the time step') {
+      expect(reply).toBe(REPLIES.ask_time({ date: '2026-12-14', slots: ['10:00', '14:00', '16:00'] }))
+      expect(context().state).toBe('COLLECT_TIME')
+    } else if (ends === 'back to the date step') {
+      expect(reply).toBe(REPLIES.ask_date({}))
+      expect(context().state).toBe('COLLECT_DATE')
+    } else {
+      expect(reply).not.toBe(REPLIES.ask_callback_time({}))
+      expect(context().state).toBe('DETECT_INTENT')
+    }
+  })
+
   it('an answer that is not about the call is a new request: the booking the customer asked for, never a call back', async () => {
     const { services, llm, say, context } = chat(customer({ state: 'ASK_CALLBACK_TIME' }))
     llm.classifyIntent.mockResolvedValue('schedule')
