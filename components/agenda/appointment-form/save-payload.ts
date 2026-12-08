@@ -29,10 +29,35 @@ export function overlapping<T extends { horario_inicio: string; duracao_minutos:
     return sameDay.filter(v => minuteOf(v.horario_inicio) < from + minutes && from < minuteOf(v.horario_inicio) + (v.duracao_minutos || 180))
 }
 
+/** Units of a selected add-on that the visit value already pays for (see `openAddons`): they are not charged again. */
+export const includedUnits = (a: Pick<AddonSelecionado, 'inclusas' | 'quantidade'>) => Math.min(a.inclusas ?? 0, a.quantidade)
+
+/**
+ * A stored add-on list as the form selects it: one line per code.
+ *
+ * A visit generated from a recurrence lists the plan's add-ons at price 0, because its `valor` (the plan value)
+ * already pays for them. Those units open as `inclusas`, and the line takes the catalogue price, which is what one
+ * MORE unit costs. An add-on sold on the visit itself keeps the price it was stored with.
+ */
+export function openAddons(
+    stored: Pick<AddonSelecionado, 'codigo' | 'nome' | 'preco' | 'quantidade'>[],
+    cataloguePrice: Record<string, number | null | undefined>
+): AddonSelecionado[] {
+    const lines = new Map<string, AddonSelecionado>()
+    for (const { codigo, nome, preco, quantidade } of stored) {
+        const line = lines.get(codigo) ?? { codigo, nome, preco: 0, quantidade: 0 }
+        line.quantidade += quantidade
+        if (preco > 0) line.preco = preco
+        else line.inclusas = (line.inclusas ?? 0) + quantidade
+        lines.set(codigo, line)
+    }
+    return [...lines.values()].map(line => line.preco > 0 ? line : { ...line, preco: cataloguePrice[line.codigo] || 0 })
+}
+
 /** The money of the summary card: base, add-ons, discount and the final price of the visit. */
 export function formValues(formData: Pick<AppointmentFormData, 'valor' | 'desconto_percentual'>, addons: AddonSelecionado[]) {
     const valorBase = parseCurrency(formData.valor) || 0
-    const valorAddons = addons.reduce((acc, a) => acc + (a.preco * a.quantidade), 0)
+    const valorAddons = addons.reduce((acc, a) => acc + a.preco * (a.quantidade - includedUnits(a)), 0)
     const subtotal = valorBase + valorAddons
     const desconto = parseCurrency(formData.desconto_percentual) || 0
     const valorDesconto = subtotal * (desconto / 100)
@@ -67,9 +92,17 @@ export function visitPayload(clienteId: string, formData: AppointmentFormData, a
         valor: values.valorBase || null,
         valor_addons: values.valorAddons || null,
         desconto_percentual: values.desconto || null,
-        // minutes are session state, not part of the stored add-on shape
+        // minutes are session state, not part of the stored add-on shape. Included units go back as they came
+        // (price 0) and the charged ones beside them, so price x quantity of every stored line stays true.
         addons: addons.length > 0
-            ? addons.map(({ codigo, nome, preco, quantidade }) => ({ codigo, nome, preco, quantidade }))
+            ? addons.flatMap(a => {
+                const { codigo, nome, preco, quantidade } = a
+                const included = includedUnits(a)
+                return [
+                    ...(included > 0 ? [{ codigo, nome, preco: 0, quantidade: included }] : []),
+                    ...(quantidade > included ? [{ codigo, nome, preco, quantidade: quantidade - included }] : []),
+                ]
+            })
             : null,
         notas: formData.notas.trim() || null
     }

@@ -1,5 +1,5 @@
 import { deriveOpenState } from '../duration'
-import { endTime, formValues, initialStartTime, overlapping, recurrenceRow, visitPayload } from '../save-payload'
+import { endTime, formValues, initialStartTime, openAddons, overlapping, recurrenceRow, visitPayload } from '../save-payload'
 import type { AppointmentFormData } from '../../types'
 
 const form = (over: Partial<AppointmentFormData> = {}): AppointmentFormData => ({
@@ -143,5 +143,50 @@ describe('overlapping', () => {
         expect(ids('12:00', 60)).toEqual([])
         expect(ids('07:00', 120)).toEqual([])
         expect(ids('16:00', 120)).toEqual([])
+    })
+})
+
+// A visit generated from a plan: base 200, 10% off, one add-on of 30 = 207. The plan value (207) is the visit's
+// `valor` and the add-on is listed at price 0, because that value already pays for it.
+describe('a plan add-on (stored at price 0) in the form', () => {
+    const generated = form({ valor: '207' })
+    const stored = [{ codigo: 'oven', nome: 'Inside oven', preco: 0, quantidade: 1 }]
+    const catalogue = { oven: 30 }
+
+    it('opens as included in the visit value: untouched, the visit costs and stores what it did', () => {
+        const opened = openAddons(stored, catalogue)
+        expect(opened).toEqual([{ codigo: 'oven', nome: 'Inside oven', preco: 30, quantidade: 1, inclusas: 1 }])
+        expect(formValues(generated, opened)).toMatchObject({ valorAddons: 0, valorFinal: 207 })
+        expect(visitPayload('cli-1', generated, opened)).toMatchObject({ valor: 207, valor_addons: null, addons: stored })
+    })
+
+    it('one more unit charges its real price: 207 + 30 = 237', () => {
+        const two = openAddons(stored, catalogue).map(a => ({ ...a, quantidade: 2 })) // the "+" button
+        expect(formValues(generated, two)).toMatchObject({ valorAddons: 30, valorFinal: 237 })
+        const payload = visitPayload('cli-1', generated, two)
+        expect(payload).toMatchObject({ valor: 207, valor_addons: 30 })
+        expect(payload.addons).toEqual([
+            { codigo: 'oven', nome: 'Inside oven', preco: 0, quantidade: 1 }, // the unit of the plan
+            { codigo: 'oven', nome: 'Inside oven', preco: 30, quantidade: 1 }, // the extra one
+        ])
+
+        // saved, opened again and saved untouched: still 237, and back to one unit it is 207 again
+        const reopened = openAddons(payload.addons ?? [], catalogue)
+        expect(reopened).toEqual([{ codigo: 'oven', nome: 'Inside oven', preco: 30, quantidade: 2, inclusas: 1 }])
+        expect(formValues(generated, reopened).valorFinal).toBe(237)
+        expect(visitPayload('cli-1', generated, reopened).addons).toEqual(payload.addons)
+        expect(formValues(generated, reopened.map(a => ({ ...a, quantidade: 1 }))).valorFinal).toBe(207)
+    })
+
+    it('fewer units than the plan never go below the visit value', () => {
+        const plan = openAddons([{ ...stored[0], quantidade: 2 }], catalogue).map(a => ({ ...a, quantidade: 1 }))
+        expect(formValues(generated, plan).valorAddons).toBe(0)
+        expect(visitPayload('cli-1', generated, plan).addons).toEqual([{ codigo: 'oven', nome: 'Inside oven', preco: 0, quantidade: 1 }])
+    })
+
+    it('an add-on sold on the visit itself keeps its stored price, whatever the catalogue says now', () => {
+        const sold = [{ codigo: 'oven', nome: 'Inside oven', preco: 25, quantidade: 2 }]
+        expect(openAddons(sold, catalogue)).toEqual(sold)
+        expect(formValues(form(), openAddons(sold, catalogue)).valorAddons).toBe(50)
     })
 })

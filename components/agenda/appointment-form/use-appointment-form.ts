@@ -3,7 +3,7 @@ import { createClient } from '@/lib/supabase/client'
 import { toast } from 'sonner'
 import { format } from 'date-fns'
 import { deriveOpenState } from './duration'
-import { endTime, formDuration, formValues, initialStartTime, overlapping, recurrenceRow, visitPayload } from './save-payload'
+import { endTime, formDuration, formValues, initialStartTime, openAddons, overlapping, recurrenceRow, visitPayload } from './save-payload'
 import { cleanSearchTerm } from './client-search'
 import { phoneSearchTerm } from '@/lib/formatters'
 import { ServicoTipo, Addon, AddonSelecionado, AppointmentFormData, ClientOption } from '../types'
@@ -107,17 +107,22 @@ export function useAppointmentForm({
 
                         // duracao_minutos is the saved TOTAL. One lookup (no `ativo` filter) feeds both the
                         // base and each saved add-on's frozen minutes, so open and save agree.
+                        // The same lookup gives the price of one more unit of an add-on that came with the plan (openAddons).
                         const catalogMinutes: Record<string, number | null> = {}
+                        const catalogPrice: Record<string, number | null> = {}
                         if (savedAddons.length > 0) {
                             const { data: minutes, error: minError } = await supabase
                                 .from('addons')
-                                .select('codigo, minutos_adicionais')
+                                .select('codigo, minutos_adicionais, preco')
                                 .in('codigo', savedAddons.map(a => a.codigo))
                             if (minError) throw minError
-                            minutes?.forEach(m => { catalogMinutes[m.codigo] = m.minutos_adicionais })
+                            minutes?.forEach(m => {
+                                catalogMinutes[m.codigo] = m.minutos_adicionais
+                                catalogPrice[m.codigo] = m.preco
+                            })
                         }
                         const { base: baseMinutes, addons: snapshotAddons } =
-                            deriveOpenState(app.duracao_minutos, savedAddons, catalogMinutes)
+                            deriveOpenState(app.duracao_minutos, openAddons(savedAddons, catalogPrice), catalogMinutes)
 
                         setFormData({
                             data: app.data,
