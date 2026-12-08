@@ -2,6 +2,7 @@
 
 import { Phone, MessageCircle } from 'lucide-react'
 import { useTracking } from '@/components/tracking/tracking-provider'
+import { contactHref } from '@/lib/formatters'
 import { WhatsAppIcon } from '@/components/ui/whatsapp-icon'
 
 interface FooterContactLinksProps {
@@ -22,28 +23,38 @@ function toWaNumber(phone: string | undefined | null): string {
  */
 export function FooterContactLinks({ phone, phoneDisplay }: FooterContactLinksProps) {
     const { trackEvent } = useTracking()
+    const telHref = contactHref('tel', phone)
+    const smsHref = contactHref('sms', phone)
 
     return (
         <>
             <li className="flex gap-3">
                 <Phone className="w-5 h-5 text-brandy-rose-500 shrink-0" />
-                <a
-                    href={`tel:${phone}`}
-                    className="hover:text-white transition-colors"
-                    onClick={() => trackEvent('ClickToCall', { content_name: 'Footer Call' })}
-                >
-                    {phoneDisplay}
-                </a>
+                {telHref ? (
+                    <a
+                        href={telHref}
+                        className="hover:text-white transition-colors"
+                        onClick={() => trackEvent('ClickToCall', { content_name: 'Footer Call' })}
+                    >
+                        {phoneDisplay}
+                    </a>
+                ) : (
+                    <span>{phoneDisplay}</span>
+                )}
             </li>
             <li className="flex gap-3">
                 <MessageCircle className="w-5 h-5 text-brandy-rose-500 shrink-0" />
-                <a
-                    href={`sms:${phone}`}
-                    className="hover:text-white transition-colors"
-                    onClick={() => trackEvent('ClickToCall', { content_name: 'Footer SMS' })}
-                >
-                    Text: {phoneDisplay}
-                </a>
+                {smsHref ? (
+                    <a
+                        href={smsHref}
+                        className="hover:text-white transition-colors"
+                        onClick={() => trackEvent('ClickToCall', { content_name: 'Footer SMS' })}
+                    >
+                        Text: {phoneDisplay}
+                    </a>
+                ) : (
+                    <span>Text: {phoneDisplay}</span>
+                )}
             </li>
             <li className="flex gap-3">
                 <WhatsAppIcon className="w-5 h-5 shrink-0" style={{ color: '#25D366' }} />

@@ -3,10 +3,12 @@
 import { Button } from '@/components/ui/button'
 import { MessageCircle, Star, Shield, ExternalLink } from 'lucide-react'
 import { useBusinessSettings } from '@/lib/context/business-settings-context'
+import { contactHref } from '@/lib/formatters'
 import { useTracking } from '@/components/tracking/tracking-provider'
 
 export function Hero() {
     const settings = useBusinessSettings()
+    const smsHref = contactHref('sms', settings.business_phone)
     const { trackEvent } = useTracking()
 
     const openChat = () => {
@@ -60,30 +62,36 @@ export function Hero() {
                     <div className="flex flex-col items-center gap-4 mb-12 animate-in fade-in duration-1000 delay-400">
                         <p className="text-sm text-muted-foreground">
                             Talk to {settings.ai_name} and schedule a visit, usually within 5 minutes. Or, if you prefer,{' '}
-                            <a
-                                href={`sms:${settings.business_phone}`}
-                                className="text-brandy-rose-600 hover:underline font-medium"
-                                onClick={() => trackEvent('ClickToCall', { content_name: 'Hero SMS' })}
-                            >
-                                send us a message
-                            </a>
+                            {smsHref ? (
+                                <a
+                                    href={smsHref}
+                                    className="text-brandy-rose-600 hover:underline font-medium"
+                                    onClick={() => trackEvent('ClickToCall', { content_name: 'Hero SMS' })}
+                                >
+                                    send us a message
+                                </a>
+                            ) : (
+                                'send us a message'
+                            )}
                             .
                         </p>
-                        <a
-                            href={settings.badges_google_reviews_url || '#'}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-2 text-sm text-brandy-rose-600 hover:text-brandy-rose-700 transition-colors"
-                        >
-                            <div className="flex">
-                                {[...Array(5)].map((_, i) => (
-                                    <Star key={i} className="w-4 h-4 fill-yellow-400 text-yellow-400" />
-                                ))}
-                            </div>
-                            <span className="font-medium text-foreground">{settings.badges_rating || '4.9'}</span>
-                            <span className="text-muted-foreground">based on {settings.badges_reviews_count || '150+'} reviews</span>
-                            <ExternalLink className="w-3 h-3" />
-                        </a>
+                        {settings.badges_google_reviews_url && (
+                            <a
+                                href={settings.badges_google_reviews_url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-2 text-sm text-brandy-rose-600 hover:text-brandy-rose-700 transition-colors"
+                            >
+                                <div className="flex">
+                                    {[...Array(5)].map((_, i) => (
+                                        <Star key={i} className="w-4 h-4 fill-yellow-400 text-yellow-400" />
+                                    ))}
+                                </div>
+                                <span className="font-medium text-foreground">{settings.badges_rating || '4.9'}</span>
+                                <span className="text-muted-foreground">based on {settings.badges_reviews_count || '150+'} reviews</span>
+                                <ExternalLink className="w-3 h-3" />
+                            </a>
+                        )}
                     </div>
                 </div>
 

@@ -15,7 +15,7 @@ const inter = Inter({
 });
 
 export const metadata: Metadata = {
-  title: "Chesque Premium Cleaning - Plataforma de Atendimento e Gestão",
+  title: "Chesque Premium Cleaning",
   description: "Professional cleaning, instantly scheduled.",
 };
 

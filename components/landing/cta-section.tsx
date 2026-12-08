@@ -4,10 +4,12 @@ import { Button } from '@/components/ui/button'
 import { MessageCircle } from 'lucide-react'
 
 import { useBusinessSettings } from '@/lib/context/business-settings-context'
+import { contactHref } from '@/lib/formatters'
 import { useTracking } from '@/components/tracking/tracking-provider'
 
 export function CTASection() {
     const settings = useBusinessSettings()
+    const smsHref = contactHref('sms', settings.business_phone)
     const { trackEvent } = useTracking()
 
     const openChat = () => {
@@ -41,13 +43,17 @@ export function CTASection() {
 
                 <p className="text-sm text-brandy-rose-200 mt-4">
                     Prefer texting?{' '}
-                    <a
-                        href={`sms:${settings.business_phone}`}
-                        className="text-white hover:underline font-medium"
-                        onClick={() => trackEvent('ClickToCall', { content_name: 'CTA SMS' })}
-                    >
-                        Text us at {settings.business_phone_display}
-                    </a>
+                    {smsHref ? (
+                        <a
+                            href={smsHref}
+                            className="text-white hover:underline font-medium"
+                            onClick={() => trackEvent('ClickToCall', { content_name: 'CTA SMS' })}
+                        >
+                            Text us at {settings.business_phone_display}
+                        </a>
+                    ) : (
+                        <span className="font-medium text-white">Text us at {settings.business_phone_display}</span>
+                    )}
                 </p>
             </div>
         </section>

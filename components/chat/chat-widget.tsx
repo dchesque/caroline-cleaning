@@ -1,5 +1,6 @@
 'use client'
 
+import { usePathname } from 'next/navigation'
 import { useState, useEffect, useCallback } from 'react'
 import { Button } from '@/components/ui/button'
 import { MessageCircle } from 'lucide-react'
@@ -23,6 +24,9 @@ function CarolChat(props: WindowProps) {
 }
 
 export function ChatWidget({ mode = 'full' }: { mode?: ChatMode } = {}) {
+    const pathname = usePathname()
+    // Signing page: no widget, no bubble timers, no sound.
+    const hidden = /^\/contrato\/[^/]+\/assinar(\/|$)/.test(pathname ?? '')
     const [isOpen, setIsOpen] = useState(false)
     const { trackEvent } = useTracking()
 
@@ -41,7 +45,7 @@ export function ChatWidget({ mode = 'full' }: { mode?: ChatMode } = {}) {
 
     useEffect(() => {
         const wasDismissed = sessionStorage.getItem(BUBBLE_DISMISSED_KEY)
-        if (wasDismissed || isOpen) return
+        if (hidden || wasDismissed || isOpen) return
 
         // First Trigger: 15 seconds
         const firstTimer = setTimeout(() => {
@@ -68,7 +72,7 @@ export function ChatWidget({ mode = 'full' }: { mode?: ChatMode } = {}) {
             clearTimeout(firstTimer)
             clearTimeout(secondTimer)
         }
-    }, [isOpen])
+    }, [isOpen, hidden])
 
     // Track user interaction to enable audio playback
     useEffect(() => {
@@ -84,14 +88,14 @@ export function ChatWidget({ mode = 'full' }: { mode?: ChatMode } = {}) {
 
     // Play notification sound when bubble appears (only after user interaction)
     useEffect(() => {
-        if (showBubble && !isOpen && hasUserInteracted) {
+        if (!hidden && showBubble && !isOpen && hasUserInteracted) {
             const audio = new Audio('/sounds/notification.mp3')
             audio.volume = 0.5
             audio.play().catch(e => {
                 console.warn('Notification sound could not be played:', e)
             })
         }
-    }, [showBubble, isOpen, hasUserInteracted])
+    }, [hidden, showBubble, isOpen, hasUserInteracted])
 
     // Hide bubble when chat opens
     useEffect(() => {
@@ -147,6 +151,8 @@ export function ChatWidget({ mode = 'full' }: { mode?: ChatMode } = {}) {
         onClose: () => handleToggleChat(false),
         className: "w-[90vw] h-[80vh] md:w-[400px] md:h-[600px] mb-4 rounded-xl shadow-2xl",
     }
+
+    if (hidden) return null // after all hooks
 
     return (
         <div className="fixed bottom-4 right-4 z-50 flex flex-col items-end">
