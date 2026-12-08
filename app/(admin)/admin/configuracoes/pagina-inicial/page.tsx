@@ -62,6 +62,7 @@ export default function PaginaInicialConfigPage() {
     const savedImagesRef = useRef<Record<string, string>>({})
     const pendingImagesRef = useRef<Record<string, string>>({})
     const savingRef = useRef(false) // a save in flight is about to reference the pending files
+    const uploadingRef = useRef(false) // save and upload never run together (refs: the handlers must not read stale state)
     const mountedRef = useRef(true)
     const inputClasses = "bg-white border-gray-200 shadow-sm focus:border-brandy-rose-400 focus:ring-brandy-rose-400"
 
@@ -108,6 +109,7 @@ export default function PaginaInicialConfigPage() {
     }, [])
 
     const handleSave = async () => {
+        if (savingRef.current || uploadingRef.current) return
         setIsSaving(true)
         savingRef.current = true
         try {
@@ -138,6 +140,10 @@ export default function PaginaInicialConfigPage() {
     const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>, field: string) => {
         const file = e.target.files?.[0]
         if (!file) return
+        if (savingRef.current || uploadingRef.current) {
+            e.target.value = ''
+            return
+        }
 
         const fileExt = imageExtFromMime(file.type)
         if (!fileExt) {
@@ -146,6 +152,7 @@ export default function PaginaInicialConfigPage() {
             return
         }
 
+        uploadingRef.current = true
         setIsUploading(field)
         try {
             const filePath = `landing/${field}-${Date.now()}.${fileExt}`
@@ -178,6 +185,7 @@ export default function PaginaInicialConfigPage() {
             console.error(`Error uploading ${field}:`, error)
             toast.error('Error uploading image')
         } finally {
+            uploadingRef.current = false
             setIsUploading(null)
         }
     }
@@ -219,7 +227,7 @@ export default function PaginaInicialConfigPage() {
                             {settingsT.landing.preview}
                         </a>
                     </Button>
-                    <Button onClick={handleSave} disabled={isSaving} className="gap-2 bg-brandy-rose-500 hover:bg-brandy-rose-600">
+                    <Button onClick={handleSave} disabled={isSaving || isUploading !== null} className="gap-2 bg-brandy-rose-500 hover:bg-brandy-rose-600">
                         {isSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
                         {settingsT.saveChanges}
                     </Button>
@@ -873,7 +881,7 @@ export default function PaginaInicialConfigPage() {
                                                             type="file"
                                                             accept="image/*"
                                                             className="hidden"
-                                                            disabled={isSaving}
+                                                            disabled={isSaving || isUploading !== null}
                                                             onChange={(e) => handleFileUpload(e, 'about_image')}
                                                         />
                                                     </label>
@@ -1103,7 +1111,7 @@ export default function PaginaInicialConfigPage() {
             <div className="fixed bottom-4 right-4 sm:hidden">
                 <Button
                     onClick={handleSave}
-                    disabled={isSaving}
+                    disabled={isSaving || isUploading !== null}
                     size="lg"
                     className="gap-2 bg-brandy-rose-500 hover:bg-brandy-rose-600 shadow-lg"
                 >

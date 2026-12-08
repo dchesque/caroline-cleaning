@@ -59,6 +59,7 @@ export function BeforeAfterModal({
     // files uploaded in this edit and not saved yet: removed on cancel, on a second pick, or when replaced
     const pendingRef = useRef<{ antes: string; depois: string }>({ antes: '', depois: '' })
     const savingRef = useRef(false) // a ref: the close check must not read stale state
+    const uploadingRef = useRef(0) // uploads in flight; save and upload never run together
     const sessionRef = useRef(0) // changes on open/close: an upload that finishes in another session is discarded
 
     // Reset state on open/item change
@@ -104,6 +105,7 @@ export function BeforeAfterModal({
     }
 
     async function handleUpload(kind: 'antes' | 'depois', file: File) {
+        if (savingRef.current) return
         if (!validateFile(file)) return
 
         const ext = imageExtFromMime(file.type)
@@ -115,6 +117,7 @@ export function BeforeAfterModal({
         const path = `${id}/${kind}-${Date.now()}.${ext}`
 
         const session = sessionRef.current
+        uploadingRef.current++
         kind === 'antes' ? setUploadingAntes(true) : setUploadingDepois(true)
         try {
             const { error: uploadError } = await supabase.storage
@@ -149,11 +152,13 @@ export function BeforeAfterModal({
             console.error('Upload error:', err)
             toast.error(ba.saveError)
         } finally {
+            uploadingRef.current--
             kind === 'antes' ? setUploadingAntes(false) : setUploadingDepois(false)
         }
     }
 
     async function handleSave() {
+        if (savingRef.current || uploadingRef.current > 0) return
         if (!titulo.trim() || !imgAntes || !imgDepois) {
             toast.error(ba.saveError)
             return
@@ -390,7 +395,7 @@ export function BeforeAfterModal({
                     </Button>
                     <Button
                         onClick={handleSave}
-                        disabled={saving}
+                        disabled={saving || uploadingAntes || uploadingDepois}
                         className="bg-brandy-rose-500 hover:bg-brandy-rose-600"
                     >
                         {saving ? (

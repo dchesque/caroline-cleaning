@@ -50,6 +50,7 @@ export default function EmpresaConfigPage() {
     const savedLogoRef = useRef('')
     const pendingLogoRef = useRef('')
     const savingRef = useRef(false) // a save in flight is about to reference the pending file
+    const uploadingRef = useRef(false) // save and upload never run together (refs: the handlers must not read stale state)
     const mountedRef = useRef(true)
     const inputClasses = "bg-white border-gray-200 shadow-sm focus:border-brandy-rose-400 focus:ring-brandy-rose-400"
 
@@ -84,6 +85,7 @@ export default function EmpresaConfigPage() {
     }, [])
 
     const handleSave = async () => {
+        if (savingRef.current || uploadingRef.current) return
         setIsSaving(true)
         savingRef.current = true
         try {
@@ -109,6 +111,10 @@ export default function EmpresaConfigPage() {
     const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
         const file = e.target.files?.[0]
         if (!file) return
+        if (savingRef.current || uploadingRef.current) {
+            e.target.value = ''
+            return
+        }
 
         const fileExt = imageExtFromMime(file.type, { svg: true })
         if (!fileExt) {
@@ -117,6 +123,7 @@ export default function EmpresaConfigPage() {
             return
         }
 
+        uploadingRef.current = true
         setIsUploading(true)
         try {
             const filePath = `logos/logo-${Date.now()}.${fileExt}`
@@ -149,6 +156,7 @@ export default function EmpresaConfigPage() {
             console.error('Error uploading logo:', error)
             toast.error('Error uploading logo')
         } finally {
+            uploadingRef.current = false
             setIsUploading(false)
         }
     }
@@ -183,7 +191,7 @@ export default function EmpresaConfigPage() {
                         <p className="text-sm text-muted-foreground">{settingsT.company.subtitle}</p>
                     </div>
                 </div>
-                <Button onClick={handleSave} disabled={isSaving} className="gap-2 bg-brandy-rose-500 hover:bg-brandy-rose-600">
+                <Button onClick={handleSave} disabled={isSaving || isUploading} className="gap-2 bg-brandy-rose-500 hover:bg-brandy-rose-600">
                     {isSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
                     {settingsT.saveChanges}
                 </Button>
