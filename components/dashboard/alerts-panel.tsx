@@ -38,6 +38,7 @@ export function AlertsPanel() {
     const supabase = createClient()
 
     useEffect(() => {
+        let cancelled = false
         async function fetchAlerts() {
             try {
                 const collected: Alert[] = []
@@ -91,6 +92,9 @@ export function AlertsPanel() {
                     })
                 }
 
+                // A newer reload has started: this answer is older and may still hold a call-back just marked done
+                if (cancelled) return
+
                 // Pending callbacks: listed one by one below, with who to call
                 const pending = (callbacksRes.data ?? []) as unknown as PendingCallback[]
                 setCallbacks(pending)
@@ -124,6 +128,7 @@ export function AlertsPanel() {
             }
         }
         fetchAlerts()
+        return () => { cancelled = true }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- loads on mount and after a call-back is marked done; a language switch must not refetch
     }, [reloadKey])
 
