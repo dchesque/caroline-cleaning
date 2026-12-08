@@ -146,8 +146,13 @@ describe('an existing account opens only with the texted code', () => {
       pending_cliente_id: 'client-001', phone_verified: false, cliente_id: null, cliente_nome: null,
     })
 
+    // The right code now opens nothing, and it is not a yes to the call back either
+    replies.push(await say(SMS_CODE))
+    expect(replies.at(-1)).toBe(REPLIES.ask_intent({}))
+    expect(services.scheduleCallback).not.toHaveBeenCalled()
     // The call back works, and does not say who the account belongs to
-    replies.push(await say(SMS_CODE)) // the right code now opens nothing
+    llm.classifyIntent.mockResolvedValue('callback')
+    replies.push(await say('please have someone call me'))
     expect(replies.at(-1)).toBe(REPLIES.ask_callback_time({}))
     replies.push(await say('3pm'))
     expect(replies.at(-1)).toBe(SCHEDULED)
@@ -232,7 +237,10 @@ describe('an existing account opens only with the texted code', () => {
     expect(await say('resend')).toBe(REPLIES.verify_unavailable({}))
     expect(services.sendVerificationCode).toHaveBeenCalledTimes(3) // the fourth is never sent
     expect(context()).toMatchObject({ state: 'ASK_CALLBACK_TIME', verify_code_hash: null, phone_verified: false, cliente_id: null })
-    expect(await say(SMS_CODE)).toBe(REPLIES.ask_callback_time({})) // the last code no longer opens anything
+    // The last code no longer opens anything, and it is not a yes to the call back
+    expect(await say(SMS_CODE)).toBe(REPLIES.ask_intent({}))
+    expect(context()).toMatchObject({ state: 'DETECT_INTENT', phone_verified: false, cliente_id: null })
+    expect(services.scheduleCallback).not.toHaveBeenCalled()
   })
 
   it('a resend the service refuses (hourly limit for the phone, SMS down) offers a call back', async () => {
