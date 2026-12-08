@@ -1,5 +1,16 @@
 import type { NextConfig } from "next";
 
+// Only this project's public storage may go through /_next/image (any other *.supabase.co would
+// let strangers make the server resize their images). Empty list when the URL is not set.
+const SUPABASE_PUBLIC_PATH = "/storage/v1/object/public/";
+const supabaseHost = (() => {
+  try {
+    return new URL(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "").hostname;
+  } catch {
+    return "";
+  }
+})();
+
 const nextConfig: NextConfig = {
   output: "standalone",
   reactStrictMode: true,
@@ -17,12 +28,9 @@ const nextConfig: NextConfig = {
   },
 
   images: {
-    remotePatterns: [
-      {
-        protocol: "https",
-        hostname: "**.supabase.co",
-      },
-    ],
+    remotePatterns: supabaseHost
+      ? [{ protocol: "https", hostname: supabaseHost, pathname: `${SUPABASE_PUBLIC_PATH}**` }]
+      : [],
     formats: ["image/avif", "image/webp"],
   },
 

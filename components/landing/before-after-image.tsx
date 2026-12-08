@@ -2,13 +2,17 @@ import Image, { type ImageProps } from 'next/image';
 
 export const BEFORE_AFTER_SIZES = '(max-width: 768px) 100vw, 50vw';
 
-// next.config images.remotePatterns only allows https://**.supabase.co; the admin can also
-// type arbitrary URLs, which next/image would reject ("hostname not configured") and crash.
+// next.config images.remotePatterns only allows this project's Supabase public storage; the admin
+// can also type arbitrary URLs, which next/image would reject ("hostname not configured") and crash.
 function isOptimizable(src: string) {
   if (src.startsWith('/') && !src.startsWith('//')) return true;
   try {
     const u = new URL(src);
-    return u.protocol === 'https:' && u.hostname.endsWith('.supabase.co');
+    return (
+      u.protocol === 'https:' &&
+      u.hostname === new URL(process.env.NEXT_PUBLIC_SUPABASE_URL ?? '').hostname &&
+      u.pathname.startsWith('/storage/v1/object/public/')
+    );
   } catch {
     return false;
   }
