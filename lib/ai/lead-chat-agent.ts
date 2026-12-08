@@ -725,9 +725,14 @@ async function saveLead(context: LeadContext, sessionId: string, browserContext?
   }
 }
 
+/**
+ * Puts the phone on file as an incomplete lead and tells the admins. `prior` is the row this
+ * conversation already has, with the phone it was saved under, when the visitor corrects the phone.
+ */
 async function saveIncompleteLead(
   context: LeadContext,
   clientIp?: string,
+  prior?: { id: string; phone: string },
 ): Promise<{ id: string } | null> {
   if (!context.phone) return null
   try {
@@ -752,6 +757,32 @@ async function saveIncompleteLead(
       logger.error('[lead-chat] phone lookup failed, incomplete lead not saved', { error: lookupError.message })
       return null
     }
+
+    // A corrected phone: one lead per conversation, the admins told once. The row this conversation
+    // created moves to the new phone; nothing is inserted, nobody is alerted, the limit is not touched.
+    // The id comes from the browser: old phone, status and origem keep it off any other row.
+    if (!existing && prior) {
+      const { data: moved, error: moveError } = await supabase
+        .from('clientes')
+        .update({
+          telefone: phone,
+          nome: context.name ?? 'Chat visitor',
+          zip_code: zip,
+          endereco_completo: context.address,
+        })
+        .eq('id', prior.id)
+        .eq('telefone', prior.phone)
+        .eq('status', 'lead_incomplete')
+        .eq('origem', 'lead_chat')
+        .select('id')
+      if (moveError) {
+        logger.error('[lead-chat] corrected phone not saved', { error: moveError.message })
+        return null
+      }
+      if (moved?.length) return { id: prior.id }
+      // no such incomplete chat lead (the first phone was already on file): the new phone is saved below
+    }
+
     if (!leadWriteAllowed(clientIp)) return null
 
     if (existing) {
@@ -964,11 +995,12 @@ export async function processLeadMessage(req: LeadChatRequest): Promise<LeadChat
 
   // The phone goes on file the turn it arrives, so a visitor who leaves after it is still a lead.
   // Once per conversation: leadId marks it, and save_lead later completes that same row.
-  // shortcut: a phone corrected later gets its own row and alert and the first row stays behind as
-  // an incomplete lead; move the row by id if those show up in the leads list.
+  // A phone corrected later moves that row (see saveIncompleteLead) instead of adding a second one.
   if (updatedContext.phone && (extracted.phone || !updatedContext.leadId)) {
+    const priorPhone = normalizePhone(req.context.phone ?? '')
+    const prior = req.context.leadId && priorPhone ? { id: req.context.leadId, phone: priorPhone } : undefined
     // A save that failed keeps the id the conversation already has; the next turn tries again only without one.
-    const saved = await saveIncompleteLead(updatedContext, req.browserContext?.clientIp)
+    const saved = await saveIncompleteLead(updatedContext, req.browserContext?.clientIp, prior)
     if (saved) updatedContext.leadId = saved.id
   }
 

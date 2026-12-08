@@ -22,7 +22,8 @@ const mockState = {
   llm: [] as MockChoice[],
   inserts: [] as Array<{ table: string; row: Record<string, unknown> }>,
   updates: [] as Array<{ table: string; id: unknown; patch: Record<string, unknown> }>,
-  existing: null as { id: string; status: string | null } | null,
+  // the one row on file; a lookup or an update filters only on the columns it has
+  existing: null as { id: string; status: string | null; telefone?: string; origem?: string } | null,
 }
 
 jest.mock('@/lib/ai/openrouter', () => ({
@@ -51,7 +52,7 @@ jest.mock('@/lib/supabase/server', () => ({
   createAdminClient: () => ({
     from: (table: string) => ({
       select: () => ({
-        eq: () => ({
+        eq: (_col: string, val: unknown) => ({
           // ZIP coverage: 29708 and 28202 are covered, anything else (10001) is not
           contains: (_col: string, zips: string[]) => ({
             limit: async () => ({
@@ -62,7 +63,12 @@ jest.mock('@/lib/supabase/server', () => ({
           // phone lookup: .eq('telefone', …).is('deleted_at', null).order(…).limit(1).maybeSingle()
           is: () => ({
             order: () => ({
-              limit: () => ({ maybeSingle: async () => ({ data: mockState.existing, error: null }) }),
+              limit: () => ({
+                maybeSingle: async () => {
+                  const row = mockState.existing
+                  return { data: row && (row.telefone === undefined || row.telefone === val) ? row : null, error: null }
+                },
+              }),
             }),
           }),
         }),
@@ -72,17 +78,30 @@ jest.mock('@/lib/supabase/server', () => ({
           single: async () => {
             mockState.inserts.push({ table, row })
             // the next phone lookup finds this row
-            mockState.existing = { id: LEAD_ID, status: String(row.status) }
+            mockState.existing = { id: LEAD_ID, status: String(row.status), telefone: String(row.telefone), origem: String(row.origem) }
             return { data: { id: LEAD_ID }, error: null }
           },
         }),
       }),
-      update: (patch: Record<string, unknown>) => ({
-        eq: async (_col: string, id: unknown) => {
-          mockState.updates.push({ table, id, patch })
-          return { error: null }
-        },
-      }),
+      update: (patch: Record<string, unknown>) => {
+        const where: Record<string, unknown> = {}
+        const query = {
+          eq: (col: string, val: unknown) => {
+            if (col === 'id') mockState.updates.push({ table, id: val, patch })
+            where[col] = val
+            return query
+          },
+          // .select() after an update: the rows it changed. The patch lands only when every filter matches the row.
+          select: async () => {
+            const row = mockState.existing as Record<string, unknown> | null
+            const hit = !!row && Object.keys(where).every(col => row[col] === undefined || row[col] === where[col])
+            if (hit) Object.assign(row, patch)
+            return { data: hit ? [{ id: where.id }] : [], error: null }
+          },
+          then: (resolve: (v: unknown) => unknown) => resolve({ error: null }),
+        }
+        return query
+      },
     }),
   }),
 }))
@@ -243,6 +262,54 @@ describe('single-turn flows', () => {
     expect(mockState.inserts).toHaveLength(1)
     expect(mockState.updates).toHaveLength(0)
     expect(notifyAdmins).toHaveBeenCalledTimes(1)
+  })
+
+  // One lead per conversation, the owner told once.
+  it('a phone corrected later moves the same row: one row with the new phone, one alert', async () => {
+    mockState.llm = [text('Got it! What is your ZIP code?')]
+    const first = await run('(704) 555-0101', { ...defaultLeadContext(), name: 'Maria' })
+    expect(mockState.existing).toMatchObject({ telefone: '7045550101', status: 'lead_incomplete' })
+
+    mockState.llm = [text('Thanks, fixed. What is your ZIP code?')]
+    const second = await run('sorry, wrong number, it is 704-555-0102', first.context)
+    expect(second.context).toMatchObject({ phone: '7045550102', leadId: LEAD_ID })
+    expect(mockState.inserts).toHaveLength(1)
+    expect(mockState.updates).toEqual([
+      { table: 'clientes', id: LEAD_ID, patch: expect.objectContaining({ telefone: '7045550102', nome: 'Maria' }) },
+    ])
+    expect(mockState.existing).toMatchObject({ id: LEAD_ID, telefone: '7045550102', status: 'lead_incomplete' })
+    expect(notifyAdmins).toHaveBeenCalledTimes(1)
+
+    // the full save completes that same row: still one row, one alert
+    mockState.llm = [saveCall({ name: 'Maria', phone: '7045550102', zip: '28202', address: '123 Main St' })]
+    const last = await run('yes', { ...second.context, zip: '28202', zipConfirmed: true, address: '123 Main St' })
+    expect(last.context).toMatchObject({ leadSaved: true, leadId: LEAD_ID })
+    expect(mockState.inserts).toHaveLength(1)
+    expect(mockState.updates[1]).toMatchObject({ id: LEAD_ID, patch: { status: 'lead' } })
+    expect(notifyAdmins).toHaveBeenCalledTimes(1)
+  })
+
+  it('a corrected phone that is already on file takes the returning path: no second incomplete row', async () => {
+    const onFile = { id: 'client-7', status: 'ativo', telefone: '7045550104', origem: 'manual' }
+    mockState.existing = onFile
+    mockState.llm = [text('Thanks, fixed. What is your ZIP code?')]
+    const res = await run('my number is 704-555-0104', { ...defaultLeadContext(), name: 'Maria', phone: '7045550103', leadId: LEAD_ID })
+    expect(res.context).toMatchObject({ phone: '7045550104', leadId: 'client-7' })
+    expect(mockState.inserts).toHaveLength(0)
+    expect(mockState.updates).toHaveLength(0)
+    expect(onFile).toEqual({ id: 'client-7', status: 'ativo', telefone: '7045550104', origem: 'manual' })
+    expect(notifyAdmins).toHaveBeenCalledWith('newLead', expect.objectContaining({ source: 'Chat (active client)' }))
+  })
+
+  // The id comes from the browser: it moves only an incomplete chat lead that holds the old phone.
+  it('a row id that is not the incomplete lead of the old phone moves nothing', async () => {
+    const other = { id: 'client-8', status: 'ativo', telefone: '7045550105', origem: 'manual' }
+    mockState.existing = other
+    mockState.llm = [text('Thanks, fixed. What is your ZIP code?')]
+    await run('my number is 704-555-0106', { ...defaultLeadContext(), name: 'Maria', phone: '7045550105', leadId: 'client-8' })
+    expect(other).toEqual({ id: 'client-8', status: 'ativo', telefone: '7045550105', origem: 'manual' })
+    expect(mockState.inserts).toHaveLength(1)
+    expect(mockState.inserts[0].row).toMatchObject({ telefone: '7045550106', status: 'lead_incomplete' })
   })
 
   it('a second uncovered ZIP ends the chat with the phone already on file', async () => {
