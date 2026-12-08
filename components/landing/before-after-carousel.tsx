@@ -91,15 +91,13 @@ export function BeforeAfterCarousel({ items, displayMode, statCount, statRegion 
           ref={scrollerRef}
           className="flex gap-4 overflow-x-auto snap-x snap-mandatory scroll-smooth pb-2 [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]"
         >
-          {items.map((it, i) => (
+          {items.map(it => (
             <div
               key={it.id}
               data-card
               className="snap-start shrink-0 basis-full md:basis-1/2 lg:basis-1/3"
             >
-              <Card
-                priority={i === 0}
-                antes={it.imagem_antes}
+              <Card                antes={it.imagem_antes}
                 depois={it.imagem_depois}
                 titulo={it.titulo}
                 tipoServico={it.tipo_servico}

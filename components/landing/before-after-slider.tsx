@@ -1,13 +1,11 @@
 'use client';
 import { useRef, useState, PointerEvent } from 'react';
 import { BeforeAfterCaption } from './before-after-caption';
-import { BeforeAfterImage } from './before-after-image';
+import { BeforeAfterImage, BEFORE_AFTER_SIZES as SIZES } from './before-after-image';
 
-const SIZES = '(max-width: 768px) 100vw, 50vw';
-
-export function BeforeAfterSlider({ antes, depois, titulo, tipoServico, cidade, priority }: {
+export function BeforeAfterSlider({ antes, depois, titulo, tipoServico, cidade }: {
   antes: string; depois: string; titulo: string;
-  tipoServico?: string | null; cidade?: string | null; priority?: boolean;
+  tipoServico?: string | null; cidade?: string | null;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState(50);
@@ -47,7 +45,7 @@ export function BeforeAfterSlider({ antes, depois, titulo, tipoServico, cidade, 
       onPointerCancel={onUp}
     >
       <BeforeAfterImage src={depois} alt={`${titulo} — after`} fill sizes={SIZES}
-           className="object-cover" priority={priority} draggable={false} />
+           className="object-cover" draggable={false} />
       <BeforeAfterImage src={antes} alt={`${titulo} — before`} fill sizes={SIZES}
            className="object-cover"
            style={{ clipPath: `inset(0 ${100 - pos}% 0 0)` }}

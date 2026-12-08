@@ -1,12 +1,9 @@
 'use client';
 import { useEffect, useState } from 'react';
 import { BeforeAfterCaption } from './before-after-caption';
-import { BeforeAfterImage } from './before-after-image';
-
-const SIZES = '(max-width: 768px) 100vw, 50vw';
+import { BeforeAfterImage, BEFORE_AFTER_SIZES as SIZES } from './before-after-image';
 
 interface Props {
-  priority?: boolean;
   antes: string;
   depois: string;
   titulo: string;
@@ -14,7 +11,7 @@ interface Props {
   cidade?: string | null;
 }
 
-export function BeforeAfterHover({ antes, depois, titulo, tipoServico, cidade, priority }: Props) {
+export function BeforeAfterHover({ antes, depois, titulo, tipoServico, cidade }: Props) {
   const [revealed, setRevealed] = useState(false);
   const [isTouch, setIsTouch] = useState(false);
 
@@ -48,7 +45,7 @@ export function BeforeAfterHover({ antes, depois, titulo, tipoServico, cidade, p
       <BeforeAfterImage src={depois} alt={`${titulo} — after`} fill sizes={SIZES}
            className="object-cover transition-opacity duration-[250ms]"
            style={{ opacity: revealed ? 0 : 1 }}
-           priority={priority} draggable={false} />
+           draggable={false} />
       <span className="absolute right-3 top-3 z-10 rounded-full bg-black/60 px-2 py-0.5 text-xs text-white backdrop-blur">
         {badge}
       </span>
