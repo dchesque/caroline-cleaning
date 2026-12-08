@@ -32,6 +32,7 @@ import {
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { getDateRange, type Period } from '@/lib/date-range'
+import { sumRevenue } from '@/components/financeiro/totals'
 import Link from 'next/link'
 
 interface Transaction {
@@ -40,7 +41,7 @@ interface Transaction {
     valor: number
     data: string
     categoria: string
-    status: 'pago' | 'pendente'
+    status: string
     forma_pagamento?: string
 }
 
@@ -56,6 +57,13 @@ export default function ReceitasPage() {
     const { t, locale } = useAdminI18n()
     const common = t('common')
     const revT = t('finance_revenues')
+    const txT = t('finance_transaction')
+    const statusLabel: Record<string, string> = {
+        pago: txT.statusPaid,
+        pendente: txT.statusPending,
+        cancelado: txT.statusCancelled,
+        reembolsado: txT.statusRefunded,
+    }
     const supabase = createClient()
 
     const [transactions, setTransactions] = useState<Transaction[]>([])
@@ -113,12 +121,8 @@ export default function ReceitasPage() {
     }, [fetchTransactions])
 
     const calculateStats = (data: Transaction[]) => {
-        const totalPeriod = data.reduce((acc, curr) => acc + curr.valor, 0)
-        const totalPaid = data.filter(t => t.status === 'pago').reduce((acc, curr) => acc + curr.valor, 0)
-        const totalPending = data.filter(t => t.status === 'pendente').reduce((acc, curr) => acc + curr.valor, 0)
-        const average = data.length > 0 ? totalPeriod / data.length : 0
-
-        setStats({ totalPeriod, totalPaid, totalPending, average })
+        const { total, paid, pending, average } = sumRevenue(data)
+        setStats({ totalPeriod: total, totalPaid: paid, totalPending: pending, average })
     }
 
     const handleMarkAsPaid = async (id: string) => {
@@ -283,6 +287,8 @@ export default function ReceitasPage() {
                                             <SelectItem value="all">{revT.filters.allStatuses}</SelectItem>
                                             <SelectItem value="pago">{revT.filters.received}</SelectItem>
                                             <SelectItem value="pendente">{revT.filters.pending}</SelectItem>
+                                            <SelectItem value="cancelado">{txT.statusCancelled}</SelectItem>
+                                            <SelectItem value="reembolsado">{txT.statusRefunded}</SelectItem>
                                         </SelectContent>
                                     </Select>
                                 </div>
@@ -361,7 +367,7 @@ export default function ReceitasPage() {
                                             <TableCell>
                                                 <div className="flex justify-center">
                                                     <Badge variant={transaction.status === 'pago' ? 'default' : 'secondary'}>
-                                                        {transaction.status === 'pago' ? revT.table.paid : revT.table.unpaid}
+                                                        {statusLabel[transaction.status] ?? transaction.status}
                                                     </Badge>
                                                 </div>
                                             </TableCell>
@@ -373,7 +379,7 @@ export default function ReceitasPage() {
                                                         </Button>
                                                     </DropdownMenuTrigger>
                                                     <DropdownMenuContent align="end" className="w-[160px]">
-                                                        {transaction.status !== 'pago' && (
+                                                        {transaction.status === 'pendente' && (
                                                             <DropdownMenuItem onClick={() => handleMarkAsPaid(transaction.id)}>
                                                                 <CheckCircle2 className="w-4 h-4 mr-2 text-green-600" />
                                                                 {revT.table.markAsPaid}
