@@ -94,8 +94,8 @@ export default async function ContratoDetalhePage({ params }: PageProps) {
                     </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                    {contract.status === 'pendente' && (
-                        <SendContractButton contractId={contract.id} />
+                    {(contract.status === 'pendente' || contract.status === 'enviado') && (
+                        <SendContractButton contractId={contract.id} resend={contract.status === 'enviado'} />
                     )}
                     
                     {/* Button for iPad or local signature */}
