@@ -95,27 +95,27 @@ interface TabInfoProps {
 export async function TabInfo({ client }: TabInfoProps) {
     const supabase = await createClient()
 
-    // The active plan (the newest, as the edit-client form reads it). `.single()` would show "none" for two active rows.
-    const { data: recorrencia } = await supabase
-        .from('recorrencias')
-        .select('*')
-        .eq('cliente_id', client.id)
-        .eq('ativo', true)
-        .order('created_at', { ascending: false })
-        .limit(1)
-        .maybeSingle()
-
-    // Buscar tipos de serviço para labels
-    const { data: servicosTipos } = await supabase
-        .from('servicos_tipos')
-        .select('codigo, nome')
+    const [{ data: recorrencia }, { data: servicosTipos }, { data: addonsData }] = await Promise.all([
+        // The active plan (the newest, as the edit-client form reads it). `.single()` would show "none" for two active rows.
+        supabase
+            .from('recorrencias')
+            .select('*')
+            .eq('cliente_id', client.id)
+            .eq('ativo', true)
+            .order('created_at', { ascending: false })
+            .limit(1)
+            .maybeSingle(),
+        // Buscar tipos de serviço para labels
+        supabase
+            .from('servicos_tipos')
+            .select('codigo, nome'),
+        // Buscar addons para labels
+        supabase
+            .from('addons')
+            .select('codigo, nome'),
+    ])
 
     const servicosMap = servicosTipos?.reduce((acc, s) => ({ ...acc, [s.codigo]: s.nome }), {} as Record<string, string>) || {}
-
-    // Buscar addons para labels
-    const { data: addonsData } = await supabase
-        .from('addons')
-        .select('codigo, nome')
 
     const addonsMap = addonsData?.reduce((acc, a) => ({ ...acc, [a.codigo]: a.nome }), {} as Record<string, string>) || {}
 
