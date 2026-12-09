@@ -28,7 +28,8 @@ import {
     TrendingUp,
     Calendar
 } from 'lucide-react'
-import { formatCurrency, formatDate } from '@/lib/utils'
+import { formatCurrency } from '@/lib/utils'
+import { formatDate } from '@/lib/format-date'
 import {
     BarChart,
     Bar,

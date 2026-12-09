@@ -40,7 +40,8 @@ import {
     DropdownMenuItem,
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import { formatCurrency, formatDate } from '@/lib/utils'
+import { formatCurrency } from '@/lib/utils'
+import { formatDate } from '@/lib/format-date'
 import { priceAfterDiscount } from '@/lib/recurrence-form'
 import { Skeleton } from '@/components/ui/skeleton'
 

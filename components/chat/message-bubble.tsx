@@ -1,6 +1,5 @@
 import { cn } from '@/lib/utils'
 import type { ChatMessage } from '@/types/carol'
-import { format } from 'date-fns'
 
 interface MessageBubbleProps {
     message: ChatMessage
@@ -24,7 +23,7 @@ export function MessageBubble({ message }: MessageBubbleProps) {
                     "text-[10px] mt-1 text-right opacity-70",
                     isUser ? "text-white" : "text-muted-foreground"
                 )}>
-                    {message.timestamp ? format(new Date(message.timestamp), 'HH:mm') : ''}
+                    {message.timestamp ? new Date(message.timestamp).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : ''}
                 </div>
             </div>
         </div>

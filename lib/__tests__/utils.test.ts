@@ -1,4 +1,5 @@
-import { formatDate, todayNY } from '../utils'
+import { todayNY } from '../utils'
+import { formatDate } from '../format-date'
 
 describe('formatDate', () => {
   it('keeps date-only values on the same day', () => {

@@ -17,7 +17,8 @@ import {
 import { format } from 'date-fns'
 import { ptBR } from 'date-fns/locale'
 import { formatPhoneUS } from '@/lib/formatters'
-import { formatDate, todayNY } from '@/lib/utils'
+import { todayNY } from '@/lib/utils'
+import { formatDate } from '@/lib/format-date'
 import { recurrenceFormFromRow } from '@/lib/recurrence-form'
 
 const FREQUENCIA_LABELS: Record<string, string> = {
