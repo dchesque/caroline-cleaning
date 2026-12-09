@@ -10,14 +10,13 @@ export default async function FinanceiroPage() {
     // Get financial summary
     const current = getDateRange('month')
 
-    const [cur, prev] = await Promise.all([
+    // The four reads start together; the revenue error is still the one thrown first, as when they ran one group after the other.
+    const revenue = Promise.all([
         fetchRevenueTotal(supabase, 'month'),
         fetchRevenueTotal(supabase, 'last_month'),
     ])
-    if (cur.error || prev.error) throw new Error(`Failed to load revenue: ${cur.error ?? prev.error}`)
-
-    // Paged (one request stops at 1,000 rows); a failed read throws, like the revenue above, instead of showing $0.
-    const [currentExpenses, pending] = await Promise.all([
+    // Paged (one request stops at 1,000 rows); a failed read throws, like the revenue below, instead of showing $0.
+    const others = Promise.all([
         // Current month costs; sumExpenses decides which ones count, the same as Despesas and Relatórios
         fetchAll<{ valor: number; status: string }>((from, to) =>
             supabase
@@ -40,6 +39,11 @@ export default async function FinanceiroPage() {
                 .range(from, to),
         ),
     ])
+    others.catch(() => {}) // handled by the await below; avoids an unhandled rejection when the revenue throws first
+
+    const [cur, prev] = await revenue
+    if (cur.error || prev.error) throw new Error(`Failed to load revenue: ${cur.error ?? prev.error}`)
+    const [currentExpenses, pending] = await others
 
     const totalCurrentRevenue = cur.total
     const totalLastRevenue = prev.total
