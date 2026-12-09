@@ -1,5 +1,6 @@
 import { format } from 'date-fns'
 import { parseCurrency } from '@/lib/formatters'
+import { priceAfterDiscount } from '@/lib/recurrence-form'
 import { totalDuration } from './duration'
 import type { AddonSelecionado, AppointmentFormData } from '../types'
 
@@ -118,13 +119,15 @@ export function visitPayload(clienteId: string, formData: AppointmentFormData, a
  */
 export function recurrenceRow(formData: AppointmentFormData, addons: AddonSelecionado[]) {
     const weekday = new Date(`${formData.data}T12:00:00.000Z`).getUTCDay()
+    const { subtotal, desconto } = formValues(formData, addons)
     return {
         frequencia: formData.frequencia,
         dia_preferido: WEEKDAYS[weekday],
         horario: formData.horario_inicio,
         tipo_servico: formData.tipo,
         duracao_minutos: formDuration(formData, addons),
-        valor: Math.round(formValues(formData, addons).valorFinal * 100) / 100,
+        // in whole cents, rounded as the database rounds the first visit's valor_final
+        valor: priceAfterDiscount(subtotal, desconto),
         addons_selecionados: addons.flatMap(a => Array<string>(a.quantidade).fill(a.codigo)),
         data_inicio: formData.data,
         ultimo_agendamento: formData.data,

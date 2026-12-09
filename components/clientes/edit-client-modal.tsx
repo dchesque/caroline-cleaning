@@ -29,6 +29,7 @@ import { formatCurrencyInput } from '@/lib/formatters'
 import { HORARIOS } from '@/components/agenda/appointment-form/constants'
 import { isServiceTypeRefused, readInactiveRecurrences, recurrenceActivation, recurrenceChange, recurrenceFormFromRow, recurrenceInputError, toggleAddonCode, type RecurrenceForm, type RecurrenceWrite } from '@/lib/recurrence-form'
 import { runRecurrencesNow } from '@/lib/actions/recurrences'
+import { confirmPlanForStoppedClient } from '@/lib/archive-client'
 import { todayNY } from '@/lib/utils'
 import { editedClientColumns } from './client-columns'
 
@@ -53,6 +54,7 @@ interface Addon {
     nome: string
     preco: number
     ativo: boolean
+    minutos_adicionais: number | null
 }
 
 interface DiaServico {
@@ -152,7 +154,7 @@ export function EditClientModal({ open, onOpenChange, clientId, onSuccess }: Edi
                 // 1. Load Metadata
                 const [servicosRes, addonsRes] = await Promise.all([
                     supabase.from('servicos_tipos').select('id, codigo, nome, ativo, duracao_base_minutos').eq('ativo', true).order('ordem'),
-                    supabase.from('addons').select('id, codigo, nome, preco, ativo').eq('ativo', true).order('ordem')
+                    supabase.from('addons').select('id, codigo, nome, preco, ativo, minutos_adicionais').eq('ativo', true).order('ordem')
                 ])
 
                 if (servicosRes.data) setServicosDisponiveis(servicosRes.data)
@@ -310,7 +312,7 @@ export function EditClientModal({ open, onOpenChange, clientId, onSuccess }: Edi
             }
         }
         // The recurrence write: only what changed; null means no write; one-time deactivates the stored row.
-        const change = untouched ? null : recurrenceChange(loadedRecurrence?.form ?? null, formData, undefined, Object.fromEntries(servicosDisponiveis.map((s) => [s.codigo, s.duracao_base_minutos ?? 0])))
+        const change = untouched ? null : recurrenceChange(loadedRecurrence?.form ?? null, formData, undefined, Object.fromEntries(servicosDisponiveis.map((s) => [s.codigo, s.duracao_base_minutos ?? 0])), Object.fromEntries(addonsDisponiveis.map((a) => [a.codigo, a.minutos_adicionais ?? 0])))
         setIsSaving(true)
         try {
             // Read first: a failed read or a recurrence that changed since the modal opened stops everything, so no second active row is made.
@@ -335,6 +337,10 @@ export function EditClientModal({ open, onOpenChange, clientId, onSuccess }: Edi
                 if (read.error) throw read.error
                 activation = recurrenceActivation(read.inactive, read.liveAhead, change)
             }
+
+            // The plan would be ON for a customer the generator skips (paused or cancelled): "saved" would be a plan with
+            // no visits. The same question as the Agenda form, before anything is written.
+            if (change && formData.frequencia !== 'one_time' && !(await confirmPlanForStoppedClient(supabase, clientId, t))) return
 
             // Empty fields go as NULL; the service columns only when the service section was used (editedClientColumns).
             const clientData = editedClientColumns(formData, telefone, !untouched)
@@ -367,9 +373,9 @@ export function EditClientModal({ open, onOpenChange, clientId, onSuccess }: Edi
 
                 // Visits already generated are never rewritten: they keep the old weekday, time and price (or stay
                 // booked after a switch to one-time). Count them and say so, or "saved" reads as "the Agenda changed".
-                // Only for what the visits carry: a ticked add-on is a note and changes no visit.
+                // Add-ons too: the generator lists them on each visit, so a visit already generated keeps the old ones.
                 const oneTime = formData.frequencia === 'one_time'
-                if (loadedRecurrence && (oneTime || Object.keys(change).some((column) => column !== 'addons_selecionados'))) {
+                if (loadedRecurrence) {
                     const live = supabase
                         .from('agendamentos')
                         .select('id', { count: 'exact', head: true })
@@ -612,7 +618,7 @@ export function EditClientModal({ open, onOpenChange, clientId, onSuccess }: Edi
                                             </Select>
                                         </div>
                                         <div className="space-y-2">
-                                            <Label>{t('agenda').form?.baseValue} *</Label>
+                                            <Label>{clientsT.modal.fields.visitValue} *</Label>
                                             <div className="relative">
                                                 <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground">$</span>
                                                 <Input

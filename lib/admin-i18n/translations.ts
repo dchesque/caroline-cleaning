@@ -257,7 +257,7 @@ export const translations = {
             recurrenceVisitsDeferred: 'Agendamento salvo. As visitas recorrentes serão geradas pela rotina noturna.',
             recurrenceExists: 'Este cliente já tem uma recorrência ativa. Agende como avulso ou altere a recorrência no cadastro do cliente.',
             conflict: (visits: string) => `Já existe visita neste horário: ${visits}. Salvar mesmo assim?`,
-            recurrenceCustomerStopped: (status: string) => `Este cliente está marcado como "${status}". Só esta visita será criada: as próximas visitas da recorrência NÃO serão geradas enquanto o status do cliente não mudar. Salvar mesmo assim?`,
+            recurrenceCustomerStopped: (status: string) => `Este cliente está marcado como "${status}". A recorrência será salva, mas NÃO vai gerar nenhuma visita enquanto o status do cliente não voltar para Ativo: só o que for marcado à mão na Agenda acontece. Salvar mesmo assim?`,
         },
         leads: {
             title: 'Central de Leads',
@@ -392,13 +392,17 @@ export const translations = {
                 // 'pausado' e 'cancelado': o que parou e o que o admin ainda precisa fazer à mão
                 stopped: (recurrences: number, futureVisits: number | null) =>
                     (recurrences > 0
-                        ? `${recurrences} recorrência(s) desativada(s): nenhuma visita nova será criada. Para retomar depois, configure a recorrência de novo no cadastro do cliente. `
+                        ? `${recurrences} recorrência(s) desativada(s): nenhuma visita nova será criada. Para retomar depois são dois passos: voltar o status para Ativo E configurar a recorrência de novo no cadastro do cliente. `
                         : 'O cliente não tinha recorrência ativa. ') +
                     (futureVisits === null
                         ? 'Não foi possível contar as visitas futuras: confira a Agenda e cancele as que ainda estiverem marcadas.'
                         : futureVisits > 0
                             ? `${futureVisits} visita(s) de hoje em diante CONTINUAM na Agenda e o lembrete por SMS ainda sai para elas: cancele-as manualmente.`
                             : 'Não há visitas futuras na Agenda.'),
+                // voltar para 'ativo' não religa recorrência: o admin precisa saber disso e onde ligar
+                activeWithoutPlan: (plansOff: number | null) => plansOff === null
+                    ? 'Não foi possível conferir a recorrência deste cliente. Voltar para Ativo NÃO religa recorrência: abra Editar cliente, aba Serviços, e confira se há uma ligada.'
+                    : `O cliente está Ativo, mas a recorrência dele continua DESLIGADA (${plansOff} desligada(s), nenhuma ligada): nenhuma visita nova será criada. Voltar para Ativo não religa a recorrência. Para ligar: Editar cliente, aba Serviços (informe dias, horário e valor por visita e salve), ou crie a série pela Agenda.`,
             },
             deleteDialog: {
                 title: 'Arquivar cliente',
@@ -447,7 +451,8 @@ export const translations = {
                     noDays: 'Nenhum dia configurado.',
                     addDay: 'Adicionar Dia',
                     addons: 'Add-ons',
-                    addonsNote: 'Só anotação: aparecem na ficha do cliente, mas NÃO entram no valor nem nas visitas geradas pela recorrência. Some o preço no valor base e marque o add-on em cada visita, pela Agenda.',
+                    addonsNote: 'Os add-ons marcados aparecem em cada visita gerada, já incluídos no valor (na visita eles entram com preço 0). O valor por visita acima é o preço final: some nele o preço dos add-ons. Não desmarque e marque de novo o add-on na visita, pela Agenda: aí ele seria cobrado outra vez.',
+                    visitValue: 'Valor por visita',
                     accessType: 'Tipo de Acesso',
                     accessTypes: {
                         clientHome: 'Cliente em casa',
@@ -486,8 +491,8 @@ export const translations = {
                 visitsDeferred: 'Cliente salvo. Os agendamentos serão gerados pela rotina noturna.',
                 recurrenceReused: 'A recorrência anterior deste cliente foi reativada. As visitas que já estavam na Agenda foram mantidas; o novo dia, horário e valor valem depois da última delas.',
                 recurrenceVisitsKept: (visits: number | null) => visits === null
-                    ? 'Recorrência salva. Não foi possível contar as visitas já geradas: elas continuam na Agenda com o dia, horário e valor ANTIGOS. Confira a Agenda.'
-                    : `Recorrência salva, mas ${visits} visita(s) já gerada(s) continuam na Agenda com o dia, horário e valor ANTIGOS. A mudança só vale para as visitas criadas depois da última delas. Corrija ou cancele essas visitas na Agenda.`,
+                    ? 'Recorrência salva. Não foi possível contar as visitas já geradas: elas continuam na Agenda com o dia, horário, valor e add-ons ANTIGOS. Confira a Agenda.'
+                    : `Recorrência salva, mas ${visits} visita(s) já gerada(s) continuam na Agenda com o dia, horário, valor e add-ons ANTIGOS. A mudança só vale para as visitas criadas depois da última delas. Corrija ou cancele essas visitas na Agenda.`,
                 oneTimeVisitsKept: (visits: number | null) => visits === null
                     ? 'Recorrência desativada. Não foi possível contar as visitas já geradas: confira a Agenda e cancele as que não devem acontecer.'
                     : `Recorrência desativada, mas ${visits} visita(s) já gerada(s) CONTINUAM na Agenda e o lembrete por SMS ainda sai para elas. Cancele manualmente as que não devem acontecer.`,
@@ -1741,7 +1746,7 @@ export const translations = {
             recurrenceVisitsDeferred: 'Appointment saved. The recurring visits will be generated by the nightly job.',
             recurrenceExists: 'This client already has an active recurrence. Book it as one-time or change the recurrence in the client record.',
             conflict: (visits: string) => `There is already a visit at this time: ${visits}. Save anyway?`,
-            recurrenceCustomerStopped: (status: string) => `This client is marked "${status}". Only this visit will be created: the next visits of the recurrence will NOT be generated until the client's status changes. Save anyway?`,
+            recurrenceCustomerStopped: (status: string) => `This client is marked "${status}". The recurrence will be saved, but it will generate NO visit until the client's status is back to Active: only what is booked by hand in the Agenda happens. Save anyway?`,
         },
         leads: {
             title: 'Leads Hub',
@@ -1875,13 +1880,16 @@ export const translations = {
                 failedAfterRecurrences: (recurrences: number) => `The status was NOT changed${recurrences > 0 ? `, but ${recurrences} recurrence(s) of this client were already turned off` : ''}. Try again.`,
                 stopped: (recurrences: number, futureVisits: number | null) =>
                     (recurrences > 0
-                        ? `${recurrences} recurrence(s) turned off: no new visit will be created. To resume later, set the recurrence up again in the client record. `
+                        ? `${recurrences} recurrence(s) turned off: no new visit will be created. Resuming later takes two steps: set the status back to Active AND set the recurrence up again in the client record. `
                         : 'The client had no active recurrence. ') +
                     (futureVisits === null
                         ? 'Could not count the future visits: check the Agenda and cancel the ones still booked.'
                         : futureVisits > 0
                             ? `${futureVisits} visit(s) from today on are STILL in the Agenda and the SMS reminder still goes out for them: cancel them manually.`
                             : 'There are no future visits in the Agenda.'),
+                activeWithoutPlan: (plansOff: number | null) => plansOff === null
+                    ? "Could not check this client's recurrence. Back to Active does NOT turn a recurrence back on: open Edit client, Services tab, and check whether one is on."
+                    : `The client is Active, but their recurrence is still OFF (${plansOff} off, none on): no new visit will be created. Back to Active does not turn the recurrence back on. To turn it on: Edit client, Services tab (set the days, time and price per visit and save), or create the series in the Agenda.`,
             },
             deleteDialog: {
                 title: 'Archive client',
@@ -1930,7 +1938,8 @@ export const translations = {
                     noDays: 'No days configured.',
                     addDay: 'Add Day',
                     addons: 'Add-ons',
-                    addonsNote: 'A note only: they show in the client record, but are NOT added to the price or to the visits the recurrence generates. Add their price to the base value and tick the add-on on each visit, in the Agenda.',
+                    addonsNote: "The ticked add-ons show on every generated visit, already included in the price (on the visit they cost 0). The price per visit above is the final price: add the add-ons' price to it. Do not untick and tick the add-on again on the visit, in the Agenda: it would be charged again.",
+                    visitValue: 'Price per visit',
                     accessType: 'Access Type',
                     accessTypes: {
                         clientHome: 'Client at home',
@@ -1969,8 +1978,8 @@ export const translations = {
                 visitsDeferred: 'Client saved. The visits will be generated by the nightly job.',
                 recurrenceReused: "This client's previous recurrence was turned back on. The visits already in the Agenda were kept; the new day, time and price apply after the last of them.",
                 recurrenceVisitsKept: (visits: number | null) => visits === null
-                    ? 'Recurrence saved. Could not count the visits already generated: they stay in the Agenda with the OLD weekday, time and price. Check the Agenda.'
-                    : `Recurrence saved, but ${visits} visit(s) already generated stay in the Agenda with the OLD weekday, time and price. The change only applies to visits created after the last of them. Fix or cancel those visits in the Agenda.`,
+                    ? 'Recurrence saved. Could not count the visits already generated: they stay in the Agenda with the OLD weekday, time, price and add-ons. Check the Agenda.'
+                    : `Recurrence saved, but ${visits} visit(s) already generated stay in the Agenda with the OLD weekday, time, price and add-ons. The change only applies to visits created after the last of them. Fix or cancel those visits in the Agenda.`,
                 oneTimeVisitsKept: (visits: number | null) => visits === null
                     ? 'Recurrence turned off. Could not count the visits already generated: check the Agenda and cancel the ones that should not happen.'
                     : `Recurrence turned off, but ${visits} visit(s) already generated are STILL in the Agenda and the SMS reminder still goes out for them. Cancel manually the ones that should not happen.`,

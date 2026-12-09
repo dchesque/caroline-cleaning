@@ -41,6 +41,7 @@ import {
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { formatCurrency, formatDate } from '@/lib/utils'
+import { priceAfterDiscount } from '@/lib/recurrence-form'
 import { Skeleton } from '@/components/ui/skeleton'
 
 const STATUS_CONTRACT = {
@@ -65,9 +66,8 @@ interface ContractRow {
     clientes?: { nome?: string } | null
 }
 
-// What the customer signed: the agreed value after the discount (same rounding as contratos/novo).
-const finalValue = (c: ContractRow) =>
-    Math.round((Number(c.valor_acordado) || 0) * (1 - (Number(c.desconto_percentual) || 0) / 100) * 100) / 100
+// What the customer signed: the agreed value after the discount.
+const finalValue = (c: ContractRow) => priceAfterDiscount(c.valor_acordado, c.desconto_percentual)
 
 export default function ContratosPage() {
     const { t } = useAdminI18n()

@@ -46,6 +46,7 @@ interface Addon {
     nome: string
     preco: number
     ativo: boolean
+    minutos_adicionais: number | null
 }
 
 interface DiaServico {
@@ -147,7 +148,7 @@ export function ClientModal({ open, onOpenChange, onSuccess }: ClientModalProps)
             try {
                 const [servicosRes, addonsRes] = await Promise.all([
                     supabase.from('servicos_tipos').select('id, codigo, nome, ativo, duracao_base_minutos').eq('ativo', true).order('ordem'),
-                    supabase.from('addons').select('id, codigo, nome, preco, ativo').eq('ativo', true).order('ordem')
+                    supabase.from('addons').select('id, codigo, nome, preco, ativo, minutos_adicionais').eq('ativo', true).order('ordem')
                 ])
 
                 if (servicosRes.data) setServicosDisponiveis(servicosRes.data)
@@ -355,8 +356,8 @@ export function ClientModal({ open, onOpenChange, onSuccess }: ClientModalProps)
             // Se for One Time, talvez não precise de reccorencia, mas o sistema pode depender dela.
             // Vamos seguir a lógica: se One Time, não cria recorrência ativa.
 
-            // null for a one-time customer; the duration comes from the service chosen (Services screen)
-            const recurrence = recurrenceChange(null, formData, undefined, Object.fromEntries(servicosDisponiveis.map((s) => [s.codigo, s.duracao_base_minutos ?? 0])))
+            // null for a one-time customer; the duration is the chosen service's (Services screen) plus the add-ons' minutes
+            const recurrence = recurrenceChange(null, formData, undefined, Object.fromEntries(servicosDisponiveis.map((s) => [s.codigo, s.duracao_base_minutos ?? 0])), Object.fromEntries(addonsDisponiveis.map((a) => [a.codigo, a.minutos_adicionais ?? 0])))
             if (recurrence) {
                 const { error: recurrenceError } = await supabase
                     .from('recorrencias')
@@ -620,7 +621,7 @@ export function ClientModal({ open, onOpenChange, onSuccess }: ClientModalProps)
                                         </Select>
                                     </div>
                                     <div className="space-y-2">
-                                        <Label>{t('agenda').form?.baseValue} *</Label>
+                                        <Label>{clientsT.modal.fields.visitValue} *</Label>
                                         <div className="relative">
                                             <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground">$</span>
                                             <Input

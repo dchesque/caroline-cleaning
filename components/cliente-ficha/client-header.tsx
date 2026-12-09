@@ -98,6 +98,9 @@ export function ClientHeader({ client }: ClientHeaderProps) {
                 // stays on screen until dismissed: it tells the admin what is still left to do by hand
                 toast.warning(done, { description: statusT.stopped(outcome.stopped.recurrences, outcome.stopped.futureVisits), duration: Infinity, closeButton: true })
                 router.refresh() // the tabs show the recurrence, now off
+            } else if (outcome.plansOff !== undefined && outcome.plansOff !== 0) {
+                // 'ativo' turns no plan back on: said here, and it stays until dismissed, or no visit would ever appear
+                toast.warning(done, { description: statusT.activeWithoutPlan(outcome.plansOff), duration: Infinity, closeButton: true })
             } else {
                 toast.success(done)
             }

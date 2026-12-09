@@ -17,6 +17,7 @@ import {
 } from '@/components/ui/table'
 import { FileText, Plus, Eye } from 'lucide-react'
 import { format, parseISO } from 'date-fns'
+import { priceAfterDiscount } from '@/lib/recurrence-form'
 
 const STATUS_COLORS: Record<string, string> = {
     pendente: 'bg-yellow-100 text-yellow-700',
@@ -31,7 +32,7 @@ interface TabContratoProps {
 }
 
 export function TabContrato({ client }: TabContratoProps) {
-    const [contracts, setContracts] = useState<{ id: string; numero?: string | null; status: string; data_inicio: string; tipo_servico?: string | null; valor_acordado?: number | null }[]>([])
+    const [contracts, setContracts] = useState<{ id: string; numero?: string | null; status: string; data_inicio: string; tipo_servico?: string | null; valor_acordado?: number | null; desconto_percentual?: number | null }[]>([])
     const [isLoading, setIsLoading] = useState(true)
     const supabase = createClient()
 
@@ -111,7 +112,8 @@ export function TabContrato({ client }: TabContratoProps) {
                                             {contract.tipo_servico?.replace('_', ' ') || '-'}
                                         </TableCell>
                                         <TableCell>
-                                            ${Number(contract.valor_acordado).toFixed(2)}
+                                            {/* what the contract was signed for: after its discount, as on the contract page */}
+                                            ${priceAfterDiscount(contract.valor_acordado, contract.desconto_percentual).toFixed(2)}
                                         </TableCell>
                                         <TableCell>
                                             {format(parseISO(contract.data_inicio), 'dd/MM/yyyy')}
