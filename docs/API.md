@@ -93,6 +93,13 @@
   - 400: Invalid message or session ID
   - 500: Carol AI service error
 
+### Lead Chat Message
+
+**POST** `/api/lead-chat`
+- **Auth**: Not required (public). Used when `CHAT_MODE=lead`; the rate limit is in `middleware.ts`.
+- **Body**: `message` (1-2000 chars), optional `sessionId`, `history` (at most 40 turns), `context`, `browserContext`.
+- **Purpose**: Short lead-capture chat (`lib/ai/lead-chat-agent.ts`). Saves the lead and alerts the owners.
+
 ### Chat Session Status
 
 **GET** `/api/chat/status?sessionId=<sessionId>`
@@ -547,6 +554,18 @@ The three cron routes below answer **GET** only (a POST gets 405) and need the h
   - `format`: "pdf" or "csv"
 
 - **Response**: File download
+
+### Other admin routes
+
+All need an admin session (401 otherwise).
+
+| Route | What it does |
+|---|---|
+| **DELETE** `/api/admin/chat-logs/delete-all?from=YYYY-MM-DD&to=YYYY-MM-DD` | Deletes the chat logs of those New York days (both dates required) |
+| **GET** `/api/admin/tracking-events` | Lists tracking events (`event_name`, `status`, `page`, `page_size`, `from`, `to`) |
+| **GET, POST** `/api/financeiro/categorias`, **PATCH, DELETE** `/api/financeiro/categorias/[id]` | Finance categories |
+| **POST** `/api/notify` | Sends one owner alert by WhatsApp (`{ event, data }`, see `EvolutionEventType`) |
+| **POST** `/api/tracking/cache-invalidate` | Clears the Meta CAPI settings cache after the tracking settings are saved |
 
 ---
 

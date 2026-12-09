@@ -39,9 +39,6 @@ npm run type-check
 
 # Linting
 npm run lint
-
-# Format code
-npm run format
 ```
 
 ### 4. Commit Changes

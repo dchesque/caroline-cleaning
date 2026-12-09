@@ -60,11 +60,9 @@ Expected output: Node 20.x+, npm 10.x+
 
 ## Environment Configuration
 
-### Copy Environment Template
+### Create `.env.local`
 
-```bash
-cp .env.example .env.local
-```
+Create `.env.local` in the project root. `env.production.example` lists every variable name with a comment (names only).
 
 ### Configure Variables
 
@@ -126,16 +124,18 @@ TWILIO_PHONE_NUMBER=+15551234567
 3. Provision a phone number
 4. Copy credentials
 
-#### n8n Webhook (Optional - for workflow automation)
+#### Owner WhatsApp alerts (Optional - without them alerts are skipped, silently)
 ```env
-NEXT_PUBLIC_N8N_WEBHOOK_URL=https://your-n8n.com/webhook/carolinas
-N8N_WEBHOOK_SECRET=your-hmac-secret
+EVOLUTION_API_URL=
+EVOLUTION_API_KEY=
+EVOLUTION_INSTANCE_NAME=
+EVOLUTION_ADMIN_PHONE=   # digits only, no +
 ```
 
-#### Analytics (Optional)
+#### n8n and chat mode (Optional)
 ```env
-NEXT_PUBLIC_GA_ID=G-XXXXXXXXXX
-SENTRY_DSN=https://...
+N8N_WEBHOOK_SECRET=your-hmac-secret
+CHAT_MODE=full   # or lead
 ```
 
 ---
@@ -161,7 +161,7 @@ npm run dev
 
 **Access the app:**
 - Public pages: http://localhost:3000
-- Chat: http://localhost:3000/chat
+- Chat: the chat button on http://localhost:3000 (`/chat` redirects to `/`)
 - Admin login: http://localhost:3000/login
 - API endpoints: http://localhost:3000/api/*
 
@@ -296,11 +296,11 @@ After setup:
 
 1. **Explore the app**
    - Visit http://localhost:3000 (landing page)
-   - Try http://localhost:3000/chat (chat interface)
+   - Open the chat button (bottom right)
 
 2. **Create admin account**
    - Go to http://localhost:3000/login
-   - Sign up with Supabase (if auth is enabled)
+   - The app has no signup page. Create the admin user in the Supabase dashboard (Authentication > Users)
 
 3. **Review documentation**
    - [ARCHITECTURE.md](ARCHITECTURE.md) — System overview
@@ -320,8 +320,7 @@ npm run dev          # Start development server
 npm run build        # Build for production
 npm start            # Start production server
 npm run lint         # Run ESLint
-npm run format       # Format code with Prettier
-npm test             # Run tests (if configured)
+npm test             # Run tests (Jest)
 npm run type-check   # Check TypeScript types
 ```
 
@@ -331,12 +330,12 @@ npm run type-check   # Check TypeScript types
 
 | File | Purpose | Tracked |
 |---|---|---|
-| `.env.example` | Template with all variables | ✅ Yes |
+| `env.production.example` | Variable names with comments | ✅ Yes |
 | `.env.local` | Local development config | ❌ No (gitignored) |
 | `.env.production` | Production config | ❌ No (gitignored) |
 | `.env.staging` | Staging config | ❌ No (gitignored) |
 
-**Security**: Never commit `.env.local` or `.env.production`. Use `.env.example` as template.
+**Security**: Never commit `.env.local` or `.env.production`. Use `env.production.example` as the list of names.
 
 ---
 

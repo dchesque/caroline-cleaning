@@ -63,10 +63,10 @@
 | Service | Purpose | Config |
 |---------|---------|--------|
 | **OpenRouter API** | LLM gateway for Carol AI | `OPENROUTER_API_KEY` |
-| **Twilio** | SMS/WhatsApp notifications | `TWILIO_*` env vars |
-| **n8n** | Workflow automation (webhooks) | `N8N_WEBHOOK_*` env vars |
-| **Google Analytics** | Traffic & conversion tracking | `NEXT_PUBLIC_GA_ID` |
-| **Sentry** | Error tracking & monitoring | `SENTRY_DSN` |
+| **Twilio** | SMS to customers (visit reminder, contract link) | `TWILIO_*` env vars |
+| **Evolution API** | WhatsApp alerts to the owners | `EVOLUTION_*` env vars |
+| **n8n** | Workflow automation (webhooks) | `N8N_WEBHOOK_SECRET` |
+| **Meta / Google / TikTok pixels** | Tracking, set in `/admin/configuracoes/trackeamento` | `configuracoes` rows (`grupo = 'trackeamento'`) |
 
 ---
 
@@ -216,10 +216,11 @@ caroline-cleaning/
 │
 ├── supabase/                     # Database migrations & seeds
 │   ├── migrations/               # SQL migration files
-│   └── seeds/                    # Seed data scripts
+│   ├── schema.sql                # Schema snapshot
+│   └── reset.sql
 │
 ├── docs/                         # Documentation (this folder)
-├── .env.example                  # Environment variables template
+├── env.production.example        # Environment variable names
 ├── Dockerfile                    # Docker build config
 ├── next.config.ts                # Next.js configuration
 └── package.json                  # Dependencies & scripts
