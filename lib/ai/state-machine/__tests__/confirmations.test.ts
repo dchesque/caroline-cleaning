@@ -19,6 +19,7 @@ const services = () => ({
   checkZipCoverage: jest.fn(async () => ({ covered: true, area_name: 'Charlotte', additional_fee: 0 })),
   getClosedWeekdays: jest.fn(async () => [0]),
   getServiceDuration: jest.fn(async () => 120),
+  getAddons: jest.fn(async () => []),
 })
 // The handlers only touch the methods these fakes have: a partial fake stands in for the whole service / model class
 const asServices = (fake: object) => fake as unknown as Parameters<StateHandler>[2]
@@ -244,7 +245,7 @@ describe('writing confirmations: only a sentence of the closed list acts', () =>
   // correction even when it is phrased as a request: nothing is written, the date is asked again.
   it.each([
     'can we do wednesday instead', 'could you make it 3pm', 'wednesday would be better', '3pm please', 'the 16th would be better',
-    'can I change it', 'is there anything earlier?', 'a different day please',
+    'is there anything earlier?', 'a different day please',
   ])('CONFIRM_SUMMARY: "%s" is a correction: back to the date, nothing written', async m => {
     const s = services()
     const l = llm()

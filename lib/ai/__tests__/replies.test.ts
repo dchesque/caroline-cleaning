@@ -157,7 +157,7 @@ const SAMPLE: { [K in ReplyKey]: Parameters<(typeof REPLIES)[K]>[0] } = {
     name: 'John Smith', phone: '7045551234', address: '123 Main St, Fort Mill, SC 29708',
     service: 'regular', date: '2026-12-14', time: '14:00', duration: 120,
   },
-  booking_correction: {}, summary_change_address: {}, booking_cancelled_by_user: {},
+  booking_correction: {}, summary_change_address: {}, summary_what_change: { move: false, addons: true }, summary_change_addons: {}, booking_cancelled_by_user: {},
   done_booking: { name: 'John Smith', ...VISIT },
   no_upcoming_appointments: { name: 'John Smith' },
   show_appointments: { appointments: [{ ...VISIT, service: 'regular' }] },

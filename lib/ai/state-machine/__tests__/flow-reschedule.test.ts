@@ -153,6 +153,14 @@ describe('returning customer reschedules a visit', () => {
     expect(services.cancelAppointment).not.toHaveBeenCalled()
   })
 
+  it('a correction that does not say what is wrong is asked what to change: a move offers no new service', async () => {
+    const { say, context } = setup()
+    await toSummary(say)
+
+    expect(await say('can I change it')).toBe('No problem. What would you like to change: the date, the time or the address?')
+    expect(context()).toMatchObject({ state: 'CONFIRM_SUMMARY', reschedule_from_id: 'appt-1', selected_date: '2026-12-16', selected_time: '10:00' })
+  })
+
   it.each([
     ['is taken meanwhile', { status: 'conflict' as const, available_times: ['14:00'] }],
     ['cannot be booked', { status: 'error' as const }],

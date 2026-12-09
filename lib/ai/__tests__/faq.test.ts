@@ -68,6 +68,56 @@ describe('guardFaqAnswer', () => {
     'Yes, we serve Rock Hill.', 'We serve Charlotte, Fort Mill and Rock Hill!', 'Yes, Matthews is in our area.', 'Rock Hill is in our service area.',
     'We are open Monday to Friday, 8:00 AM to 6:00 PM.', 'You can pay with Venmo.',
   ])('a name that is not in the facts: %s', text => expect(guardFaqAnswer(text, F)).toBe(FAQ_FALLBACK))
+  // The same check pulls two ways: a true answer must reach the customer as it is, a "yes" the facts do not back must not.
+  // Stored here: open Monday to Saturday, four served cities in two states, and an FAQ answer that says "not Rock Hill".
+  const G: BusinessFacts = {
+    ...F,
+    hours: 'Monday, Tuesday, Wednesday, Thursday, Friday, Saturday: 8:00 AM to 6:00 PM',
+    cities: ['Charlotte NC', 'Mint Hill NC', 'Fort Mill SC', 'Indian Land SC'],
+    faq: [...F.faq, { question: 'Do you serve Rock Hill?', answer: "We don't serve Rock Hill yet." }],
+  }
+  it.each([
+    // true: the closed day, said as closed
+    ["We're open Monday to Saturday, so we're closed on Sundays.", 'kept'],
+    ['No, we are not open on Sunday.', 'kept'],
+    ['We are closed on Sundays, but open Monday to Saturday.', 'kept'],
+    ['Sunday is not a working day for us.', 'kept'],
+    // true: the open days, abbreviated
+    ["We're open Mon-Sat, 8 AM to 6 PM.", 'kept'],
+    ["Hi! I'm Carol 😊 We're open Monday through Saturday, 8:00 AM to 6:00 PM.", 'kept'],
+    // true: the states the served cities are in
+    ['Yes, we serve Fort Mill, South Carolina!', 'kept'],
+    ['Yes, we serve Charlotte, North Carolina.', 'kept'],
+    ['We serve Charlotte NC and Fort Mill SC.', 'kept'],
+    // true: a place that is not served, said as not served
+    ["Sorry, we don't serve Rock Hill yet. We serve Charlotte, Mint Hill, Fort Mill and Indian Land.", 'kept'],
+    ["We don't serve Rock Hill, Concord or Matthews yet.", 'kept'],
+    ['We serve Charlotte but not Rock Hill.', 'kept'],
+    ['Unfortunately, Rock Hill is not in our service area yet.', 'kept'],
+    ['Charlotte is covered, but Rock Hill isn’t.', 'kept'],
+    // false: a place that is not served, said as served
+    ['Yes, we serve Rock Hill.', 'replaced'], // its two words are in the stored FAQ answer, which denies it
+    ['Yes, we cover these areas: Concord, Charlotte and Matthews.', 'replaced'],
+    ['Yes - Concord is covered.', 'replaced'],
+    ['Yes, we cover the Charlotte/Concord area.', 'replaced'],
+    ['Yes, we serve ROCK HILL.', 'replaced'],
+    ['Yes, we serve Indian Hill.', 'replaced'], // one word of each of two served cities
+    ['We serve Charlotte, Fort Mill and Rock Hill!', 'replaced'],
+    ['Yes, Matthews is in our area.', 'replaced'],
+    ["We don't only serve Charlotte, we also serve Rock Hill.", 'replaced'],
+    ['Yes, we serve Rock Hill, but not Columbia.', 'replaced'],
+    ['We serve Fort Mill, so Rock Hill is no problem.', 'replaced'],
+    ['We serve all of South Carolina and Georgia.', 'replaced'],
+    // false: a closed day, said as open
+    ['Yes, we are open on Sundays.', 'replaced'],
+    ['We are open Monday to Sunday.', 'replaced'],
+    ["No, we're not closed on Sundays.", 'replaced'],
+    // false: a name from nowhere
+    ['You can pay with Venmo.', 'replaced'],
+    // cannot be told from the stored data: the safe side
+    ['Rock Hill is outside our service area.', 'replaced'],
+    ['Sundays we are closed.', 'replaced'],
+  ])('%s is %s', (text, result) => expect(guardFaqAnswer(text, G)).toBe(result === 'kept' ? text : FAQ_FALLBACK))
   it('a name the admin stored is let through, in any city of the list, and so is the name Carol goes by', () => {
     const many = { ...F, cities: [...F.cities, ...Array.from({ length: 44 }, (_, i) => `Town${i} NC`), 'Tega Cay SC'] }
     for (const text of ['Yes, we serve Charlotte and Fort Mill.', 'Yes! We bring all equipment. Our team can help.', 'Yes, Tega Cay is in our area.',

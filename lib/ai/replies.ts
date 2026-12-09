@@ -26,7 +26,7 @@ export function formatTime12(hhmm: string): string {
   return `${h % 12 === 0 ? 12 : h % 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`
 }
 
-const SERVICE_NAMES: Record<string, string> = {
+export const SERVICE_NAMES: Record<string, string> = {
   regular: 'Regular cleaning',
   deep: 'Deep cleaning',
   move_in_out: 'Move-in/move-out cleaning',
@@ -177,6 +177,11 @@ export const REPLIES = {
     "No problem, let's pick a new date. What day works for you?",
   summary_change_address: (_: NoData) =>
     'No problem. What is the right address, including the ZIP code?',
+  // The correction did not say what is wrong. A move keeps the service and the add-ons of the visit it replaces.
+  summary_what_change: (d: { move: boolean; addons?: boolean }) =>
+    `No problem. What would you like to change: ${d.move ? '' : `the service, ${d.addons ? 'the add-ons, ' : ''}`}the date, the time or the address?`,
+  // Said before the add-on list is shown again (ask_addons follows in the same reply)
+  summary_change_addons: (_: NoData) => "No problem, let's go over the add-ons again.",
   booking_cancelled_by_user: (_: NoData) =>
     "No problem, I won't book it. Would you like to pick another date, or is there anything else I can help with?",
   // Said in the same reply that books. The only message that follows is the reminder text (the reminders cron)
