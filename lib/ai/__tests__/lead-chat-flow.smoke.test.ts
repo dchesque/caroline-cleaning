@@ -85,6 +85,12 @@ jest.mock('@/lib/supabase/server', () => ({
       }),
       update: (patch: Record<string, unknown>) => {
         const where: Record<string, unknown> = {}
+        const apply = () => {
+          const row = mockState.existing as Record<string, unknown> | null
+          const hit = !!row && Object.keys(where).every(col => row[col] === undefined || row[col] === where[col])
+          if (hit) Object.assign(row, patch)
+          return hit
+        }
         const query = {
           eq: (col: string, val: unknown) => {
             if (col === 'id') mockState.updates.push({ table, id: val, patch })
@@ -92,13 +98,12 @@ jest.mock('@/lib/supabase/server', () => ({
             return query
           },
           // .select() after an update: the rows it changed. The patch lands only when every filter matches the row.
-          select: async () => {
-            const row = mockState.existing as Record<string, unknown> | null
-            const hit = !!row && Object.keys(where).every(col => row[col] === undefined || row[col] === where[col])
-            if (hit) Object.assign(row, patch)
-            return { data: hit ? [{ id: where.id }] : [], error: null }
+          select: async () => ({ data: apply() ? [{ id: where.id }] : [], error: null }),
+          // awaited without .select(): same filters, no rows returned
+          then: (resolve: (v: unknown) => unknown) => {
+            apply()
+            return resolve({ data: null, error: null })
           },
-          then: (resolve: (v: unknown) => unknown) => resolve({ error: null }),
         }
         return query
       },
@@ -195,13 +200,16 @@ describe('whole conversation', () => {
     expect(context.zip).toBeNull()
     expect(context.zipRejectedCount).toBe(1)
 
-    // 7. A covered ZIP is confirmed.
+    // 7. A covered ZIP is confirmed, and goes on the row of step 5 at once: a visitor who leaves
+    //    here shows as inside the area.
     await say('29708', text('Great, we serve that area! What is the street address?'))
     expect(context.zip).toBe('29708')
     expect(context.zipConfirmed).toBe(true)
     expect(context.leadSaved).toBe(false)
     expect(mockState.inserts).toHaveLength(1)
-    expect(mockState.updates).toHaveLength(0)
+    expect(mockState.updates).toEqual([{ table: 'clientes', id: LEAD_ID, patch: { zip_code: '29708' } }])
+    expect(mockState.existing).toMatchObject({ id: LEAD_ID, status: 'lead_incomplete', zip_code: '29708' })
+    expect(notifyAdmins).toHaveBeenCalledTimes(1)
 
     // 8. The address comes through the tool call. The model gets name casing, phone and ZIP wrong
     //    on purpose: the saved row must carry the context's values. The save completes the row of
@@ -214,8 +222,8 @@ describe('whole conversation', () => {
     expect(context.leadSaved).toBe(true)
     expect(context.address).toBe('12 Oak St, Fort Mill')
     expect(mockState.inserts).toHaveLength(1)
-    expect(mockState.updates).toHaveLength(1)
-    expect(mockState.updates[0]).toMatchObject({
+    expect(mockState.updates).toHaveLength(2)
+    expect(mockState.updates[1]).toMatchObject({
       table: 'clientes',
       id: LEAD_ID,
       patch: { nome: 'Maria Silva', zip_code: '29708', endereco_completo: '12 Oak St, Fort Mill', status: 'lead' },
@@ -232,7 +240,7 @@ describe('whole conversation', () => {
     expect(closing.message).toMatch(/any other questions/)
     expect(context.askedClosingQuestion).toBe(true)
     expect(mockState.inserts).toHaveLength(1)
-    expect(mockState.updates).toHaveLength(1)
+    expect(mockState.updates).toHaveLength(2)
 
     // 10. "no" ends the chat.
     await say('no')
@@ -310,6 +318,18 @@ describe('single-turn flows', () => {
     expect(other).toEqual({ id: 'client-8', status: 'ativo', telefone: '7045550105', origem: 'manual' })
     expect(mockState.inserts).toHaveLength(1)
     expect(mockState.inserts[0].row).toMatchObject({ telefone: '7045550106', status: 'lead_incomplete' })
+  })
+
+  // The id comes from the browser: the ZIP lands only on the incomplete chat lead that holds this phone.
+  it.each([
+    ['a client', { id: 'client-9', status: 'ativo', telefone: '7045551234', origem: 'manual' }],
+    ['a lead of another phone', { id: 'client-9', status: 'lead_incomplete', telefone: '7045550000', origem: 'lead_chat' }],
+  ])('a confirmed ZIP is not written on a row that is %s', async (_name, row) => {
+    mockState.existing = { ...row }
+    mockState.llm = [text('Great, we serve that area! What is the street address?')]
+    const res = await run('28202', complete({ zip: null, zipConfirmed: false, address: null, leadId: 'client-9' }))
+    expect(res.context.zipConfirmed).toBe(true)
+    expect(mockState.existing).toEqual(row)
   })
 
   it('a second uncovered ZIP ends the chat with the phone already on file', async () => {

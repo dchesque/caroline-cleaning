@@ -829,6 +829,26 @@ async function saveIncompleteLead(
   }
 }
 
+/**
+ * A ZIP confirmed after the phone went on file is added to that row, so a visitor who leaves before
+ * the address still shows as inside the area. The id comes from the browser: phone, status and
+ * origem keep it off any other row.
+ */
+async function saveConfirmedZip(leadId: string, phone: string | null, zip: string): Promise<void> {
+  try {
+    const { error } = await createAdminClient()
+      .from('clientes')
+      .update({ zip_code: zip })
+      .eq('id', leadId)
+      .eq('telefone', normalizePhone(phone ?? '') ?? '')
+      .eq('status', 'lead_incomplete')
+      .eq('origem', 'lead_chat')
+    if (error) logger.error('[lead-chat] confirmed zip not saved', { error: error.message })
+  } catch (err) {
+    logger.error('[lead-chat] confirmed zip not saved', { error: String(err) })
+  }
+}
+
 // ─── Main entry point ─────────────────────────────────────────────────────────
 
 const CLOSING_SIGNALS = [
@@ -1008,6 +1028,8 @@ export async function processLeadMessage(req: LeadChatRequest): Promise<LeadChat
     // A save that failed keeps the id the conversation already has; the next turn tries again only without one.
     const saved = await saveIncompleteLead(updatedContext, req.browserContext?.clientIp, prior)
     if (saved) updatedContext.leadId = saved.id
+  } else if (extracted.zip && updatedContext.leadId) {
+    await saveConfirmedZip(updatedContext.leadId, updatedContext.phone, extracted.zip)
   }
 
   // The area could not be checked (database error). That is neither "we serve you" nor "we don't",

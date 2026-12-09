@@ -63,12 +63,17 @@ jest.mock('@/lib/supabase/server', () => ({
           },
         }),
       }),
-      update: (patch: Record<string, unknown>) => ({
-        eq: async () => {
-          mockDb.updates.push(patch)
-          return { error: mockDb.updateError }
-        },
-      }),
+      // awaited after any number of .eq(), like the real builder
+      update: (patch: Record<string, unknown>) => {
+        const query = {
+          eq: () => query,
+          then: (resolve: (v: unknown) => unknown) => {
+            mockDb.updates.push(patch)
+            return resolve({ data: null, error: mockDb.updateError })
+          },
+        }
+        return query
+      },
     }),
   }),
 }))
