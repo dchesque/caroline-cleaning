@@ -74,7 +74,7 @@ export async function POST(request: NextRequest) {
                 if (typeof appointment_id !== 'string' || !appointment_id || typeof client_id !== 'string' || !client_id) {
                     return NextResponse.json({ error: 'appointment_id and client_id are required' }, { status: 400 })
                 }
-                result = await actionCancelAppointment(services, appointment_id, client_id, typeof reason === 'string' ? reason : '')
+                result = await actionCancelAppointment(supabase, services, appointment_id, client_id, typeof reason === 'string' ? reason : '')
                 break
             }
 
@@ -205,7 +205,8 @@ async function actionCreateAppointment(services: CarolServices, sessionId: strin
         // `limit` did not exist before, so it goes out as an error with its own message.
         switch (result.status) {
             case 'created':
-                notifyAdmins('newAppointment', {
+                // A visit this client already held is not a new visit: the owners heard of it when it was made
+                if (!result.already_booked) notifyAdmins('newAppointment', {
                     name: result.details?.client_name,
                     service: result.details?.service ?? service_type,
                     date: result.details?.date ?? date,
@@ -264,13 +265,39 @@ async function actionConfirmAppointment(services: CarolServices, params: Confirm
 }
 
 // Cancelar agendamento
-async function actionCancelAppointment(services: CarolServices, appointmentId: string, clienteId: string, reason: string) {
+async function actionCancelAppointment(supabase: SupabaseClient, services: CarolServices, appointmentId: string, clienteId: string, reason: string) {
     try {
-        return await services.cancelAppointment(appointmentId, clienteId, reason)
+        const result = await services.cancelAppointment(appointmentId, clienteId, reason)
+        // not_found changed nothing, so a repeated call alerts nobody
+        if (result.status === 'cancelled') await alertCancelled(supabase, appointmentId)
+        return result
     } catch (e) {
         logger.error('[Cancel Appointment] Error', { error: errorCode(e) })
         return { status: 'error', message: 'Internal error processing request' }
     }
+}
+
+/** The route only gets ids: reads what the alert shows. A read that fails still alerts, without the details. Never throws. */
+async function alertCancelled(supabase: SupabaseClient, appointmentId: string) {
+    type Visit = { tipo?: string; data?: string; horario_inicio?: string; clientes?: { nome?: string; telefone?: string } | null }
+    let visit: Visit | null = null
+    try {
+        const { data } = await supabase
+            .from('agendamentos')
+            .select('tipo, data, horario_inicio, clientes(nome, telefone)')
+            .eq('id', appointmentId)
+            .maybeSingle()
+        visit = data as Visit | null
+    } catch {
+        // the visit is cancelled either way
+    }
+    notifyAdmins('appointmentCancelled', {
+        name: visit?.clientes?.nome,
+        phone: visit?.clientes?.telefone,
+        service: visit?.tipo,
+        date: visit?.data,
+        time: visit?.horario_inicio?.slice(0, 5),
+    }).catch(() => {})
 }
 
 // Enviar orçamento (no equivalent in CarolServices, kept inline)
@@ -323,10 +350,13 @@ async function actionScheduleCallback(services: CarolServices, sessionId: string
     try {
         const { client_id, preferred_time, notes } = params
         const phone = storedPhone(params.phone)
-        return await services.scheduleCallback(
+        const result = await services.scheduleCallback(
             { client_id, phone, preferred_time, notes } as CallbackParams,
             sessionId
         )
+        // Someone is waiting for a call: the owners get who to call and when, once per call back recorded
+        if (result.status === 'scheduled') notifyAdmins('callbackRequested', { phone, time: preferred_time }).catch(() => {})
+        return result
     } catch (e) {
         logger.error('[Schedule Callback] Error', { error: errorCode(e) })
         return { status: 'error', message: 'Internal error processing request' }

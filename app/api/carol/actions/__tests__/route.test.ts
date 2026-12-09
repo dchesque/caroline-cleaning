@@ -7,10 +7,17 @@ const createLead = jest.fn()
 const findCustomerByPhone = jest.fn()
 const updateLead = jest.fn()
 const createAppointment = jest.fn()
+const scheduleCallback = jest.fn()
 const fireServerConversion = jest.fn()
 const insert = jest.fn(async () => ({ error: null }))
+// The one read of the route: the visit that was cancelled, for the owners' alert
+const readVisit = jest.fn()
 
-jest.mock('@/lib/supabase/server', () => ({ createAdminClient: () => ({ from: () => ({ insert }) }) }))
+jest.mock('@/lib/supabase/server', () => ({
+  createAdminClient: () => ({
+    from: () => ({ insert, select: () => ({ eq: () => ({ maybeSingle: () => readVisit() }) }) }),
+  }),
+}))
 jest.mock('@/lib/services/carol-services', () => ({
   CarolServices: jest.fn(() => ({
     cancelAppointment: (...a: unknown[]) => cancelAppointment(...a),
@@ -18,6 +25,7 @@ jest.mock('@/lib/services/carol-services', () => ({
     findCustomerByPhone: (...a: unknown[]) => findCustomerByPhone(...a),
     updateLead: (...a: unknown[]) => updateLead(...a),
     createAppointment: (...a: unknown[]) => createAppointment(...a),
+    scheduleCallback: (...a: unknown[]) => scheduleCallback(...a),
   })),
 }))
 jest.mock('@/lib/tracking/server', () => ({ fireServerConversion: (...a: unknown[]) => fireServerConversion(...a) }))
@@ -26,6 +34,7 @@ jest.mock('@/lib/logger', () => ({ logger: { error: jest.fn(), warn: jest.fn(), 
 
 import { POST } from '../route'
 import { logger } from '@/lib/logger'
+import { notifyAdmins } from '@/lib/services/evolutionService'
 
 const cancel = (params: Record<string, unknown>) =>
   POST(new NextRequest('http://localhost/api/carol/actions', {
@@ -144,5 +153,90 @@ describe('POST /api/carol/actions: create_lead', () => {
     expect(await (await create()).json()).toMatchObject({ result: { status: 'error' } })
     expect(logger.error).toHaveBeenCalledWith('[Create Lead] Error', { error: '23505' })
     expect(JSON.stringify((logger.error as jest.Mock).mock.calls)).not.toMatch(/John|7045551234/)
+  })
+})
+
+// One alert per real event, and an alert that fails never changes what n8n is answered
+describe('POST /api/carol/actions: owners\' alerts', () => {
+  const act = (action: string, params: Record<string, unknown>) =>
+    POST(new NextRequest('http://localhost/api/carol/actions', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: 'Bearer test-secret' },
+      body: JSON.stringify({ action, session_id: 's1', params }),
+    }))
+  const booking = { client_id: 'c1', service_type: 'regular', date: '2026-12-20', time: '10:00' }
+  const details = { client_name: 'Jane Doe', service: 'regular', date: '2026-12-20', time: '10:00', duration: 180, address: null }
+  const visit = { tipo: 'deep', data: '2026-12-20', horario_inicio: '10:00:00', clientes: { nome: 'Jane Doe', telefone: '7045559876' } }
+
+  beforeEach(() => {
+    jest.clearAllMocks()
+    ;(notifyAdmins as jest.Mock).mockImplementation(async () => undefined)
+    readVisit.mockResolvedValue({ data: visit, error: null })
+    cancelAppointment.mockResolvedValue({ status: 'cancelled' })
+    scheduleCallback.mockResolvedValue({ status: 'scheduled', callback_id: 'cb1', message: '' })
+  })
+
+  it('a visit that was created is announced once', async () => {
+    createAppointment.mockResolvedValue({ status: 'created', appointment_id: 'a1', details })
+    await act('create_appointment', booking)
+    expect(notifyAdmins).toHaveBeenCalledTimes(1)
+    expect(notifyAdmins).toHaveBeenCalledWith('newAppointment', expect.objectContaining({ name: 'Jane Doe', date: '2026-12-20', time: '10:00' }))
+  })
+
+  it('a visit the client already held is not announced again', async () => {
+    createAppointment.mockResolvedValue({ status: 'created', appointment_id: 'a1', already_booked: true, details })
+    const res = await act('create_appointment', booking)
+    expect(await res.json()).toMatchObject({ success: true, result: { status: 'created', appointment_id: 'a1' } })
+    expect(notifyAdmins).not.toHaveBeenCalled()
+  })
+
+  it('a call back that was recorded: the phone to call and when', async () => {
+    const res = await act('schedule_callback', { client_id: 'c1', phone: '+1 (704) 555-9876', preferred_time: 'after 3pm' })
+    expect(await res.json()).toMatchObject({ success: true, result: { status: 'scheduled' } })
+    expect(notifyAdmins).toHaveBeenCalledTimes(1)
+    expect(notifyAdmins).toHaveBeenCalledWith('callbackRequested', { phone: '7045559876', time: 'after 3pm' })
+  })
+
+  it('a call back that was not recorded: no alert', async () => {
+    scheduleCallback.mockResolvedValue({ status: 'error', message: '' })
+    await act('schedule_callback', { phone: '7045559876', preferred_time: 'after 3pm' })
+    expect(notifyAdmins).not.toHaveBeenCalled()
+  })
+
+  it('a visit that was cancelled: who, which service, day and time', async () => {
+    const res = await act('cancel_appointment', { appointment_id: 'a1', client_id: 'c1' })
+    expect(res.status).toBe(200)
+    expect(notifyAdmins).toHaveBeenCalledTimes(1)
+    expect(notifyAdmins).toHaveBeenCalledWith('appointmentCancelled', {
+      name: 'Jane Doe', phone: '7045559876', service: 'deep', date: '2026-12-20', time: '10:00',
+    })
+  })
+
+  it.each(['not_found', 'error'])('a cancel that answers %s: no alert, nothing is read', async status => {
+    if (status === 'error') cancelAppointment.mockRejectedValue(new Error('cancelAppointment failed'))
+    else cancelAppointment.mockResolvedValue({ status })
+    await act('cancel_appointment', { appointment_id: 'a1', client_id: 'c1' })
+    expect(readVisit).not.toHaveBeenCalled()
+    expect(notifyAdmins).not.toHaveBeenCalled()
+  })
+
+  it('the visit cannot be read: the cancel is still a success and the owners still hear of it', async () => {
+    readVisit.mockRejectedValue(new Error('db down'))
+    const res = await act('cancel_appointment', { appointment_id: 'a1', client_id: 'c1' })
+    expect(await res.json()).toMatchObject({ success: true, result: { status: 'cancelled' } })
+    expect(notifyAdmins).toHaveBeenCalledTimes(1)
+    expect(notifyAdmins).toHaveBeenCalledWith('appointmentCancelled', {})
+  })
+
+  it.each([
+    ['create_appointment', booking, 'created'],
+    ['schedule_callback', { phone: '7045559876', preferred_time: 'after 3pm' }, 'scheduled'],
+    ['cancel_appointment', { appointment_id: 'a1', client_id: 'c1' }, 'cancelled'],
+  ])('%s: an alert that fails does not fail the action', async (action, params, status) => {
+    createAppointment.mockResolvedValue({ status: 'created', appointment_id: 'a1', details })
+    ;(notifyAdmins as jest.Mock).mockRejectedValue(new Error('evolution down'))
+    const res = await act(action, params)
+    expect(res.status).toBe(200)
+    expect(await res.json()).toMatchObject({ success: true, result: { status } })
   })
 })
