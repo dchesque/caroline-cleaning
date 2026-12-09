@@ -17,6 +17,12 @@ const nextConfig: NextConfig = {
   compress: true,
   poweredByHeader: false,
 
+  // typescript only reads next.config.ts at build time; the standalone server has the config inlined
+  // (__NEXT_PRIVATE_STANDALONE_CONFIG), so keep it out of the image.
+  outputFileTracingExcludes: {
+    "*": ["**/node_modules/typescript/**/*"],
+  },
+
   typescript: {
     // ⚠️ Apenas temporariamente se necessário
     ignoreBuildErrors: false,
