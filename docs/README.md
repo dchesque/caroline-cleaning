@@ -1,152 +1,39 @@
-# Chesque Premium Cleaning - Complete Documentation
+# Documentation index
 
-**Status:** Production  
-**Last Updated:** April 2026  
-**Maintainers:** Development Team
+Project rules for coding agents are in [`../CLAUDE.md`](../CLAUDE.md). The root [`../README.md`](../README.md) has the commands. Each file below is listed once. Where a doc and the code differ, the code is right: fix the doc.
 
----
+## Start
 
-## 📚 Documentation Index
+- [GETTING_STARTED.md](GETTING_STARTED.md): install, environment variables, first run.
+- [DEVELOPMENT.md](DEVELOPMENT.md): workflow, tests, commits.
+- [ARCHITECTURE.md](ARCHITECTURE.md): stack and folder layout.
 
-### Getting Started
-- **[GETTING_STARTED.md](GETTING_STARTED.md)** — Installation, environment setup, and first run
-- **[ARCHITECTURE.md](ARCHITECTURE.md)** — System design, tech stack, and high-level overview
-- **[API.md](API.md)** — All API endpoints, webhooks, and integrations
+## Reference
 
-### Core Features
-- **[features/CAROL_AI.md](features/CAROL_AI.md)** — Carol AI secretary implementation and behavior
+- [API.md](API.md): every route under `app/api`, auth, bodies, cron schedules. The only list of API routes.
+- [ROUTES_SCREENS.md](ROUTES_SCREENS.md): public pages and admin screens, sidebar.
+- [DATABASE.md](DATABASE.md): tables, functions, RLS (December 2024 design snapshot; the live shape is `supabase/schema.sql` and `supabase/migrations/`).
+- [features/CAROL_AI.md](features/CAROL_AI.md): how Carol (the full chat) works.
+- [SECURITY.md](SECURITY.md): authentication, authorization, secrets, hardening.
+- [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md): colors, type, components.
+- [email-templates-en.html](email-templates-en.html) and [email-templates.html](email-templates.html): Supabase Auth email templates (English, Portuguese). Paste them in the Supabase dashboard.
 
-### Development & Operations
-- **[DATABASE.md](DATABASE.md)** — Schema, migrations, and data models
-- **[DESIGN_SYSTEM.md](DESIGN_SYSTEM.md)** — UI components, styles, and design guidelines
-- **[DEVELOPMENT.md](DEVELOPMENT.md)** — Development workflow, testing, and contributing
-- **[DEPLOYMENT.md](DEPLOYMENT.md)** — Docker deployment, environment config, and production setup
-- **[SECURITY.md](SECURITY.md)** — Authentication, authorization, and data protection
+## Operate
 
-### Product & Planning
-- **[PRD.md](PRD.md)** — Product Requirements Document (vision, features, metrics)
-- **[ROUTES_SCREENS.md](ROUTES_SCREENS.md)** — Complete routes map and UI screens
+- [DEPLOYMENT.md](DEPLOYMENT.md): deploy runbook. Build args, GitHub and Easypanel settings, migration order, health checks, rollback.
+- [changelog.md](changelog.md): what changed in each version.
 
----
+## Product
 
-## 🚀 Quick Links
+- [PRD.md](PRD.md): product requirements (vision and scope; the code is the truth on details).
+- [roadmap.md](roadmap.md): planned admin features.
+- [superpowers/2026-12-08-lista-do-dono-e-decisoes.md](superpowers/2026-12-08-lista-do-dono-e-decisoes.md): what only the owner can do, and the decisions taken for the owner, after the December 2026 fixes (Portuguese).
 
-### For New Developers
-1. Start with [GETTING_STARTED.md](GETTING_STARTED.md)
-2. Review [ARCHITECTURE.md](ARCHITECTURE.md) for system overview
-3. Read [DEVELOPMENT.md](DEVELOPMENT.md) for workflow guidelines
-4. Check [SECURITY.md](SECURITY.md) for auth patterns
+## History
 
-### For Feature Development
-1. Check [ROUTES_SCREENS.md](ROUTES_SCREENS.md) for UI structure
-2. Review relevant feature doc in `features/`
-3. Refer to [DATABASE.md](DATABASE.md) for data models
-4. Check [API.md](API.md) for backend endpoints
+Kept for the record. They describe work that is done or code that has changed. Do not follow them as instructions.
 
-### For Operations
-1. Read [DEPLOYMENT.md](DEPLOYMENT.md) for production setup
-2. Review [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md) for brand consistency
-3. Check feature docs for integration details
-
----
-
-## 📋 Project Overview
-
-**Chesque Premium Cleaning** is a complete platform that combines:
-
-- **Carol AI**: 24/7 automated customer service secretary
-- **Landing Page**: Premium lead capture and conversion
-- **Chat System**: Real-time client-company communication
-- **Admin Panel**: Full operational management (scheduling, CRM, financials)
-- **Webhooks**: n8n integration for automation
-- **Notifications**: SMS/WhatsApp alerts via Twilio
-
-### Tech Stack
-- **Framework**: Next.js 15 (App Router)
-- **Language**: TypeScript
-- **Database**: Supabase (PostgreSQL)
-- **Auth**: Supabase Auth
-- **UI**: Tailwind CSS + shadcn/ui
-- **Integrations**: n8n, Twilio, OpenRouter
-- **Deployment**: Docker + Easypanel
-
----
-
-## 🔄 Documentation Structure
-
-Each document is self-contained but links to related docs. Start from this README and navigate based on your needs:
-
-```
-README (you are here)
-  ├── Getting Started & Setup
-  │   ├── GETTING_STARTED.md
-  │   ├── ARCHITECTURE.md
-  │   └── DEVELOPMENT.md
-  │
-  ├── Features & Implementation
-  │   ├── features/
-  │   ├── API.md
-  │   ├── DATABASE.md
-  │   └── ROUTES_SCREENS.md
-  │
-  ├── Design & UX
-  │   └── DESIGN_SYSTEM.md
-  │
-  ├── Production & Security
-  │   ├── DEPLOYMENT.md
-  │   └── SECURITY.md
-```
-
----
-
-## ❓ Finding What You Need
-
-| I want to... | Read this |
-|---|---|
-| Set up the app locally | [GETTING_STARTED.md](GETTING_STARTED.md) |
-| Understand the system architecture | [ARCHITECTURE.md](ARCHITECTURE.md) |
-| Build a new feature | [features/](features/) + [ROUTES_SCREENS.md](ROUTES_SCREENS.md) |
-| Query the database | [DATABASE.md](DATABASE.md) |
-| Deploy to production | [DEPLOYMENT.md](DEPLOYMENT.md) |
-| Implement security/auth | [SECURITY.md](SECURITY.md) |
-| Design a UI component | [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md) |
-| Integrate with n8n | [API.md](API.md) + [features/CAROL_AI.md](features/CAROL_AI.md) |
-| Understand Carol AI | [features/CAROL_AI.md](features/CAROL_AI.md) |
-| Check all API endpoints | [API.md](API.md) |
-| Review app routes | [ROUTES_SCREENS.md](ROUTES_SCREENS.md) |
-
----
-
-## 📝 Documentation Standards
-
-- All docs use **Markdown** with clear headings and navigation
-- Code examples are **tested** and follow project conventions
-- Each doc has a **Table of Contents** at the top
-- Links between docs use relative paths for portability
-
----
-
-## 🤝 Contributing to Docs
-
-When updating documentation:
-
-1. Keep docs **synchronized** with code changes
-2. Add a **timestamp** when updating a doc
-3. Link related docs together
-4. Delete outdated docs (git keeps the history)
-5. Update this README's index if adding new docs
-
----
-
-## 📞 Support
-
-For questions or clarifications:
-- Check the relevant doc first
-- Review [DEVELOPMENT.md](DEVELOPMENT.md) for workflow guidelines
-- Check [SECURITY.md](SECURITY.md) for auth/permissions issues
-- Review git history: `git log --grep="<feature>"` for context
-
----
-
-**Last maintained:** 2026-04-09  
-**Next review:** Quarterly or after major features
+- [SECURITY_AUDIT_REPORT.md](SECURITY_AUDIT_REPORT.md): security audit of April 2026 (fixed since).
+- [lead-chat-bugs-analysis.md](lead-chat-bugs-analysis.md), [lead-chat-fixes-proposal.md](lead-chat-fixes-proposal.md), [lead-chat-code-review.md](lead-chat-code-review.md), [lead-chat-corrections-summary.md](lead-chat-corrections-summary.md): lead chat bug round of April 2026.
+- [lead-chat-flow.png](lead-chat-flow.png), [lead-chat-flow-philosophy.md](lead-chat-flow-philosophy.md), [generate_flow.py](generate_flow.py): the lead chat flow chart of April 2026 and the script that drew it (the flow has changed since).
+- `superpowers/plans/` and `superpowers/specs/`: plans and designs of the work done in April and December 2026. Newest first by file name; none is open.
