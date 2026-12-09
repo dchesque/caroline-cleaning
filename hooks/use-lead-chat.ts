@@ -11,7 +11,7 @@ import type { TrackingEventName, CustomData, UserData } from '@/lib/tracking/typ
 import { getClientBrowserContext } from '@/lib/tracking/browser-context'
 import { firstChatMessage } from '@/lib/formatters'
 import { useBusinessSettings } from '@/lib/context/business-settings-context'
-import { SEND_FAILED, refusalTextForTest } from './use-carol-chat'
+import { SEND_FAILED, refusalTextForTest, typingDelayLeft } from './use-carol-chat'
 
 // Marker used to exclude synthetic (client-generated) messages from
 // the history we send to the LLM — they were never part of a real LLM exchange.
@@ -171,6 +171,7 @@ export function useLeadChat() {
 
       // What the visitor reads if this fails: never the text of a network or parser error (same as the Carol chat)
       let failure = SEND_FAILED
+      const sentAt = Date.now()
       try {
         const response = await fetch('/api/lead-chat', {
           method: 'POST',
@@ -211,8 +212,8 @@ export function useLeadChat() {
           prev.map((m) => (m.id === userMessage.id ? { ...m, status: 'sent' as const } : m))
         )
 
-        // Typing delay for human feel
-        await new Promise((resolve) => setTimeout(resolve, 1500))
+        // Typing delay for human feel: the dots show at least 1.5 s from the send, not 1.5 s after the answer
+        await new Promise((resolve) => setTimeout(resolve, typingDelayLeft(sentAt, 1500)))
 
         const assistantMessage: ChatMessage = {
           id: nanoid(),

@@ -2,7 +2,18 @@ jest.mock('nanoid', () => ({ nanoid: () => 'x' }))
 jest.mock('@/components/tracking/tracking-provider', () => ({ useTracking: () => ({}) }))
 jest.mock('@/lib/context/business-settings-context', () => ({ useBusinessSettings: () => ({}) }))
 
-import { refusalTextForTest as text } from '../use-carol-chat'
+import { refusalTextForTest as text, typingDelayLeft } from '../use-carol-chat'
+
+describe('typingDelayLeft: the typing dots wait only for what is left of the minimum', () => {
+  it('a fast answer still shows the dots for the whole minimum, counted from the send', () => {
+    expect(typingDelayLeft(1000, 2000, 1300)).toBe(1700) // answered in 300 ms
+    expect(typingDelayLeft(1000, 1500, 1000)).toBe(1500) // answered at once
+  })
+  it('an answer slower than the minimum shows at once, with no wait on top', () => {
+    expect(typingDelayLeft(1000, 2000, 3000)).toBe(0)
+    expect(typingDelayLeft(1000, 2000, 9000)).toBe(0)
+  })
+})
 
 const FIXED = 'Something went wrong. Please try again.'
 

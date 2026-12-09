@@ -28,6 +28,11 @@ export async function refusalTextForTest(response: { json: () => Promise<unknown
     return typeof body?.error === 'string' && body.error ? body.error : SEND_FAILED
 }
 
+/** What is left of the minimum typing time once the answer is in: the dots show at least minMs from the send, never minMs on top of the server's time. */
+export function typingDelayLeft(sentAt: number, minMs: number, now: number = Date.now()): number {
+    return Math.max(0, minMs - (now - sentAt))
+}
+
 export function useCarolChat(): UseCarolChatReturn {
     const [messages, setMessages] = useState<ChatMessage[]>([])
     const [isLoading, setIsLoading] = useState(false)
@@ -96,6 +101,7 @@ export function useCarolChat(): UseCarolChatReturn {
 
         // What the customer reads if this fails: never the text of a network or parser error
         let failure = SEND_FAILED
+        const sentAt = Date.now()
         try {
             // Chamar API
             const response = await fetch('/api/chat', {
@@ -133,9 +139,9 @@ export function useCarolChat(): UseCarolChatReturn {
                     : m
             ))
 
-            // Typing delay — mantém o TypingIndicator visível por ~2s
+            // Typing delay — mantém o TypingIndicator visível por ao menos 2s desde o envio
             // para dar sensação de conversa com humano
-            await new Promise(resolve => setTimeout(resolve, 2000))
+            await new Promise(resolve => setTimeout(resolve, typingDelayLeft(sentAt, 2000)))
 
             // Adicionar resposta da Carol
             const assistantMessage: ChatMessage = {
