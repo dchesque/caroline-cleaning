@@ -206,7 +206,7 @@ export function parseDecline(text: string): boolean {
 
 // ═══ DATES ═══
 
-const WEEKDAY_NAMES: Record<string, number> = {
+export const WEEKDAY_NAMES: Record<string, number> = {
   sunday: 0, monday: 1, tuesday: 2, wednesday: 3, thursday: 4, friday: 5, saturday: 6,
   mon: 1, tue: 2, tues: 2, wed: 3, thu: 4, thur: 4, thurs: 4, fri: 5, sat: 6, sun: 0,
 }

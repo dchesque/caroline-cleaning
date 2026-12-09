@@ -7,7 +7,7 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { REPLIES, FAQ_FALLBACK, type ReplyKey } from './replies'
 import type { ChatCompletionCreateParamsNonStreaming } from 'openai/resources/chat/completions'
 import type { BusinessFacts } from '@/lib/services/carol-services'
-import { SERVICE_TYPES } from './state-machine/parsers'
+import { SERVICE_TYPES, WEEKDAY_NAMES } from './state-machine/parsers'
 import { todayNY } from '@/lib/utils'
 
 // ═══ TYPES ═══
@@ -306,7 +306,7 @@ export class CarolLLM {
 
       // Fuzzy match: check if any option is contained within the response (word-boundary)
       const fuzzyMatch = options.find((opt) => {
-        const pattern = new RegExp(`\\b${opt.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`);
+        const pattern = new RegExp(`\\b${escapeRegex(opt.toLowerCase())}\\b`);
         return pattern.test(normalized);
       })
       if (fuzzyMatch) {
@@ -390,6 +390,86 @@ const LINK = /(?:https?:\/\/|www\.)\S+|\b[a-z0-9-]+\.(?:com|net|org|co|us|io|biz
 const phoneKey = (p: string) => { const d = p.replace(/\D/g, ''); return d.length === 11 && d.startsWith('1') ? d.slice(1) : d }
 // The names the persona gives the model, on top of the ones in the facts
 const PERSONA_NAMES = ['carol', 'chesque', 'premium', 'cleaning']
+// The two states coverage.ts groups the served cities by, as an answer spells them
+const STATE_NAMES: Record<string, string> = { NC: 'North Carolina', SC: 'South Carolina' }
+// What turns "we serve X" or "open on X" into its opposite. Counted: "not closed" is open again.
+const NEGATOR = /\b(?:not|never|cannot|closed|except)\b|n['’]t\b/gi
+// Only this between two names ("Rock Hill, Concord or Matthews", "Mon-Sat"): the second is said the way the first was
+const LIST_GAP = /^(?:[^a-z]|\b(?:and|or|nor|to|through|the)\b)*$/i
+// "Rock Hill is not in our area": the denial that comes right after the name (after its last word, when it has two)
+const DENIED_AFTER = /^(?:\s+[A-Z][A-Za-z]*)*\s+(?:is|are)(?:\s+not\b|n['’]t\b)/
+// Where a sentence of the answer ends: its punctuation, or an emoji ("...can help 😊 We're open...").
+// Built from a string: the TS target is older than \p{...}
+const SENTENCE_END = new RegExp(String.raw`[.!?\n]+|\p{Extended_Pictographic}`, 'u')
+const escapeRegex = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+/** The weekday a word names: a full name in any case ("sundays"), an abbreviation only when capitalized ("Sat"; "sat" is a verb). */
+function weekdayNamed(word: string): number | undefined {
+  const w = word.toLowerCase()
+  if (w.length < 6 && !/^[A-Z]/.test(word)) return undefined
+  const day = WEEKDAY_NAMES[w] ?? WEEKDAY_NAMES[w.replace(/s$/, '')]
+  return typeof day === 'number' ? day : undefined
+}
+
+/**
+ * True when the answer says, without denying it, a name the facts do not back: "we serve Rock Hill", "open on
+ * Sundays", "pay with Venmo". Decided from the stored data only, never from a list of ways to ask:
+ * - backed: a served city (the whole name, not one word of it), the states those cities are in, a weekday the stored
+ *   hours name, and any other stored word unless the stored sentence denies it ("We don't serve Rock Hill yet"
+ *   backs no Rock Hill);
+ * - a name: one of those, a weekday, or a capitalized word that does not open its sentence ("We", "Sorry");
+ * - a name that is not backed is let through only when denied: a negator before it in the sentence, with nothing
+ *   but other names of the same list in between, or "is/are not" right after it.
+ * shortcut: three things the data cannot decide still pass: a "yes" that names nothing ("Yes, we do!"), a made-up
+ * name that is the first word of a sentence ("Matthews is covered.") or is not capitalized, and a denial of
+ * something else that is not stored ("we don't take Venmo"). Closing them means reading the customer's question by code.
+ * A true denial worded any other way ("Rock Hill is outside our area", "Sundays we are closed") reads the fallback.
+ */
+function statesUnbackedName(text: string, facts: BusinessFacts): boolean {
+  const codes = [...new Set(facts.cities.map(city => / ([A-Z]{2})$/.exec(city)?.[1] ?? ''))]
+  const served = [...facts.cities.map(city => city.replace(/ [A-Z]{2}$/, '')), ...codes, ...codes.map(code => STATE_NAMES[code] ?? '')]
+    .map(place => place.trim()).filter(Boolean).sort((a, b) => b.length - a.length).map(escapeRegex)
+  const openDays = new Set((facts.hours.match(/[a-z]+/gi) ?? []).map(weekdayNamed))
+
+  const backed = new Set(PERSONA_NAMES)
+  const back = (stored: string) => {
+    for (const sentence of stored.split(/[.!?\n]+/)) {
+      const denied = sentence.search(NEGATOR)
+      for (const word of (denied < 0 ? sentence : sentence.slice(0, denied)).toLowerCase().match(/[a-z]+/g) ?? []) backed.add(word)
+    }
+  }
+  back(facts.name)
+  back(facts.hours)
+  for (const item of facts.faq) {
+    // "Do you serve Rock Hill?" answered "Not yet." backs no Rock Hill either
+    if (item.answer.search(NEGATOR) < 0) back(item.question)
+    back(item.answer)
+  }
+
+  const token = new RegExp(`${served.length ? `\\b(${served.join('|')})\\b|` : ''}[a-z][a-z'’]*`, 'gi')
+  for (const sentence of text.split(SENTENCE_END)) {
+    let negated = false
+    let last = 0
+    for (let m = token.exec(sentence); m; m = token.exec(sentence)) {
+      const word = m[0]
+      const day = m[1] ? undefined : weekdayNamed(word)
+      if (!m[1] && day === undefined) {
+        const opensSentence = !/[a-z]/i.test(sentence.slice(0, m.index))
+        // Not a name: "We", "Sorry", "yes", "I'm", and an emphatic "NOT" (the next name's negator)
+        if (opensSentence || !/^[A-Z][A-Za-z]/.test(word) || word.search(NEGATOR) >= 0) continue
+      }
+      const gap = sentence.slice(last, m.index)
+      const negators = gap.match(NEGATOR)?.length ?? 0
+      if (negators) negated = negators % 2 === 1
+      else if (!LIST_GAP.test(gap)) negated = false
+      last = m.index + word.length
+      // "Chesque's", "We're": the word before the apostrophe
+      const isBacked = !!m[1] || (day !== undefined && openDays.has(day)) || backed.has(word.toLowerCase().replace(/['’].*$/, ''))
+      if (!isBacked && !negated && !DENIED_AFTER.test(sentence.slice(last))) return true
+    }
+  }
+  return false
+}
 
 /**
  * The model's answer, or FAQ_FALLBACK if it is empty, states money, or holds a phone number, e-mail,
@@ -413,15 +493,7 @@ export function guardFaqAnswer(answer: string, facts: BusinessFacts): string {
   if ((rest.match(/\d+/g) ?? []).some(n => !numbers.has(n))) return FAQ_FALLBACK
   if ((rest.match(LINK) ?? []).some(link => !stored.includes(link.replace(/[.,;:!?)]+$/, '')))) return FAQ_FALLBACK
 
-  // Nor a name: a capitalized word in the middle of a sentence ("we serve Rock Hill") is a city, a weekday, a brand.
-  // The city list here is the whole stored one, not the capped one the model saw.
-  // shortcut: the first word of a sentence is not looked at, and a "yes" that names no place still passes;
-  // closing that means reading the customer's question by code.
-  const names = new Set([...(stored.match(/[a-z]+/g) ?? []), ...PERSONA_NAMES])
-  const words = text.split(/\s+/)
-  const madeUp = words.some((word, i) => {
-    const name = i > 0 && /[\w,;]$/.test(words[i - 1]) && word.match(/^\W*([A-Z][a-z]+)/)?.[1]
-    return name && !names.has(name.toLowerCase())
-  })
-  return madeUp ? FAQ_FALLBACK : text
+  // Nor a name ("we serve Rock Hill", "open on Sundays"). The city list here is the whole stored one, not the capped
+  // one the model saw.
+  return statesUnbackedName(text.replace(PHONE, ' ').replace(EMAIL, ' ').replace(LINK, ' '), facts) ? FAQ_FALLBACK : text
 }
