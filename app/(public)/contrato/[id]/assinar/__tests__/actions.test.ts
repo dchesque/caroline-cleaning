@@ -9,6 +9,8 @@ jest.mock('@/lib/supabase/server', () => ({ createAdminClient: () => ({ from }) 
 const headerMap = new Map<string, string>()
 jest.mock('next/headers', () => ({ headers: async () => ({ get: (k: string) => headerMap.get(k) ?? null }) }))
 jest.mock('@/lib/logger', () => ({ logger: { error: jest.fn(), warn: jest.fn(), info: jest.fn() } }))
+const startContractPlan = jest.fn()
+jest.mock('@/lib/services/recurrences', () => ({ startContractPlan: (...args: unknown[]) => startContractPlan(...args) }))
 
 import { signContract } from '../actions'
 
@@ -71,6 +73,20 @@ describe('signContract', () => {
       delete process.env.TRUST_PROXY
       headerMap.clear()
     }
+  })
+
+  it('the signature that is stored starts the plan of the contract, once: a refused or repeated one starts nothing', async () => {
+    select.mockResolvedValue({ data: [{ id: ID }], error: null })
+    await signContract(ID, PNG)
+    expect(startContractPlan).toHaveBeenCalledTimes(1)
+    expect(startContractPlan).toHaveBeenCalledWith(expect.anything(), ID)
+
+    select.mockResolvedValue({ data: [], error: null })
+    maybeSingle.mockResolvedValue({ data: { status: 'assinado' } })
+    await signContract(ID, PNG)
+    select.mockResolvedValue({ data: null, error: { code: 'XX000' } })
+    await signContract(ID, PNG)
+    expect(startContractPlan).toHaveBeenCalledTimes(1)
   })
 
   it('returns already_signed on the second submit and does not overwrite', async () => {

@@ -20,7 +20,7 @@ import { SERVICE_TYPES, FREQUENCIES, WEEKDAYS } from '@/lib/constants'
 import { SendContractButton } from './SendContractButton'
 import { formatPhoneUS } from '@/lib/formatters'
 import { logger } from '@/lib/logger'
-import { priceAfterDiscount } from '@/lib/recurrence-form'
+import { awaitingContract, priceAfterDiscount } from '@/lib/recurrence-form'
 
 const STATUS_CONTRACT = {
     pendente: { label: 'Pendente', variant: 'secondary' },
@@ -73,7 +73,12 @@ export default async function ContratoDetalhePage({ params }: PageProps) {
 
     const statusConfig = STATUS_CONTRACT[contract.status as keyof typeof STATUS_CONTRACT]
     const getLabel = (array: { value: string; label: string }[], value: string) => array.find(i => i.value === value)?.label || value
-    const recurrence = recurrences[0]
+    // The plan this contract stored, off until it is signed (the signature clears the mark); otherwise the customer's newest plan.
+    const ownPlan = recurrences.find(rec => rec.motivo_pausa === awaitingContract(contract.id))
+    const recurrence = ownPlan ?? recurrences[0]
+    const isAwaiting = (rec: { id: string }) => rec.id === ownPlan?.id && ['pendente', 'enviado'].includes(contract.status)
+    // Signing turns the plan on with nobody at the screen: if that failed, or the plan was turned off later, say it here.
+    const signedWithoutPlan = contract.status === 'assinado' && contract.frequencia !== 'one_time' && !recurrences.some(rec => rec.ativo)
     // What the customer signed and what the recurrence charges: the agreed value after the discount.
     const discount = Number(contract.desconto_percentual) || 0
     const finalValue = priceAfterDiscount(contract.valor_acordado, discount)
@@ -334,6 +339,13 @@ export default async function ContratoDetalhePage({ params }: PageProps) {
                         </CardContent>
                     </Card>
 
+                    {signedWithoutPlan && (
+                        <p role="alert" className="rounded-lg border border-warning/30 bg-warning/10 p-4 text-body-sm">
+                            Contrato assinado, mas este cliente está sem recorrência ligada: nenhuma visita nova será criada.
+                            Para ligar, abra o cadastro do cliente (Editar cliente, aba de serviços) ou crie a série pela Agenda.
+                        </p>
+                    )}
+
                     {/* Recurrence Status */}
                     {recurrences.length > 0 && (
                         <Card>
@@ -349,8 +361,8 @@ export default async function ContratoDetalhePage({ params }: PageProps) {
                                         <span className="text-body-sm">
                                             {getLabel(FREQUENCIES, rec.frequencia)} - {getLabel(WEEKDAYS, rec.dia_preferido)}
                                         </span>
-                                        <Badge variant={rec.ativo ? 'success' : 'secondary'}>
-                                            {rec.ativo ? 'Ativa' : 'Inativa'}
+                                        <Badge variant={rec.ativo ? 'success' : isAwaiting(rec) ? 'warning' : 'secondary'}>
+                                            {rec.ativo ? 'Ativa' : isAwaiting(rec) ? 'Liga na assinatura' : 'Inativa'}
                                         </Badge>
                                     </div>
                                 ))}

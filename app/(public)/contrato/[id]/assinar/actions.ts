@@ -5,6 +5,7 @@ import { createAdminClient } from '@/lib/supabase/server'
 import { logger } from '@/lib/logger'
 import { headers } from 'next/headers'
 import { getClientIp } from '@/lib/rate-limit'
+import { startContractPlan } from '@/lib/services/recurrences'
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const PNG_DATA_URL_RE = /^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/
@@ -46,7 +47,11 @@ export async function signContract(id: string, signature: string): Promise<SignC
     logger.error('[CONTRACT] sign failed', { contractId: id, code: error.code })
     return { ok: false, error: 'unavailable' }
   }
-  if (data && data.length > 0) return { ok: true }
+  if (data && data.length > 0) {
+    // Signed = in force: only now the customer becomes active and the contract's plan and visits start. Never throws.
+    await startContractPlan(supabase, id)
+    return { ok: true }
+  }
 
   const { data: current } = await supabase.from('contratos').select('status').eq('id', id).maybeSingle()
   return { ok: false, error: current?.status === 'assinado' ? 'already_signed' : 'unavailable' }

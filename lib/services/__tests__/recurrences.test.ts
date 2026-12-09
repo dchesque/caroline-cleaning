@@ -3,7 +3,7 @@ jest.mock('@/lib/logger', () => ({
 }))
 
 import { logger } from '@/lib/logger'
-import { generateRecurringAppointments, occurrences } from '../recurrences'
+import { generateRecurringAppointments, occurrences, startContractPlan } from '../recurrences'
 
 // Stored format (schema CHECK on dia_preferido, the client modals and the Agenda form): English lower-case names.
 // servicos_por_dia is stored as a list of { dia, servico } (the client modals); the map form is accepted too.
@@ -614,5 +614,89 @@ describe('generateRecurringAppointments', () => {
     await generateRecurringAppointments(db.client, TODAY)
     const logged = JSON.stringify([...(logger.warn as jest.Mock).mock.calls, ...(logger.error as jest.Mock).mock.calls])
     expect(logged).not.toMatch(/Jane|Main St|7045551234/)
+  })
+})
+
+describe('startContractPlan (a signed contract is in force)', () => {
+  type Result = { data?: unknown; error?: { code: string } | null }
+  // Each awaited chain on a table takes that table's next result (an empty success when none is left); every call is recorded.
+  const fake = (results: Record<string, Result[]>) => {
+    const calls: { table: string; op: string; args: unknown[] }[] = []
+    const client = {
+      from: (table: string) => {
+        const chain: object = new Proxy({}, {
+          get: (_t, op: string) =>
+            op === 'then'
+              ? (resolve: (r: Result) => unknown) => resolve({ data: [], error: null, ...(results[table] ?? []).shift() })
+              : (...args: unknown[]) => { calls.push({ table, op, args }); return chain },
+        })
+        return chain
+      },
+    } as never
+    const writes = () => calls.filter((c) => ['update', 'insert', 'delete'].includes(c.op)).map((c) => [c.table, c.op, ...c.args])
+    return { client, calls, writes }
+  }
+  const CONTRACT = 'ct-1'
+  const MARK = `aguardando assinatura do contrato ${CONTRACT}`
+  const plan = { id: 'plan', frequencia: 'biweekly', dia_preferido: 'thursday', horario: '09:00:00', tipo_servico: 'deep', duracao_minutos: 300, valor: 207, data_inicio: '2026-12-10' }
+  const contract = { data: { cliente_id: 'c1' } }
+
+  it('makes the customer active first, then turns on the plan the contract stored, found by its mark', async () => {
+    const db = fake({
+      contratos: [contract],
+      // plan read, active read (none), inactive read (only the plan itself), the update, then the generator's own read
+      recorrencias: [{ data: [plan] }, { data: [] }, { data: [{ id: 'plan', ultimo_agendamento: null }] }, { data: [{ id: 'plan' }] }, { data: [] }],
+    })
+    expect(await startContractPlan(db.client, CONTRACT)).toBe('started')
+    expect(db.writes()).toEqual([
+      ['clientes', 'update', { status: 'ativo' }],
+      ['recorrencias', 'update', { ativo: true, motivo_pausa: null }],
+    ])
+    expect(db.calls).toContainEqual({ table: 'recorrencias', op: 'eq', args: ['motivo_pausa', MARK] })
+    expect(db.calls).toContainEqual({ table: 'recorrencias', op: 'eq', args: ['id', 'plan'] })
+    expect(db.calls).toContainEqual({ table: 'clientes', op: 'eq', args: ['id', 'c1'] })
+  })
+
+  it('a one-time contract, or one saved before plans waited for the signature: the customer is active, no plan is touched', async () => {
+    const db = fake({ contratos: [contract], recorrencias: [{ data: [] }] })
+    expect(await startContractPlan(db.client, CONTRACT)).toBe('no_plan')
+    expect(db.writes()).toEqual([['clientes', 'update', { status: 'ativo' }]])
+  })
+
+  it('a customer who already has an active plan keeps it: a second one would double every visit', async () => {
+    const db = fake({ contratos: [contract], recorrencias: [{ data: [plan] }, { data: [{ id: 'other' }] }] })
+    expect(await startContractPlan(db.client, CONTRACT)).toBe('kept_active_plan')
+    expect(db.writes()).toEqual([['clientes', 'update', { status: 'ativo' }]])
+  })
+
+  it('an old plan that still has live visits ahead takes the contract plan instead, and the spare row is removed', async () => {
+    const db = fake({
+      contratos: [contract],
+      recorrencias: [
+        { data: [plan] }, { data: [] },
+        { data: [{ id: 'plan', ultimo_agendamento: null }, { id: 'old', ultimo_agendamento: '2026-12-21' }] },
+        { data: [{ id: 'old' }] },
+      ],
+      agendamentos: [{ data: [{ recorrencia_id: 'old' }] }],
+    })
+    expect(await startContractPlan(db.client, CONTRACT)).toBe('started')
+    const [, turnedOn, removed] = db.writes()
+    // the old row keeps its own data_inicio (its live visits are counted from it) and gets every other column of the plan
+    expect(turnedOn).toEqual(['recorrencias', 'update', {
+      frequencia: 'biweekly', dia_preferido: 'thursday', horario: '09:00:00', tipo_servico: 'deep', duracao_minutos: 300, valor: 207,
+      dias_semana: ['thursday'], servicos_por_dia: [], addons_selecionados: [], ativo: true, motivo_pausa: null,
+    }])
+    expect(db.calls).toContainEqual({ table: 'recorrencias', op: 'eq', args: ['id', 'old'] })
+    expect(removed).toEqual(['recorrencias', 'delete'])
+  })
+
+  it('never throws and never claims a start: a failed read or a turn-on that matched no row is "failed"', async () => {
+    const boom = { code: 'XX000' }
+    expect(await startContractPlan(fake({ contratos: [{ data: null, error: boom }] }).client, CONTRACT)).toBe('failed')
+    expect(await startContractPlan(fake({ contratos: [{ data: null }] }).client, CONTRACT)).toBe('failed')
+    expect(await startContractPlan(fake({ contratos: [contract], clientes: [{ error: boom }] }).client, CONTRACT)).toBe('failed')
+    const noRow = fake({ contratos: [contract], recorrencias: [{ data: [plan] }, { data: [] }, { data: [] }, { data: [] }] })
+    expect(await startContractPlan(noRow.client, CONTRACT)).toBe('failed')
+    expect(await startContractPlan({ from: () => { throw new Error('down') } } as never, CONTRACT)).toBe('failed')
   })
 })

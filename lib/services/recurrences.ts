@@ -4,6 +4,7 @@ import {
   startOfMonth, startOfWeek,
 } from 'date-fns'
 import { logger } from '@/lib/logger'
+import { awaitingContract, readInactiveRecurrences, recurrenceActivation } from '@/lib/recurrence-form'
 import { todayNY } from '@/lib/utils'
 
 // Every date here is a calendar day ('YYYY-MM-DD'): parsed with parseISO (local midnight), moved with
@@ -319,5 +320,75 @@ export async function generateRecurringAppointments(
 
     logger.info('[recurrences] visits created', { created, recurrences: byRecurrence.size, refused })
     return finish(taken, refused > 0 ? { created, error: 'insert_failed' } : { created })
+  }
+}
+
+/**
+ * A signed contract is in force. Called once, by the signing action, after the signature is stored:
+ * 1. the customer becomes 'ativo' (first: the generator skips a paused or cancelled customer);
+ * 2. the plan the new-contract page stored OFF for this contract (`awaitingContract`) is turned on, by the rule
+ *    every screen follows (`recurrenceActivation`: an old row that still has live visits ahead takes the plan's
+ *    columns instead, and the spare row is removed);
+ * 3. the visits are generated now (a failure there only leaves them to the nightly job).
+ *
+ * 'no_plan': a one-time contract, or one saved before plans waited for the signature (its plan is already on).
+ * 'kept_active_plan': the customer already has an active plan, and a second one would double every visit.
+ * Never throws: the signature stands whatever happens here. What was not done is logged, and the contract page
+ * shows a signed contract whose customer has no active plan.
+ */
+export async function startContractPlan(
+  supabase: SupabaseClient,
+  contractId: string,
+): Promise<'started' | 'no_plan' | 'kept_active_plan' | 'failed'> {
+  const failed = (step: string, code?: string) => {
+    logger.error('[contracts] plan not started after the signature', { contractId, step, code })
+    return 'failed' as const
+  }
+  try {
+    const { data: contract, error: contractError } = await supabase
+      .from('contratos').select('cliente_id').eq('id', contractId).maybeSingle()
+    if (contractError || !contract) return failed('read_contract', contractError?.code)
+    const clientId = contract.cliente_id as string
+
+    const { error: statusError } = await supabase.from('clientes').update({ status: 'ativo' }).eq('id', clientId)
+    if (statusError) return failed('client_status', statusError.code)
+
+    const { data: plans, error: planError } = await supabase
+      .from('recorrencias')
+      .select('id, frequencia, dia_preferido, horario, tipo_servico, duracao_minutos, valor, data_inicio')
+      .eq('motivo_pausa', awaitingContract(contractId))
+      .eq('ativo', false)
+      .limit(1)
+    if (planError) return failed('read_plan', planError.code)
+    if (!plans?.length) return 'no_plan'
+    const { id: planId, ...columns } = plans[0] as { id: string } & Record<string, unknown>
+
+    const { data: active, error: activeError } = await supabase
+      .from('recorrencias').select('id').eq('cliente_id', clientId).eq('ativo', true).limit(1)
+    if (activeError) return failed('read_active', activeError.code)
+    if (active?.length) {
+      logger.warn('[contracts] customer already has an active plan, the contract plan stays off', { contractId })
+      return 'kept_active_plan'
+    }
+
+    const read = await readInactiveRecurrences(supabase, clientId)
+    if (read.error) return failed('read_inactive', read.error.code)
+    const write = recurrenceActivation(read.inactive.filter((row) => row.id !== planId), read.liveAhead, columns)
+    // .select('id'): an UPDATE that matches no row returns no error
+    const { data: on, error: onError } = await supabase
+      .from('recorrencias')
+      .update(write.kind === 'reuse' ? { ...write.columns, motivo_pausa: null } : { ativo: true, motivo_pausa: null })
+      .eq('id', write.kind === 'reuse' ? write.row.id : planId)
+      .select('id')
+    if (onError || !on?.length) return failed('turn_on', onError?.code)
+    if (write.kind === 'reuse') {
+      const { error: spareError } = await supabase.from('recorrencias').delete().eq('id', planId)
+      if (spareError) logger.warn('[contracts] spare plan row not removed (it is off)', { contractId, code: spareError.code })
+    }
+
+    await generateRecurringAppointments(supabase) // logs its own failures; the nightly job creates what is missing
+    return 'started'
+  } catch (error) {
+    return failed('threw', error instanceof Error ? error.name : undefined)
   }
 }

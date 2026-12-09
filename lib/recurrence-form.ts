@@ -161,6 +161,14 @@ export function contractPlanRow(contract: ContractPlanForm, serviceMinutes: numb
   }
 }
 
+/**
+ * `recorrencias.motivo_pausa` of the plan a contract stored, OFF, until that contract is signed: the new-contract
+ * page writes it and `startContractPlan` (lib/services/recurrences.ts) finds the row by it.
+ * shortcut: this text is the only link between a plan and its contract, because `recorrencias` has no `contrato_id`;
+ * add that column (a migration) if anything else ever needs to join the two.
+ */
+export const awaitingContract = (contractId: string) => `aguardando assinatura do contrato ${contractId}`
+
 /** An inactive `recorrencias` row of the customer. */
 export interface InactiveRecurrence {
   id: string

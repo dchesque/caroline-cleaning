@@ -21,8 +21,7 @@ import { ArrowLeft, Loader2, Save, Search } from 'lucide-react'
 import { toast } from 'sonner'
 import { formatCurrency, todayNY } from '@/lib/utils'
 import { formatPhoneUS } from '@/lib/formatters'
-import { runRecurrencesNow } from '@/lib/actions/recurrences'
-import { contractPlanRow, priceAfterDiscount, readInactiveRecurrences, recurrenceActivation } from '@/lib/recurrence-form'
+import { awaitingContract, contractPlanRow, priceAfterDiscount } from '@/lib/recurrence-form'
 import type { PostgrestError } from '@supabase/supabase-js'
 import { logger } from '@/lib/logger'
 import { baselineOnTextEdit, textIsBehindForm } from './manual-text'
@@ -227,6 +226,7 @@ Property Address: ${selectedCliente ? (selectedCliente.endereco_completo || '___
         }
 
         setIsSaving(true)
+        const recurring = formData.frequencia !== 'one_time'
 
         try {
             const { data: contrato, error } = await supabase
@@ -250,70 +250,50 @@ Property Address: ${selectedCliente ? (selectedCliente.endereco_completo || '___
 
             // From here the contract exists. A later failure sends the admin to it (a retry here would create a second
             // contract) and says what is missing; it never claims "saved".
+            // A draft is not in force: the customer's status is not touched here, and no plan is turned on. Signing
+            // does both (startContractPlan, called by the signing action).
             const { error: clientError } = await supabase
                 .from('clientes')
-                .update({ contrato_id: contrato.id, status: 'ativo' })
+                .update({ contrato_id: contrato.id })
                 .eq('id', selectedCliente.id)
             if (clientError) {
                 logger.error('[contracts] could not link contract to client', { contractId: contrato.id, clientId: selectedCliente.id, code: clientError.code })
-                toast.error(formData.frequencia !== 'one_time'
-                    ? 'Contrato criado, mas não foi possível vinculá-lo ao cliente nem criar a recorrência. Revise o cliente.'
+                toast.error(recurring
+                    ? 'Contrato criado, mas não foi possível vinculá-lo ao cliente nem guardar a recorrência dele. Revise o cliente.'
                     : 'Contrato criado, mas não foi possível vinculá-lo ao cliente. Revise o cliente.')
                 router.push(`/admin/contratos/${contrato.id}`)
                 return
             }
 
-            if (formData.frequencia !== 'one_time') {
-                // One active recurrence per customer: a second one doubles every visit and reminder. An existing one is kept as it is.
-                const { data: active, error: activeError } = await supabase
-                    .from('recorrencias')
-                    .select('id')
-                    .eq('cliente_id', selectedCliente.id)
-                    .eq('ativo', true)
-                    .limit(1)
-                const hasActive = !activeError && !!active?.length
-                let recurrenceError: { code?: string } | null = activeError
-                let reused = false
-                if (!activeError && !hasActive) {
-                    // No active one: a new row, or an old row turned back on when it still has live visits ahead
-                    // (recurrenceActivation: the rule shared with the Agenda form and the edit-client modal).
-                    const read = await readInactiveRecurrences(supabase, selectedCliente.id)
-                    // The plan lasts what its service lasts on the Services screen (a Deep Cleaning is not 180 minutes).
-                    const { data: service, error: serviceError } = await supabase
-                        .from('servicos_tipos').select('duracao_base_minutos').eq('codigo', formData.tipo_servico).maybeSingle()
-                    if (read.error || serviceError) {
-                        recurrenceError = read.error ?? serviceError
-                    } else {
-                        const write = recurrenceActivation(read.inactive, read.liveAhead, { ...contractPlanRow(formData, service?.duracao_base_minutos), ativo: true })
-                        if (write.kind === 'insert') {
-                            recurrenceError = (await supabase.from('recorrencias').insert({ cliente_id: selectedCliente.id, ...write.columns })).error
-                        } else {
-                            // .select('id'): an UPDATE that matches no row returns no error
-                            const { data: updated, error: updateError } = await supabase
-                                .from('recorrencias').update(write.columns).eq('id', write.row.id).select('id')
-                            recurrenceError = updateError ?? (updated?.length ? null : { code: 'no_row_updated' })
-                            reused = !recurrenceError
-                        }
-                    }
-                }
-                if (recurrenceError) {
-                    logger.error('[contracts] could not create recurrence', { contractId: contrato.id, clientId: selectedCliente.id, code: recurrenceError.code })
-                    toast.error('Contrato criado e cliente atualizado, mas a recorrência não foi criada. Crie-a pelo cliente.')
+            if (recurring) {
+                // The plan is stored OFF and marked with the contract: it creates no visit and no reminder until the
+                // customer signs. It lasts what its service lasts on the Services screen (a Deep Cleaning is not 180 minutes).
+                const { data: service, error: serviceError } = await supabase
+                    .from('servicos_tipos').select('duracao_base_minutos').eq('codigo', formData.tipo_servico).maybeSingle()
+                const planError = serviceError ?? (await supabase.from('recorrencias').insert({
+                    cliente_id: selectedCliente.id,
+                    ...contractPlanRow(formData, service?.duracao_base_minutos),
+                    ativo: false,
+                    motivo_pausa: awaitingContract(contrato.id),
+                })).error
+                if (planError) {
+                    logger.error('[contracts] could not store the plan of the contract', { contractId: contrato.id, clientId: selectedCliente.id, code: planError.code })
+                    toast.error('Contrato criado, mas a recorrência dele NÃO foi guardada: quando o cliente assinar, nenhuma recorrência será ligada. Depois da assinatura, crie a recorrência pelo cadastro do cliente.', { duration: Infinity, closeButton: true })
                     router.push(`/admin/contratos/${contrato.id}`)
                     return
                 }
 
-                if (hasActive) {
-                    toast.warning('Cliente já tem uma recorrência ativa; o contrato não criou outra. Confira dia, horário e valor no cadastro do cliente.')
-                } else {
-                    if (reused) toast.warning('A recorrência anterior deste cliente foi reativada. As visitas que já estavam na Agenda foram mantidas; o novo dia, horário e valor valem depois da última delas (a data de início do contrato não muda as visitas já marcadas).')
-                    // The call itself can reject (network drop, tab older than the last deploy): same warning, never "not saved".
-                    const generated = await runRecurrencesNow().catch(() => ({ error: 'unreachable' }))
-                    if ('error' in generated) toast.warning('Recorrência salva. Os agendamentos serão gerados pela rotina noturna.')
+                // One active plan per customer (a second one doubles every visit and reminder): signing keeps the one that is on.
+                const { data: active } = await supabase
+                    .from('recorrencias').select('id').eq('cliente_id', selectedCliente.id).eq('ativo', true).limit(1)
+                if (active?.length) {
+                    toast.warning('Este cliente já tem uma recorrência ligada. Se ela ainda estiver ligada quando o cliente assinar, a recorrência deste contrato NÃO será ligada (é uma por cliente). Confira dia, horário e valor no cadastro do cliente.', { duration: Infinity, closeButton: true })
                 }
             }
 
-            toast.success('Contrato salvo como rascunho!')
+            toast.success(recurring
+                ? 'Contrato salvo como rascunho. Quando o cliente assinar, ele passa a Ativo e a recorrência e as visitas começam; antes disso nada entra na Agenda.'
+                : 'Contrato salvo como rascunho! O cliente passa a Ativo quando assinar.')
             router.push(`/admin/contratos/${contrato.id}`)
 
         } catch (error) {
@@ -616,7 +596,8 @@ Property Address: ${selectedCliente ? (selectedCliente.endereco_completo || '___
                             Salvar Contrato
                         </Button>
                         <p className="text-xs text-center text-muted-foreground mt-2">
-                            O contrato será salvo. Você poderá enviar para o cliente através da página de detalhes.
+                            O contrato será salvo como rascunho. Você poderá enviar para o cliente através da página de detalhes.
+                            A recorrência só é ligada, e as visitas só entram na Agenda, quando o cliente assinar.
                         </p>
                     </div>
                 </div>
