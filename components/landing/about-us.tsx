@@ -33,7 +33,7 @@ export function AboutUs() {
                                     alt="Founder & Owner"
                                     fill
                                     className="object-cover"
-                                    sizes="(max-width: 768px) 100vw, 50vw"
+                                    sizes="(max-width: 448px) 100vw, (max-width: 1024px) 448px, 552px"
                                 />
                             </div>
 
