@@ -9,7 +9,7 @@ import { ServicoTipo, Addon, AddonSelecionado, AppointmentFormData, ClientOption
 import { useAdminI18n } from '@/lib/admin-i18n/context'
 import { runRecurrencesNow } from '@/lib/actions/recurrences'
 import { NO_NEW_VISITS_STATUS } from '@/lib/services/recurrences'
-import { readInactiveRecurrences, recurrenceActivation, type InactiveRecurrence } from '@/lib/recurrence-form'
+import { isServiceTypeRefused, readInactiveRecurrences, recurrenceActivation, type InactiveRecurrence } from '@/lib/recurrence-form'
 
 interface UseAppointmentFormProps {
     open: boolean
@@ -464,7 +464,10 @@ export function useAppointmentForm({
 
         } catch (error) {
             console.error('Error saving appointment:', error)
-            toast.error(appointmentId ? agendaT.error?.update : agendaT.error?.create)
+            // A service code the database does not accept yet (visit or recurrence): say that, not "error"
+            toast.error(isServiceTypeRefused(error as { code?: string; message?: string })
+                ? t('clients').modal.serviceTypeRefused
+                : appointmentId ? agendaT.error?.update : agendaT.error?.create)
         } finally {
             setIsSaving(false)
         }
