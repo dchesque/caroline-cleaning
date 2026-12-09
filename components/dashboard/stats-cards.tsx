@@ -7,7 +7,7 @@ import { createClient } from '@/lib/supabase/client'
 import { todayNY } from '@/lib/utils'
 import { fetchRevenueTotal } from '@/lib/date-range'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
-import { useLeadStats } from '@/lib/hooks/use-lead-stats'
+import type { LeadStats } from '@/types/leads'
 
 function formatCurrencyLocale(value: number, locale: string) {
     return new Intl.NumberFormat(locale === 'pt-BR' ? 'pt-BR' : 'en-US', {
@@ -23,14 +23,13 @@ interface DashboardStats {
     ratingMedio: string
 }
 
-export function StatsCards() {
+export function StatsCards({ leadStats }: { leadStats: LeadStats | null }) {
     const { t, locale } = useAdminI18n()
     const dashboardT = t('dashboard')
     const [isLoading, setIsLoading] = useState(true)
     const [error, setError] = useState<string | null>(null)
     const [stats, setStats] = useState<DashboardStats | null>(null)
-    // Same source and rule as the "Recent leads" badge and the leads screen: chat + form leads not yet contacted, of any date
-    const { stats: leadStats } = useLeadStats()
+    // leadStats: same source and rule as the "Recent leads" badge and the leads screen (chat + form leads not yet contacted, of any date)
     const supabase = createClient()
 
     useEffect(() => {

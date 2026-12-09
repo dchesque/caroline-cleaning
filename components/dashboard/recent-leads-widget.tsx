@@ -10,14 +10,12 @@ import { createClient } from '@/lib/supabase/client'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
 import { formatPhoneUS } from '@/lib/formatters'
 import { fetchLeads, phoneHref } from '@/components/leads'
-import { useLeadStats } from '@/lib/hooks/use-lead-stats'
-import type { UnifiedLead } from '@/types/leads'
+import type { LeadStats, UnifiedLead } from '@/types/leads'
 
-export function RecentLeadsWidget() {
+export function RecentLeadsWidget({ leadStats: stats }: { leadStats: LeadStats | null }) {
     const { t } = useAdminI18n()
     const dashboardT = t('dashboard')
     const [leads, setLeads] = useState<UnifiedLead[]>([])
-    const { stats } = useLeadStats()
     const [error, setError] = useState<string | null>(null)
     const [isLoading, setIsLoading] = useState(true)
     const supabase = createClient()
