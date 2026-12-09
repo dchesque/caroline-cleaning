@@ -177,6 +177,9 @@ export const REPLIES = {
     "No problem, let's pick a new date. What day works for you?",
   summary_change_address: (_: NoData) =>
     'No problem. What is the right address, including the ZIP code?',
+  // The correction did not say what is wrong. A move keeps the service of the visit it replaces.
+  summary_what_change: (d: { move: boolean }) =>
+    `No problem. What would you like to change: ${d.move ? '' : 'the service, '}the date, the time or the address?`,
   booking_cancelled_by_user: (_: NoData) =>
     "No problem, I won't book it. Would you like to pick another date, or is there anything else I can help with?",
   // Said in the same reply that books. The only message that follows is the reminder text (the reminders cron)

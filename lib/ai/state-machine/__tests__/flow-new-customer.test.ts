@@ -245,6 +245,56 @@ describe('new customer books a visit', () => {
     expect(services.createAppointment).not.toHaveBeenCalled()
   })
 
+  // "cleaning" is how Carol herself calls the visit, and "same address" does not ask to change it: when the message
+  // names a day, a date or a time, that is what changes
+  it.each([
+    'can we change the time of the cleaning?',
+    'No, wrong day. I need the cleaning on Friday',
+    'no, change it to the 15th, same address',
+  ])('a correction about the day or the time (%s) asks the date: not the service, not the address', async text => {
+    const { say, context } = setup()
+    await toSummary(say)
+
+    expect(await say(text)).toBe(REPLIES.booking_correction({}))
+    expect(context()).toMatchObject({ state: 'ASK_DATE', service_type: 'regular', cliente_endereco: ADDRESS, selected_date: null, selected_time: null })
+  })
+
+  it.each(['can I change it', "that's wrong", 'change something', 'no, it is 704-555-9999'])(
+    'a correction that does not say what is wrong (%s) is asked what to change, and nothing is dropped', async text => {
+    const { services, say, context } = setup()
+    await toSummary(say)
+
+    expect(await say(text)).toBe(REPLIES.summary_what_change({ move: false }))
+    expect(context()).toMatchObject({
+      state: 'CONFIRM_SUMMARY', service_type: 'regular', cliente_endereco: ADDRESS, selected_date: '2026-12-14', selected_time: '14:00',
+    })
+    expect(services.createAppointment).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['the date', 'ASK_DATE', REPLIES.booking_correction({})],
+    ['the time please', 'ASK_DATE', REPLIES.booking_correction({})],
+    ['the address', 'NEW_CUSTOMER_ADDRESS', REPLIES.summary_change_address({})],
+    ['the service', 'ASK_SERVICE_TYPE', REPLIES.ask_service_type({})],
+  ])('the answer to "what would you like to change?" (%s) goes to that step', async (answer, state, reply) => {
+    const { say, context } = setup()
+    await toSummary(say)
+    await say('change something')
+
+    expect(await say(answer)).toBe(reply)
+    expect(context().state).toBe(state)
+  })
+
+  // One of those words inside a sentence is not a request to change it
+  it.each(['what time will you arrive', 'is the address right?', 'how long is the service', 'that time works for me', 'thanks, have a great day'])(
+    'a sentence that only mentions the time, the day, the address or the service (%s) changes nothing: the summary again', async text => {
+    const { say, context } = setup()
+    await toSummary(say)
+
+    expect(await say(text)).toBe(SUMMARY)
+    expect(context()).toMatchObject({ state: 'CONFIRM_SUMMARY', selected_date: '2026-12-14', selected_time: '14:00' })
+  })
+
   it('a summary that is not understood never writes; the third time Carol offers a call back', async () => {
     const { services, say, context } = setup()
     await toSummary(say)

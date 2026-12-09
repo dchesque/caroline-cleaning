@@ -467,13 +467,31 @@ function asksForChange(message: string, visit: PendingVisit): boolean {
   return time !== null && time !== visit.time
 }
 
-// A correction about the service, not the day. Not parseServiceType: "move it to Friday" and "change the visit" are dates.
-const SERVICE_WORD = /\b(?:service|cleaning|deep|regular|move[\s-]?(?:in|out))\b/i
+// What a correction is about, by the word the customer uses for it. Not parseServiceType: "move it to Friday" and
+// "change the visit" are dates. Not "cleaning" either: that is what Carol herself calls the visit.
+const SERVICE_WORD = /\b(?:service|deep|regular|move[\s-]?(?:in|out))\b/i
+const ADDRESS_WORD = /\b(?:address|zip)\b/i
+const WHEN_WORD = /\b(?:date|day|time|earlier|later)\b/i
+
+/** The message names a day, a date or a time (the summary's own or another one), or asks for one by word. */
+const namesWhen = (message: string): boolean =>
+  WHEN_WORD.test(message) || /\d\s*[ap]\.?m\b|\b\d{1,2}:\d{2}\b/i.test(message) ||
+  mentionedWeekday(message) !== null || parseDate(message, todayNY()) !== null
+
+const NAMING_FILLER = new Set(['the', 'my', 'a', 'new', 'just', 'only', 'and', 'please'])
+/**
+ * "the date", "the address please": the WHOLE message is the name of what to change (the answer to "what would you
+ * like to change?"). One such word inside a sentence ("that time works", "have a great day") names nothing.
+ */
+function namesOnlyWhatToChange(message: string): boolean {
+  const said = (message.toLowerCase().match(/[a-z]+/g) ?? []).filter(word => !NAMING_FILLER.has(word))
+  return said.length > 0 && said.every(word => WHEN_WORD.test(word) || ADDRESS_WORD.test(word) || SERVICE_WORD.test(word))
+}
 
 /**
  * CONFIRM_SUMMARY: Show what Carol is about to book and ask. NOTHING is written here.
- * yes -> CREATE_BOOKING; correction -> the address, the service or a new date; no -> nothing is booked;
- * not understood -> the summary again.
+ * yes -> CREATE_BOOKING; correction -> the step it names (a new date, the address, the service), or the question
+ * "what would you like to change?" when it names none; no -> nothing is booked; not understood -> the summary again.
  */
 export const handleConfirmSummary: StateHandler = async (message, context, services, llm) => {
   const visit = pendingVisit(context)
@@ -498,6 +516,7 @@ export const handleConfirmSummary: StateHandler = async (message, context, servi
   let intent = parseConfirmation(message, 'book') // writes: a sentence of the closed list, or ask again
   // "can we do wednesday instead", "3pm please": a correction phrased as a request. A correction writes nothing.
   if (intent === null && asksForChange(message, visit)) intent = 'correction'
+  if (intent === null && namesOnlyWhatToChange(message)) intent = 'correction'
 
   // Not understood: ask again. Nothing is booked on a guess.
   if (intent === null) {
@@ -526,27 +545,33 @@ export const handleConfirmSummary: StateHandler = async (message, context, servi
     kept.booking_confirmed = false
   }
 
-  // "change the address": the address step asks it, checks its ZIP and saves it, then the summary comes back
-  // (CREATE_LEAD) with the same date and time. Nothing in the correction itself is applied.
-  if (intent === 'correction' && /\b(?:address|zip)\b/i.test(message)) {
-    return {
-      nextState: 'NEW_CUSTOMER_ADDRESS',
-      response: await llm.generate('summary_change_address', {}),
-      contextUpdates: { ...kept, cliente_endereco: null, cliente_zip: null },
-    }
-  }
-
-  // Anything else that changes, and a "no": the pending date and time go
+  // A new date, a new service and a "no": the pending date and time go
   const cleared: Partial<SessionContext> = { ...kept, selected_date: null, selected_time: null, available_slots: null }
 
   if (intent === 'correction') {
+    const move = !!context.reschedule_from_id
+    // A day, a date or a time in the message is what changes: "the time of the cleaning" and "the 15th, same address"
+    // ask for neither a new service nor a new address
+    const when = namesWhen(message)
     // "change it to a deep cleaning": the service step asks it again, and add-ons, date and time follow from it.
     // Not on a move, which keeps the service of the visit it replaces.
-    if (!context.reschedule_from_id && SERVICE_WORD.test(message)) {
+    if (!move && !when && SERVICE_WORD.test(message)) {
       return { nextState: 'ASK_SERVICE_TYPE', response: await llm.generate('ask_service_type', {}), contextUpdates: cleared }
     }
     // A date or time inside the correction is not applied in the same turn: clear and ask
-    return { nextState: 'ASK_DATE', response: await llm.generate('booking_correction', {}), contextUpdates: cleared }
+    if (when) return { nextState: 'ASK_DATE', response: await llm.generate('booking_correction', {}), contextUpdates: cleared }
+    // "change the address": the address step asks it, checks its ZIP and saves it, then the summary comes back
+    // (CREATE_LEAD) with the same date and time. Nothing in the correction itself is applied.
+    if (ADDRESS_WORD.test(message)) {
+      return {
+        nextState: 'NEW_CUSTOMER_ADDRESS',
+        response: await llm.generate('summary_change_address', {}),
+        contextUpdates: { ...kept, cliente_endereco: null, cliente_zip: null },
+      }
+    }
+    // "that's wrong", "can I change it": no step is guessed. Asked, and counted like any answer not understood.
+    const again = askAgain(context, 'CONFIRM_SUMMARY', await llm.generate('summary_what_change', { move }))
+    return { ...again, contextUpdates: { ...kept, ...again.contextUpdates } }
   }
 
   // "no" to the new time of a reschedule: the move is over. Say the old visit stays, and forget it here, so that
