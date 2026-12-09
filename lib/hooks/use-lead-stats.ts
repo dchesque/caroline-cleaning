@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from 'react'
 import { createClient } from '@/lib/supabase/client'
-import { CHAT_LEAD_STATUSES } from '@/components/leads'
+import { CHAT_LEAD_STATUSES } from '@/components/leads/lead-helpers'
 import type { LeadStats } from '@/types/leads'
 import { todayNY } from '@/lib/utils'
 

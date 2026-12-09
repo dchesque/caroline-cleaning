@@ -6,7 +6,7 @@ import { Bell, AlertTriangle, CheckCircle, Loader2, XCircle, Phone, Check } from
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { formatPhoneUS } from '@/lib/formatters'
-import { phoneHref } from '@/components/leads'
+import { phoneHref } from '@/components/leads/lead-helpers'
 import { fetchAll } from '@/lib/supabase/fetch-all'
 import { sumValor } from '@/components/financeiro/totals'
 import { useAdminI18n } from '@/lib/admin-i18n/context'

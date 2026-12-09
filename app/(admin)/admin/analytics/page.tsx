@@ -26,7 +26,7 @@ import { getDateRange, toTimestampBounds, fetchRevenueTotal } from '@/lib/date-r
 import { conversionRate, countLeadsAndConversions } from '@/lib/analytics'
 import dynamic from 'next/dynamic'
 import { ConversionFunnel, leadFunnel, type FunnelStep } from '@/components/analytics/conversion-funnel'
-import { CHAT_LEAD_STATUSES } from '@/components/leads'
+import { CHAT_LEAD_STATUSES } from '@/components/leads/lead-helpers'
 import { RecentActivity } from '@/components/analytics/recent-activity'
 import { TopMetrics } from '@/components/analytics/top-metrics'
 import { useAdminI18n } from '@/lib/admin-i18n/context'

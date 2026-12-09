@@ -9,7 +9,7 @@ import Link from 'next/link'
 import { createClient } from '@/lib/supabase/client'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
 import { formatPhoneUS } from '@/lib/formatters'
-import { fetchLeads, phoneHref } from '@/components/leads'
+import { fetchLeads, phoneHref } from '@/components/leads/lead-helpers'
 import type { LeadStats, UnifiedLead } from '@/types/leads'
 
 export function RecentLeadsWidget({ leadStats: stats }: { leadStats: LeadStats | null }) {
