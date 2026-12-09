@@ -4,8 +4,7 @@ import { toast } from 'sonner'
 import { format } from 'date-fns'
 import { deriveOpenState } from './duration'
 import { endTime, formDuration, formValues, initialStartTime, openAddons, overlapping, recurrenceRow, visitPayload } from './save-payload'
-import { cleanSearchTerm } from './client-search'
-import { phoneSearchTerm } from '@/lib/formatters'
+import { clientSearchFilter } from '@/components/clientes/search-filter'
 import { ServicoTipo, Addon, AddonSelecionado, AppointmentFormData, ClientOption } from '../types'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
 import { runRecurrencesNow } from '@/lib/actions/recurrences'
@@ -201,8 +200,9 @@ export function useAppointmentForm({
 
     // Buscar clientes com debounce
     useEffect(() => {
-        const term = cleanSearchTerm(clientSearch)
-        if (term.length < 2) {
+        // The same filter as the Clientes screen; null when nothing searchable was typed
+        const filter = clientSearch.trim().length < 2 ? null : clientSearchFilter(clientSearch)
+        if (!filter) {
             setClients([])
             return
         }
@@ -213,7 +213,7 @@ export function useAppointmentForm({
                 .from('clientes')
                 .select('id, nome, telefone, endereco_completo')
                 .is('deleted_at', null)
-                .or(`nome.ilike.%${term}%,telefone.ilike.%${phoneSearchTerm(term)}%`)
+                .or(filter)
                 .limit(5)
 
             // a failed search must not look like "no such client": the admin would register the client again
