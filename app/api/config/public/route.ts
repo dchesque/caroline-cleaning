@@ -80,7 +80,7 @@ export async function GET() {
         const businessConfig = config?.reduce((acc, item) => {
             acc[item.chave] = item.valor
             return acc
-        }, {} as Record<string, any>) || {}
+        }, {} as Record<string, unknown>) || {}
 
         return NextResponse.json({
             business: businessConfig,

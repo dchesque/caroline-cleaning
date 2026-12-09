@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { BeforeAfterSlider } from './before-after-slider';
 import { BeforeAfterHover } from './before-after-hover';
+import { BeforeAfterImage } from './before-after-image';
 import type { BeforeAfterItem } from '@/types/before-after';
 
 type DisplayMode = 'slider' | 'hover';
@@ -96,8 +97,7 @@ export function BeforeAfterCarousel({ items, displayMode, statCount, statRegion 
               data-card
               className="snap-start shrink-0 basis-full md:basis-1/2 lg:basis-1/3"
             >
-              <Card
-                antes={it.imagem_antes}
+              <Card                antes={it.imagem_antes}
                 depois={it.imagem_depois}
                 titulo={it.titulo}
                 tipoServico={it.tipo_servico}
@@ -145,12 +145,12 @@ export function BeforeAfterCarousel({ items, displayMode, statCount, statRegion 
                   : 'opacity-60 hover:opacity-100'
               }`}
             >
-              <img
+              <BeforeAfterImage
                 src={it.imagem_depois}
                 alt={`${it.titulo} thumbnail`}
+                width={64}
+                height={64}
                 className="h-16 w-16 object-cover"
-                loading="lazy"
-                decoding="async"
               />
             </button>
           ))}
@@ -159,7 +159,7 @@ export function BeforeAfterCarousel({ items, displayMode, statCount, statRegion 
 
       <div className="mt-12 text-center">
         <p className="text-2xl md:text-3xl font-heading text-foreground">
-          {statCount}+ homes transformed in {statRegion}
+          {statCount}+ homes transformed{statRegion && ` in ${statRegion}`}
         </p>
         <button
           type="button"

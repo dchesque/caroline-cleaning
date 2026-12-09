@@ -2,22 +2,29 @@
 
 import { useState, useEffect } from 'react'
 import Link from 'next/link'
+import { usePathname } from 'next/navigation'
 import { Button } from '@/components/ui/button'
 import { MessageSquare, MessageCircle, Menu, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { useBusinessSettings } from '@/lib/context/business-settings-context'
+import { useChatAvailability } from '@/components/landing/chat-availability'
 import { useTracking } from '@/components/tracking/tracking-provider'
+import { resolvePublicPhone } from '@/lib/business-config'
 import { WhatsAppIcon } from '@/components/ui/whatsapp-icon'
 
-/** Normalize to E.164-ish digits for wa.me (US default: prepend 1). */
-function toWaNumber(phone: string | undefined | null): string {
-    const digits = String(phone ?? '').replace(/\D/g, '')
-    if (!digits) return ''
-    return digits.startsWith('1') ? digits : `1${digits}`
-}
+// Ids exist in components/landing (services, how-it-works, about, testimonials, faq).
+const NAV_ITEMS = [
+    ['services', 'Services'],
+    ['how-it-works', 'How it Works'],
+    ['about', 'About'],
+    ['testimonials', 'Reviews'],
+    ['faq', 'FAQ'],
+] as const
 
 export function Header() {
+    const isHome = usePathname() === '/'
     const settings = useBusinessSettings()
+    const canBook = useChatAvailability() === 'full'
     const { trackEvent } = useTracking()
     const [isScrolled, setIsScrolled] = useState(false)
     const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false)
@@ -38,6 +45,22 @@ export function Header() {
         setIsMobileMenuOpen(false)
     }
 
+    const navItem = (id: string, label: string, className: string) =>
+        isHome ? (
+            <button key={id} onClick={() => scrollToSection(id)} className={className}>{label}</button>
+        ) : (
+            <Link key={id} href={`/#${id}`} onClick={() => setIsMobileMenuOpen(false)} className={className}>{label}</Link>
+        )
+
+    const phone = resolvePublicPhone(settings)
+    const sms = phone.sms
+    const smsLabel = (
+        <>
+            <MessageSquare className="w-4 h-4 text-brandy-rose-500" />
+            {phone.display}
+        </>
+    )
+
     return (
         <header
             className={cn(
@@ -52,6 +75,7 @@ export function Header() {
                     {/* Desktop Logo */}
                     <Link href="/" className="hidden lg:flex items-center gap-2">
                         {settings.business_logo ? (
+                            // eslint-disable-next-line @next/next/no-img-element -- logo URL is set in admin, host and intrinsic size unknown
                             <img
                                 src={settings.business_logo}
                                 alt={settings.business_name}
@@ -70,6 +94,7 @@ export function Header() {
                     {/* Mobile Logo */}
                     <Link href="/" className="lg:hidden flex items-center gap-2" onClick={() => setIsMobileMenuOpen(false)}>
                         {settings.business_logo ? (
+                            // eslint-disable-next-line @next/next/no-img-element -- logo URL is set in admin, host and intrinsic size unknown
                             <img
                                 src={settings.business_logo}
                                 alt={settings.business_name}
@@ -84,62 +109,35 @@ export function Header() {
 
                     {/* Desktop Navigation */}
                     <nav className="hidden lg:flex items-center gap-8">
-                        <button
-                            onClick={() => scrollToSection('services')}
-                            className="text-sm font-medium text-muted-foreground hover:text-foreground transition-colors"
-                        >
-                            Services
-                        </button>
-                        <button
-                            onClick={() => scrollToSection('how-it-works')}
-                            className="text-sm font-medium text-muted-foreground hover:text-foreground transition-colors"
-                        >
-                            How it Works
-                        </button>
-                        <button
-                            onClick={() => scrollToSection('about')}
-                            className="text-sm font-medium text-muted-foreground hover:text-foreground transition-colors"
-                        >
-                            About
-                        </button>
-                        <button
-                            onClick={() => scrollToSection('testimonials')}
-                            className="text-sm font-medium text-muted-foreground hover:text-foreground transition-colors"
-                        >
-                            Reviews
-                        </button>
-                        <button
-                            onClick={() => scrollToSection('faq')}
-                            className="text-sm font-medium text-muted-foreground hover:text-foreground transition-colors"
-                        >
-                            FAQ
-                        </button>
+                        {NAV_ITEMS.map(([id, label]) => navItem(id, label, 'text-sm font-medium text-muted-foreground hover:text-foreground transition-colors'))}
                     </nav>
 
                     {/* Desktop Actions */}
                     <div className="hidden lg:flex items-center gap-6">
+                        {/* No usable phone: no number, no links */}
+                        {sms && phone.wa && (
                         <div className="flex items-center gap-3 text-sm font-medium text-muted-foreground">
-                            <a
-                                href={`sms:${settings.business_phone}`}
-                                onClick={() => trackEvent('ClickToCall', { content_name: 'Header SMS' })}
-                                className="flex items-center gap-2 hover:text-brandy-rose-600 transition-colors"
-                            >
-                                <MessageSquare className="w-4 h-4 text-brandy-rose-500" />
-                                {settings.business_phone_display}
-                            </a>
-                            <a
-                                href={`https://wa.me/${toWaNumber(settings.business_phone)}`}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                onClick={() => trackEvent('ClickToWhatsApp', { content_name: 'Header WhatsApp' })}
-                                aria-label="WhatsApp"
-                                title="WhatsApp"
-                                className="flex items-center hover:opacity-80 transition-opacity"
-                                style={{ color: '#25D366' }}
-                            >
-                                <WhatsAppIcon className="w-5 h-5" />
-                            </a>
+                                <a
+                                    href={sms}
+                                    onClick={() => trackEvent('ClickToCall', { content_name: 'Header SMS' })}
+                                    className="flex items-center gap-2 hover:text-brandy-rose-600 transition-colors"
+                                >
+                                    {smsLabel}
+                                </a>
+                                <a
+                                    href={phone.wa}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    onClick={() => trackEvent('ClickToWhatsApp', { content_name: 'Header WhatsApp' })}
+                                    aria-label="WhatsApp"
+                                    title="WhatsApp"
+                                    className="flex items-center hover:opacity-80 transition-opacity"
+                                    style={{ color: '#25D366' }}
+                                >
+                                    <WhatsAppIcon className="w-5 h-5" />
+                                </a>
                         </div>
+                        )}
                         <Button
                             size="sm"
                             className="gap-2 bg-brandy-rose-500 hover:bg-brandy-rose-600 text-white"
@@ -156,6 +154,7 @@ export function Header() {
                     {/* Mobile Menu Button */}
                     <button
                         className="lg:hidden p-2 text-foreground"
+                        aria-label={isMobileMenuOpen ? "Close menu" : "Open menu"}
                         onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
                     >
                         {isMobileMenuOpen ? (
@@ -170,36 +169,7 @@ export function Header() {
                 {isMobileMenuOpen && (
                     <div className="lg:hidden absolute top-16 left-0 right-0 bg-white border-b border-pampas shadow-lg animate-in slide-in-from-top-2 duration-200">
                         <nav className="container py-4 flex flex-col gap-4">
-                            <button
-                                onClick={() => scrollToSection('services')}
-                                className="text-base font-medium text-left py-2 text-foreground border-b border-pampas/30"
-                            >
-                                Services
-                            </button>
-                            <button
-                                onClick={() => scrollToSection('how-it-works')}
-                                className="text-base font-medium text-left py-2 text-foreground border-b border-pampas/30"
-                            >
-                                How it Works
-                            </button>
-                            <button
-                                onClick={() => scrollToSection('about')}
-                                className="text-base font-medium text-left py-2 text-foreground border-b border-pampas/30"
-                            >
-                                About
-                            </button>
-                            <button
-                                onClick={() => scrollToSection('testimonials')}
-                                className="text-base font-medium text-left py-2 text-foreground border-b border-pampas/30"
-                            >
-                                Reviews
-                            </button>
-                            <button
-                                onClick={() => scrollToSection('faq')}
-                                className="text-base font-medium text-left py-2 text-foreground border-b border-pampas/30"
-                            >
-                                FAQ
-                            </button>
+                            {NAV_ITEMS.map(([id, label]) => navItem(id, label, 'text-base font-medium text-left py-2 text-foreground border-b border-pampas/30'))}
                             <Button
                                 className="gap-2 w-full bg-brandy-rose-500 hover:bg-brandy-rose-600 text-white mt-2"
                                 onClick={() => {
@@ -209,7 +179,7 @@ export function Header() {
                                 data-fbignore="true"
                             >
                                 <MessageCircle className="w-4 h-4" />
-                                Chat with {settings.ai_name}
+                                {canBook ? `Chat with ${settings.ai_name}` : settings.hero_cta_text}
                             </Button>
                         </nav>
                     </div>

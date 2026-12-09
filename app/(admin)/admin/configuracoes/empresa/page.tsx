@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { useRouter } from 'next/navigation'
 import { createClient } from '@/lib/supabase/client'
 import { Button } from '@/components/ui/button'
@@ -25,44 +25,85 @@ import {
     Map
 } from 'lucide-react'
 import { toast } from 'sonner'
+import { SettingsLoadError } from '@/components/admin/settings-load-error'
 import { cn } from '@/lib/utils'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
-import { getBusinessSettingsByGrupo, saveBusinessSettings, DEFAULT_SETTINGS } from '@/lib/business-config'
+import { getBusinessSettingsByGrupo, saveBusinessSettings, DEFAULT_SETTINGS, type BusinessSettings } from '@/lib/business-config'
 import { revalidateLandingPage } from '@/lib/actions/revalidate'
 import { ConfigLinkCard } from '@/components/admin/config-link-card'
+import { imageExtFromMime, pendingToRemove, removeStoredImage } from '@/lib/storage-upload'
+
+const BUCKET = 'company-assets'
 
 export default function EmpresaConfigPage() {
     const { t } = useAdminI18n()
     const settingsT = t('settings')
     const router = useRouter()
-    const [isLoading, setIsLoading] = useState(false)
+    const [isLoading, setIsLoading] = useState(true)
+    const [loadFailed, setLoadFailed] = useState(false)
     const [isSaving, setIsSaving] = useState(false)
     const [isUploading, setIsUploading] = useState(false)
-    const [config, setConfig] = useState<any>(DEFAULT_SETTINGS)
+    const [config, setConfig] = useState<BusinessSettings>(DEFAULT_SETTINGS)
 
     const supabase = createClient()
+    // logo URL stored in the database, and the file uploaded in this edit that is not saved yet
+    const savedLogoRef = useRef('')
+    const pendingLogoRef = useRef('')
+    const savingRef = useRef(false) // a save in flight is about to reference the pending file
+    const uploadingRef = useRef(false) // save and upload never run together (refs: the handlers must not read stale state)
+    const mountedRef = useRef(true)
     const inputClasses = "bg-white border-gray-200 shadow-sm focus:border-brandy-rose-400 focus:ring-brandy-rose-400"
 
-    useEffect(() => {
-        const loadConfig = async () => {
-            setIsLoading(true)
+    const loadConfig = useCallback(async () => {
+        setIsLoading(true)
+        try {
             const data = await getBusinessSettingsByGrupo('empresa')
-            setConfig((prev: any) => ({ ...prev, ...data }))
+            setConfig((prev) => ({ ...prev, ...data }))
+            savedLogoRef.current = data.business_logo ?? ''
+            setLoadFailed(false)
+        } catch (error) {
+            console.error('Error loading settings:', error)
+            setLoadFailed(true)
+            toast.error(settingsT.loadError)
+        } finally {
             setIsLoading(false)
         }
-        loadConfig()
     }, [])
 
+    useEffect(() => {
+        loadConfig()
+    }, [loadConfig])
+
+    // leaving the page without saving: drop the file uploaded in this edit
+    // (a save still in flight keeps its file; if that save fails the file stays as a harmless orphan)
+    useEffect(() => {
+        mountedRef.current = true
+        return () => {
+            mountedRef.current = false
+            for (const url of pendingToRemove([pendingLogoRef.current], [], savingRef.current)) void removeStoredImage(supabase, BUCKET, url)
+        }
+    }, [supabase])
+
     const handleSave = async () => {
+        if (savingRef.current || uploadingRef.current) return
         setIsSaving(true)
+        savingRef.current = true
         try {
             await saveBusinessSettings(config, 'empresa')
+            // saved: the previous logo (and an upload that was replaced or removed again) is no longer used
+            const previous = savedLogoRef.current
+            const pending = pendingLogoRef.current
+            savedLogoRef.current = config.business_logo ?? ''
+            pendingLogoRef.current = ''
+            if (previous !== savedLogoRef.current) await removeStoredImage(supabase, BUCKET, previous)
+            if (pending && pending !== savedLogoRef.current) await removeStoredImage(supabase, BUCKET, pending)
             await revalidateLandingPage()
             toast.success(settingsT.saved)
         } catch (error) {
             console.error('Error saving company config:', error)
             toast.error(settingsT.error)
         } finally {
+            savingRef.current = false
             setIsSaving(false)
         }
     }
@@ -70,29 +111,52 @@ export default function EmpresaConfigPage() {
     const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
         const file = e.target.files?.[0]
         if (!file) return
+        if (savingRef.current || uploadingRef.current) {
+            e.target.value = ''
+            return
+        }
 
+        const fileExt = imageExtFromMime(file.type, { svg: true })
+        if (!fileExt) {
+            toast.error('Error uploading logo')
+            e.target.value = ''
+            return
+        }
+
+        uploadingRef.current = true
         setIsUploading(true)
         try {
-            const fileExt = file.name.split('.').pop()
-            const fileName = `logo-${Math.random()}.${fileExt}`
-            const filePath = `logos/${fileName}`
+            const filePath = `logos/logo-${Date.now()}.${fileExt}`
 
             const { error: uploadError } = await supabase.storage
-                .from('company-assets')
-                .upload(filePath, file)
+                .from(BUCKET)
+                .upload(filePath, file, { upsert: false, contentType: file.type })
 
             if (uploadError) throw uploadError
 
             const { data: { publicUrl } } = supabase.storage
-                .from('company-assets')
+                .from(BUCKET)
                 .getPublicUrl(filePath)
 
-            setConfig((prev: any) => ({ ...prev, business_logo: publicUrl }))
-            toast.success('Logo uploaded successfuly')
+            // the page was left while uploading: nobody will save this file
+            if (!mountedRef.current) {
+                await removeStoredImage(supabase, BUCKET, publicUrl)
+                return
+            }
+
+            // a second pick in the same edit: the first upload will never be saved
+            const previous = pendingLogoRef.current
+            pendingLogoRef.current = publicUrl
+            for (const url of pendingToRemove([previous], [publicUrl], savingRef.current)) {
+                await removeStoredImage(supabase, BUCKET, url)
+            }
+            setConfig((prev) => ({ ...prev, business_logo: publicUrl }))
+            toast.success('Logo uploaded successfully')
         } catch (error) {
             console.error('Error uploading logo:', error)
             toast.error('Error uploading logo')
         } finally {
+            uploadingRef.current = false
             setIsUploading(false)
         }
     }
@@ -103,6 +167,10 @@ export default function EmpresaConfigPage() {
                 <Loader2 className="w-8 h-8 animate-spin text-brandy-rose-500" />
             </div>
         )
+    }
+
+    if (loadFailed) {
+        return <SettingsLoadError message={settingsT.loadError} retryLabel={settingsT.reloadSettings} onRetry={loadConfig} />
     }
 
     return (
@@ -123,7 +191,7 @@ export default function EmpresaConfigPage() {
                         <p className="text-sm text-muted-foreground">{settingsT.company.subtitle}</p>
                     </div>
                 </div>
-                <Button onClick={handleSave} disabled={isSaving} className="gap-2 bg-brandy-rose-500 hover:bg-brandy-rose-600">
+                <Button onClick={handleSave} disabled={isSaving || isUploading} className="gap-2 bg-brandy-rose-500 hover:bg-brandy-rose-600">
                     {isSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
                     {settingsT.saveChanges}
                 </Button>
@@ -177,6 +245,7 @@ export default function EmpresaConfigPage() {
                             <div className="relative w-32 h-32 rounded-lg border-2 border-dashed border-gray-200 bg-gray-50 flex items-center justify-center overflow-hidden group">
                                 {config.business_logo ? (
                                     <>
+                                        {/* eslint-disable-next-line @next/next/no-img-element -- logo URL is typed or uploaded in admin, host and size unknown */}
                                         <img src={config.business_logo} alt="Logo" className="w-full h-full object-contain p-2" />
                                         <button
                                             onClick={() => setConfig({ ...config, business_logo: '' })}
@@ -200,7 +269,7 @@ export default function EmpresaConfigPage() {
                                         className="hidden"
                                         accept="image/*"
                                         onChange={handleLogoUpload}
-                                        disabled={isUploading}
+                                        disabled={isUploading || isSaving}
                                     />
                                     <Button
                                         asChild

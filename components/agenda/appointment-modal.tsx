@@ -53,7 +53,9 @@ export function AppointmentModal({
         duracaoTotal,
         calculateEndTime,
         isLoading,
-        isSaving
+        isSaving,
+        visitReady,
+        isRecurring
     } = useAppointmentForm({
         open,
         onOpenChange,
@@ -93,6 +95,8 @@ export function AppointmentModal({
                     <DateTimeSection
                         formData={formData}
                         onChange={handleFormUpdate}
+                        isEdit={!!appointmentId}
+                        isRecurring={isRecurring}
                     />
 
                     <ServiceSection
@@ -138,7 +142,7 @@ export function AppointmentModal({
                         </Button>
                         <Button
                             type="submit"
-                            disabled={isSaving}
+                            disabled={isSaving || !visitReady}
                             className="bg-[#C48B7F] hover:bg-[#A66D60]"
                         >
                             {isSaving ? (

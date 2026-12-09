@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createClient } from '@/lib/supabase/server'
+import { createAdminClient } from '@/lib/supabase/server'
 import { timingSafeEqual } from 'crypto'
 import { logger } from '@/lib/logger'
+import { normalizePhone } from '@/lib/formatters'
 
 // ============================================
 // TIPOS DE EVENTOS RECEBIDOS DO N8N
@@ -13,10 +14,12 @@ type IncomingEventType =
     | 'client.update'           // Atualizar dados de cliente
     | 'appointment.update'      // Atualizar agendamento
 
+type AdminClient = ReturnType<typeof createAdminClient>
+
 interface IncomingWebhookPayload {
     event: IncomingEventType
     timestamp: string
-    data: Record<string, any>
+    data: Record<string, unknown>
 }
 
 // ============================================
@@ -37,14 +40,11 @@ function verifyAuth(request: NextRequest): boolean {
     if (secretBuffer.length !== expectedBuffer.length) return false
     if (!timingSafeEqual(secretBuffer, expectedBuffer)) return false
 
-    // Replay protection: reject requests older than 5 minutes
-    if (timestamp) {
-        const requestTime = new Date(timestamp).getTime()
-        const now = Date.now()
-        if (isNaN(requestTime) || Math.abs(now - requestTime) > 5 * 60 * 1000) {
-            logger.warn('[webhook/n8n] Request rejected: timestamp outside window')
-            return false
-        }
+    // Replay protection: timestamp is mandatory and must be within 5 minutes
+    const requestTime = new Date(timestamp).getTime()
+    if (!timestamp || isNaN(requestTime) || Math.abs(Date.now() - requestTime) > 5 * 60 * 1000) {
+        logger.warn('[webhook/n8n] Request rejected: missing or out-of-window timestamp')
+        return false
     }
 
     return true
@@ -62,7 +62,7 @@ export async function POST(request: NextRequest) {
         }
 
         const payload: IncomingWebhookPayload = await request.json()
-        const supabase = await createClient()
+        const supabase = createAdminClient()
 
         logger.info(`[Webhook N8N] Evento recebido: ${payload.event}`)
 
@@ -72,7 +72,8 @@ export async function POST(request: NextRequest) {
                 return await handleChatResponse(supabase, payload.data)
 
             case 'notification.dashboard':
-                return await handleDashboardNotification(supabase, payload.data)
+                // Accepted so an n8n flow that still sends it gets its 200; nothing is stored or logged.
+                return NextResponse.json({ success: true })
 
             case 'client.update':
                 return await handleClientUpdate(supabase, payload.data)
@@ -95,8 +96,8 @@ export async function POST(request: NextRequest) {
 // HANDLERS
 // ============================================
 
-async function handleChatResponse(supabase: any, data: any) {
-    const { session_id, message, metadata } = data
+async function handleChatResponse(supabase: AdminClient, data: Record<string, unknown>) {
+    const { session_id, message, metadata } = data as { session_id?: string; message?: string; metadata?: Record<string, unknown> }
 
     if (!session_id || !message) {
         return NextResponse.json(
@@ -142,21 +143,11 @@ async function handleChatResponse(supabase: any, data: any) {
     })
 }
 
-async function handleDashboardNotification(supabase: any, data: any) {
-    const { type, title, message, priority } = data
-
-    // Salvar notificação (se você tiver uma tabela de notificações)
-    // Por enquanto, apenas loga
-    logger.info(`[Notification] ${type}: ${title} - ${message}`)
-
-    return NextResponse.json({ success: true })
-}
-
 const ALLOWED_CLIENT_FIELDS = ['nome', 'email', 'telefone', 'endereco_completo', 'notas']
 const ALLOWED_APPOINTMENT_FIELDS = ['status', 'data', 'horario_inicio', 'notas', 'tipo']
 
-async function handleClientUpdate(supabase: any, data: any) {
-    const { client_id, updates } = data
+async function handleClientUpdate(supabase: AdminClient, data: Record<string, unknown>) {
+    const { client_id, updates } = data as { client_id?: string; updates?: Record<string, unknown> }
 
     if (!client_id || !updates) {
         return NextResponse.json(
@@ -166,7 +157,7 @@ async function handleClientUpdate(supabase: any, data: any) {
     }
 
     // Only allow known fields to be updated
-    const sanitizedUpdates: Record<string, any> = {}
+    const sanitizedUpdates: Record<string, unknown> = {}
     for (const key of Object.keys(updates)) {
         if (ALLOWED_CLIENT_FIELDS.includes(key)) {
             sanitizedUpdates[key] = updates[key]
@@ -180,21 +171,32 @@ async function handleClientUpdate(supabase: any, data: any) {
         )
     }
 
-    const { error } = await supabase
+    // The app stores and looks up 10 digits: any other format would never match this person again.
+    if ('telefone' in sanitizedUpdates) {
+        const phone = normalizePhone(String(sanitizedUpdates.telefone ?? ''))
+        if (!phone) return NextResponse.json({ error: 'Invalid phone' }, { status: 400 })
+        sanitizedUpdates.telefone = phone
+    }
+
+    const { data: updated, error } = await supabase
         .from('clientes')
         .update(sanitizedUpdates)
         .eq('id', client_id)
+        .select('id')
 
     if (error) {
         logger.error('[Webhook N8N] Erro ao atualizar cliente', { error: error instanceof Error ? error.message : String(error) })
         return NextResponse.json({ error: 'Failed to update client' }, { status: 500 })
     }
+    if (!updated?.length) {
+        return NextResponse.json({ error: 'Client not found' }, { status: 404 })
+    }
 
     return NextResponse.json({ success: true })
 }
 
-async function handleAppointmentUpdate(supabase: any, data: any) {
-    const { appointment_id, updates } = data
+async function handleAppointmentUpdate(supabase: AdminClient, data: Record<string, unknown>) {
+    const { appointment_id, updates } = data as { appointment_id?: string; updates?: Record<string, unknown> }
 
     if (!appointment_id || !updates) {
         return NextResponse.json(
@@ -204,7 +206,7 @@ async function handleAppointmentUpdate(supabase: any, data: any) {
     }
 
     // Only allow known fields to be updated
-    const sanitizedUpdates: Record<string, any> = {}
+    const sanitizedUpdates: Record<string, unknown> = {}
     for (const key of Object.keys(updates)) {
         if (ALLOWED_APPOINTMENT_FIELDS.includes(key)) {
             sanitizedUpdates[key] = updates[key]
@@ -218,14 +220,18 @@ async function handleAppointmentUpdate(supabase: any, data: any) {
         )
     }
 
-    const { error } = await supabase
+    const { data: updated, error } = await supabase
         .from('agendamentos')
         .update(sanitizedUpdates)
         .eq('id', appointment_id)
+        .select('id')
 
     if (error) {
         logger.error('[Webhook N8N] Erro ao atualizar agendamento', { error: error instanceof Error ? error.message : String(error) })
         return NextResponse.json({ error: 'Failed to update appointment' }, { status: 500 })
+    }
+    if (!updated?.length) {
+        return NextResponse.json({ error: 'Appointment not found' }, { status: 404 })
     }
 
     return NextResponse.json({ success: true })

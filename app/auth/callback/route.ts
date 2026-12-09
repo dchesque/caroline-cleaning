@@ -16,9 +16,22 @@ import { createClient } from '@/lib/supabase/server'
 export const runtime = 'nodejs'
 
 export async function GET(request: NextRequest) {
-  const { searchParams, origin } = new URL(request.url)
+  const { searchParams, origin: requestOrigin } = new URL(request.url)
+  // Behind the proxy request.url is the container address (0.0.0.0:3000), so prefer the public URL.
+  let origin = requestOrigin
+  try {
+    if (process.env.NEXT_PUBLIC_APP_URL) origin = new URL(process.env.NEXT_PUBLIC_APP_URL).origin
+  } catch {
+    // unparseable env value: keep the request origin
+  }
   const code = searchParams.get('code')
-  const next = searchParams.get('next') ?? '/admin'
+  const requested = searchParams.get('next')
+  // Validate by resolution: the URL parser strips tabs/newlines, so a prefix check alone is bypassable.
+  let target = new URL('/admin', origin)
+  if (requested?.startsWith('/') && !requested.startsWith('//') && !requested.startsWith('/\\')) {
+    const resolved = new URL(requested, origin)
+    if (resolved.origin === origin) target = resolved
+  }
 
   if (!code) {
     return NextResponse.redirect(`${origin}/login?error=recovery_expired`)
@@ -31,7 +44,5 @@ export async function GET(request: NextRequest) {
     return NextResponse.redirect(`${origin}/login?error=recovery_expired`)
   }
 
-  // `next` comes from our own resetPasswordForEmail redirectTo; it's safe,
-  // but resolve it against origin to guarantee we never redirect off-site.
-  return NextResponse.redirect(new URL(next, origin))
+  return NextResponse.redirect(target)
 }

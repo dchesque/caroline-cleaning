@@ -3,7 +3,7 @@ name: Deploy to Production
 
 on:
   push:
-    branches: [main]
+    branches: [master]
   workflow_dispatch:
 
 env:
@@ -33,17 +33,19 @@ jobs:
       - name: Run linter
         run: npm run lint
 
-      # - name: Run type check
-      #   run: npm run type-check
+      - name: Run tests
+        run: npm test
 
-      # - name: Run tests
-      #   run: npm test --if-present
+      - name: Build
+        run: npm run build
 
   # ============================================
   # JOB 2: Build and Push Docker Image
   # ============================================
   build:
     name: Build Docker Image
+    # The owner decides whether image builds and deploys become automatic on push; for now manual only.
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     needs: test
     permissions:
@@ -80,6 +82,12 @@ jobs:
           context: .
           file: ./Dockerfile
           push: true
+          # NEXT_PUBLIC_* are baked in at build time; the Dockerfile fails without them.
+          build-args: |
+            NEXT_PUBLIC_SUPABASE_URL=${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+            NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=${{ secrets.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY }}
+            NEXT_PUBLIC_SUPABASE_ANON_KEY=${{ secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+            NEXT_PUBLIC_APP_URL=${{ vars.NEXT_PUBLIC_APP_URL }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
@@ -90,12 +98,15 @@ jobs:
   # ============================================
   deploy:
     name: Deploy to Easypanel
+    # The owner decides whether image builds and deploys become automatic on push; for now manual only.
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     needs: build
     steps:
       - name: Deploy via Easypanel API
+        # --fail-with-body: a 401/404 from Easypanel fails the job instead of passing
         run: |
-          curl -X POST "${{ secrets.EASYPANEL_WEBHOOK_URL }}" \
+          curl --fail-with-body -X POST "${{ secrets.EASYPANEL_WEBHOOK_URL }}" \
             -H "Content-Type: application/json" \
             -H "Authorization: Bearer ${{ secrets.EASYPANEL_API_KEY }}" \
             -d '{
@@ -107,17 +118,17 @@ jobs:
       - name: Wait for deployment
         run: sleep 30
 
-      - name: Health check
-        continue-on-error: true
+      - name: Readiness check
+        # /api/ready also queries the database; /api/health only says the process is up
         run: |
           for i in {1..10}; do
-            response=$(curl -s -o /dev/null -w "%{http_code}" https://chesquecleaning.com/api/health)
+            response=$(curl -s -o /dev/null -w "%{http_code}" https://chesquecleaning.com/api/ready)
             if [ "$response" = "200" ]; then
-              echo "✅ Health check passed"
+              echo "Readiness check passed"
               exit 0
             fi
             echo "Waiting for service to be ready... (attempt $i/10)"
             sleep 10
           done
-          echo "❌ Health check failed or timed out"
-          # Don't fail the build yet for health check in this template
+          echo "Readiness check failed or timed out"
+          exit 1

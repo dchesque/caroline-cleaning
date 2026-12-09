@@ -1,11 +1,17 @@
 import { Metadata } from 'next'
+import { getBusinessSettingsServer } from '@/lib/business-config-server'
+import { resolvePublicPhone } from '@/lib/business-config'
 
 export const metadata: Metadata = {
     title: 'Privacy Policy | Chesque Premium Cleaning',
     description: 'Privacy Policy for Chesque Premium Cleaning. Learn how we collect, use, and protect your personal information.',
 }
 
-export default function PrivacyPolicyPage() {
+export default async function PrivacyPolicyPage() {
+    const settings = await getBusinessSettingsServer()
+    const email = settings.business_email
+    const phone = resolvePublicPhone(settings).display
+
     return (
         <main className="py-20 md:py-32">
             <div className="container max-w-4xl">
@@ -16,7 +22,7 @@ export default function PrivacyPolicyPage() {
                     <section>
                         <h2 className="text-2xl font-heading text-foreground mb-4">1. Introduction</h2>
                         <p className="text-brandy-rose-900/80 leading-relaxed">
-                            At Chesque Premium Cleaning ("we," "our," or "us"), we value your privacy and are committed to protecting your personal information. This Privacy Policy outlines how we collect, use, store, and share your data when you visit our website or use our cleaning services in North Carolina and South Carolina.
+                            At Chesque Premium Cleaning (&quot;we,&quot; &quot;our,&quot; or &quot;us&quot;), we value your privacy and are committed to protecting your personal information. This Privacy Policy outlines how we collect, use, store, and share your data when you visit our website or use our cleaning services in North Carolina and South Carolina.
                         </p>
                     </section>
 
@@ -64,15 +70,18 @@ export default function PrivacyPolicyPage() {
                         </p>
                     </section>
 
-                    <section>
-                        <h2 className="text-2xl font-heading text-foreground mb-4">6. Contact Us</h2>
-                        <p className="text-brandy-rose-900/80 leading-relaxed">
-                            If you have any questions about this Privacy Policy, please contact us at:
-                            <br /><br />
-                            <strong>Email:</strong> contact@chesquecleaning.com<br />
-                            <strong>Phone:</strong> (551) 389-7394
-                        </p>
-                    </section>
+                    {(email || phone) && (
+                        <section>
+                            <h2 className="text-2xl font-heading text-foreground mb-4">6. Contact Us</h2>
+                            <p className="text-brandy-rose-900/80 leading-relaxed">
+                                If you have any questions about this Privacy Policy, please contact us at:
+                                <br /><br />
+                                {email && <><strong>Email:</strong> {email}</>}
+                                {email && phone && <br />}
+                                {phone && <><strong>Phone:</strong> {phone}</>}
+                            </p>
+                        </section>
+                    )}
                 </div>
             </div>
         </main>

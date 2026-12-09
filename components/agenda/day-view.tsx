@@ -1,18 +1,21 @@
-import { format, isSameDay, parse } from 'date-fns'
+import { format } from 'date-fns'
 import { ptBR, enUS } from 'date-fns/locale'
 import { AppointmentCard } from './appointment-card'
 import { useEffect, useState } from 'react'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
+import type { AgendaAppointment } from './types'
+import { todayNY } from '@/lib/utils'
+import { minutesNowNY } from './now-ny'
 
 interface DayViewProps {
     currentDate: Date
-    appointments: any[]
+    appointments: AgendaAppointment[]
     onSlotClick: (date: Date) => void
-    onAppointmentClick: (appointment: any) => void
+    onAppointmentClick: (appointment: AgendaAppointment) => void
 }
 
 interface PositionedAppointment {
-    appointment: any
+    appointment: AgendaAppointment
     top: number
     height: number
     column: number
@@ -25,7 +28,7 @@ export function DayView({ currentDate, appointments, onSlotClick, onAppointmentC
 
     const hours = Array.from({ length: 14 }, (_, i) => i + 7) // 7 AM to 8 PM
     const HOUR_HEIGHT = 80 // pixels por hora (h-20)
-    const [currentTime, setCurrentTime] = useState(new Date())
+    const [, setCurrentTime] = useState(new Date())
 
     const dayAppointments = appointments.filter(a => a.data === format(currentDate, 'yyyy-MM-dd'))
 
@@ -40,19 +43,14 @@ export function DayView({ currentDate, appointments, onSlotClick, onAppointmentC
 
     // Calcula a posição da linha de "agora"
     const getCurrentTimePosition = () => {
-        const now = new Date()
-        const hours = now.getHours()
-        const minutes = now.getMinutes()
+        const minutes = minutesNowNY() // the company's clock: the admin may be in another time zone
 
-        if (hours < 7 || hours >= 21) return null // Fora do horário visível
+        if (minutes < 7 * 60 || minutes >= 21 * 60) return null
 
-        const totalMinutesFromStart = (hours - 7) * 60 + minutes
-        const top = (totalMinutesFromStart / 60) * HOUR_HEIGHT
-
-        return top
+        return ((minutes - 7 * 60) / 60) * HOUR_HEIGHT
     }
 
-    const isToday = isSameDay(currentDate, new Date())
+    const isToday = format(currentDate, 'yyyy-MM-dd') === todayNY()
     const currentTimeTop = isToday ? getCurrentTimePosition() : null
 
     const calculatePosition = (horario: string, duracaoMinutos: number) => {

@@ -2,9 +2,12 @@
 /**
  * Formata telefone para padrão americano (XXX) XXX-XXXX
  */
-export function formatPhoneUS(value: string): string {
+export function formatPhoneUS(value: string | null | undefined): string {
     // Remove tudo que não é número
-    const numbers = value.replace(/\D/g, '')
+    let numbers = (value ?? '').replace(/\D/g, '')
+
+    // Valor legado com 11 dígitos (+1): descarta o 1
+    if (numbers.length === 11 && numbers.startsWith('1')) numbers = numbers.slice(1)
 
     // Limita a 10 dígitos
     const limited = numbers.slice(0, 10)
@@ -17,18 +20,52 @@ export function formatPhoneUS(value: string): string {
 }
 
 /**
- * Remove formatação do telefone, mantendo só números
+ * Normaliza para exatamente 10 dígitos (formato de armazenamento).
+ * 11 dígitos começando com 1 perde o 1. Qualquer outra coisa → null.
  */
-export function unformatPhone(value: string): string {
-    return value.replace(/\D/g, '')
+export function normalizePhone(input: string): string | null {
+    const digits = input.replace(/\D/g, '')
+    if (digits.length === 11 && digits.startsWith('1')) return digits.slice(1)
+    return digits.length === 10 ? digits : null
+}
+
+/** `tel:+1…`/`sms:+1…` só quando o telefone é um número US válido; senão null (sem link). */
+export function contactHref(scheme: 'tel' | 'sms', phone: string | null | undefined): string | null {
+    const digits = normalizePhone(phone ?? '')
+    return digits ? `${scheme}:+1${digits}` : null
+}
+
+/** First chat message: the admin greeting followed by the question the flow needs. */
+export function firstChatMessage(greeting: string | null | undefined, question: string): string {
+    // Greetings saved from the previous default end with their own question; drop it so the visitor reads one.
+    const opening = String(greeting ?? '').replace(/\s*how can i help you today\?\s*$/i, '').trim()
+    return [opening, question].filter(Boolean).join(' ')
+}
+
+/** Distinct cities of the service areas as one phrase: "A, SC, B, NC & C, NC" ('' when there is none). */
+export function serviceAreaText(areas: { cidade: string | null; estado?: string | null }[], withState = true): string {
+    const names = [...new Set(areas.filter((a) => a.cidade).map((a) => (withState && a.estado ? `${a.cidade}, ${a.estado}` : a.cidade as string)))]
+    return names.length > 1 ? `${names.slice(0, -1).join(', ')} & ${names[names.length - 1]}` : names[0] ?? ''
 }
 
 /**
- * Valida telefone americano (10 dígitos)
+ * Termo de busca: se parece telefone (>= 3 dígitos, só caracteres de telefone),
+ * vira só dígitos (sem o 1 de +1); senão volta igual.
+ */
+export function phoneSearchTerm(search: string): string {
+    const term = search.trim()
+    if (!/^[\d\s()+.-]+$/.test(term)) return search
+    let digits = term.replace(/\D/g, '')
+    if (digits.length < 3) return search
+    if (digits.length === 11 && digits.startsWith('1')) digits = digits.slice(1)
+    return digits
+}
+
+/**
+ * Valida telefone americano (mesma regra de normalizePhone)
  */
 export function isValidPhoneUS(value: string): boolean {
-    const numbers = value.replace(/\D/g, '')
-    return numbers.length === 10
+    return normalizePhone(value) !== null
 }
 
 /**
@@ -86,21 +123,6 @@ export function parseCurrency(value: string): number {
  */
 export function formatZipCode(value: string): string {
     return value.replace(/\D/g, '').slice(0, 5)
-}
-
-/**
- * Valida ZIP Code americano
- */
-export function isValidZipCode(value: string): boolean {
-    const numbers = value.replace(/\D/g, '')
-    return numbers.length === 5
-}
-
-/**
- * Formata estado para maiúsculo (2 letras)
- */
-export function formatState(value: string): string {
-    return value.replace(/[^a-zA-Z]/g, '').toUpperCase().slice(0, 2)
 }
 
 /**

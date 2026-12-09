@@ -10,7 +10,8 @@ import {
     Calendar,
     DollarSign,
     CheckCircle,
-    XCircle
+    XCircle,
+    type LucideIcon
 } from 'lucide-react'
 
 interface Activity {
@@ -18,7 +19,7 @@ interface Activity {
     type: 'client' | 'appointment' | 'payment' | 'chat' | 'completed' | 'cancelled'
     description: string
     time: string
-    icon: any
+    icon: LucideIcon
     color: string
 }
 
@@ -35,6 +36,7 @@ export function RecentActivity() {
             const { data: clients } = await supabase
                 .from('clientes')
                 .select('id, nome, created_at')
+                .is('deleted_at', null)
                 .order('created_at', { ascending: false })
                 .limit(5)
 
@@ -57,7 +59,7 @@ export function RecentActivity() {
                 .limit(5)
 
             appointments?.forEach(a => {
-                const clientName = (a.clientes as any)?.nome || 'Cliente'
+                const clientName = (a.clientes as unknown as { nome: string } | null)?.nome || 'Cliente'
                 if (a.status === 'concluido') {
                     allActivities.push({
                         id: `completed-${a.id}`,
@@ -98,7 +100,7 @@ export function RecentActivity() {
                 .limit(5)
 
             payments?.forEach(p => {
-                const clientName = (p.clientes as any)?.nome || 'Cliente'
+                const clientName = (p.clientes as unknown as { nome: string } | null)?.nome || 'Cliente'
                 allActivities.push({
                     id: `payment-${p.id}`,
                     type: 'payment',
@@ -117,7 +119,7 @@ export function RecentActivity() {
         }
 
         fetchActivities()
-    }, [])
+    }, [supabase])
 
     if (isLoading) {
         return <div className="h-[400px] flex items-center justify-center text-muted-foreground">Carregando...</div>

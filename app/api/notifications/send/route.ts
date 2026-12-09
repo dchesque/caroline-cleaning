@@ -1,49 +1,28 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createClient } from '@/lib/supabase/server'
-import { timingSafeEqual } from 'crypto'
+import { createAdminClient, requireAdmin } from '@/lib/supabase/server'
 import { logger } from '@/lib/logger'
+import type { NotificationType } from '@/lib/notifications'
+import { hasBearer } from '@/lib/validation/schemas'
 
 interface NotificationPayload {
     channel: 'whatsapp' | 'email' | 'sms'
     recipient: string
     template: string
-    data: Record<string, any>
-}
-
-function verifyInternalToken(authHeader: string): boolean {
-    const internalSecret = process.env.CRON_SECRET
-    if (!internalSecret) return false
-    const expectedAuth = `Bearer ${internalSecret}`
-    if (authHeader.length !== expectedAuth.length) return false
-    return timingSafeEqual(Buffer.from(authHeader), Buffer.from(expectedAuth))
+    data: Record<string, unknown>
 }
 
 export async function POST(request: NextRequest) {
     // Auth: accept internal bearer token OR admin session
-    const authHeader = request.headers.get('authorization') || ''
-    const hasValidToken = verifyInternalToken(authHeader)
-
-    const supabase = await createClient()
-
-    if (!hasValidToken) {
+    if (!hasBearer(request, process.env.CRON_SECRET)) {
         // Fall back to session-based admin auth
-        const { data: { user } } = await supabase.auth.getUser()
-        if (!user) {
+        if (!(await requireAdmin())) {
             return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-        }
-
-        const { data: profile } = await supabase
-            .from('user_profiles')
-            .select('role')
-            .eq('id', user.id)
-            .single()
-
-        if (!profile || profile.role !== 'admin') {
-            return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
         }
     }
 
     try {
+        // Authenticated above (bearer or admin session): service role from here on
+        const supabase = createAdminClient()
         const payload: NotificationPayload = await request.json()
 
         const { channel, recipient, template, data } = payload
@@ -77,10 +56,10 @@ export async function POST(request: NextRequest) {
         const smsChannel = (channel === 'whatsapp' ? 'whatsapp' : 'sms') as 'sms' | 'whatsapp'
         const result = await notify(
             recipient,
-            template as any,
+            template as NotificationType,
             data,
             smsChannel
-        ) as any // Cast temporário para simplificar acesso aos campos do resultado
+        ) as { success: boolean; message?: string; messageSid?: string; error?: string }
 
         if (result.success) {
             await supabase
@@ -106,13 +85,12 @@ export async function POST(request: NextRequest) {
                 .from('notificacoes')
                 .update({
                     status: 'error',
-                    erro: result.error?.toString() || 'Failed to send'
+                    erro: 'Failed to send' // the provider's text can quote the phone number; sendSMS passes no code
                 })
                 .eq('id', notification.id)
 
             logger.error('[notifications/send] Notification send failed', {
                 notificationId: notification.id,
-                error: result.error?.toString(),
             })
 
             return NextResponse.json({

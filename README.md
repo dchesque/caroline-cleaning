@@ -1,128 +1,49 @@
-# Chesque Premium Cleaning - Plataforma de Gestão
+# Chesque Premium Cleaning
 
-> *"Professional cleaning, instantly scheduled."*
+Website and admin app of a residential cleaning company. The public site has an AI chat that answers visitors and books visits or captures leads. The private admin (`/admin`) covers schedule, clients, leads, contracts, finance, team, tracking and chat logs.
 
-Plataforma completa de atendimento automatizado via IA e gestão operacional para serviços de limpeza residencial e comercial de alto padrão.
+## Stack
 
-## 🚀 Visão Geral
+Next.js 15 (App Router), React 18, strict TypeScript, Tailwind CSS 4, shadcn/ui. Supabase (Postgres, Auth, RLS). OpenRouter for the model. Twilio (SMS to customers), Evolution API (WhatsApp alerts to the owners), n8n webhooks. One Docker container on Easypanel.
 
-Este projeto é uma aplicação web moderna construída com **Next.js 15** (App Router), projetada para:
-1.  **Atendimento Automático**: Secretária virtual "Carol" (IA) que atende leads 24/7.
-2.  **Gestão Operacional**: Painel administrativo para controle completo da operação (agenda, clientes, financeiro).
-3.  **Experiência Premium**: Design high-end focado em conversão e confiança.
+## Commands
 
-## 🛠️ Tech Stack
-
--   **Framework**: [Next.js 15](https://nextjs.org/) (App Router, Server Actions)
--   **Linguagem**: TypeScript
--   **Estilização**: [Tailwind CSS v4](https://tailwindcss.com/)
--   **UI Components**: [shadcn/ui](https://ui.shadcn.com/) (Radix UI)
--   **Banco de Dados**: [Supabase](https://supabase.com/) (PostgreSQL)
--   **Autenticação**: Supabase Auth
--   **Ícones**: Lucide React
--   **Integração**: Webhooks para n8n (Automação AI)
--   **Charts**: Recharts
--   **Deploy**: Docker / Easypanel
-
-## 📂 Estrutura do Projeto
-
-```
-/
-├── app/
-│   ├── (public)/       # Landing Page e Chat de Atendimento (Rotas públicas)
-│   ├── (auth)/         # Login administrativo
-│   ├── (admin)/        # Painel Administrativo (Protegido)
-│   │   ├── agenda/     # Calendário de serviços
-│   │   ├── clientes/   # CRM e gestão de leads
-│   │   ├── contratos/  # Gestão de contratos digitais
-│   │   └── financeiro/ # Dashboard financeiro
-│   └── api/            # API Routes (Webhooks n8n, Health checks)
-├── components/         # Componentes React reutilizáveis
-│   ├── admin/          # Componentes específicos do painel
-│   ├── chat/           # Interface do Chat (Widget e Fullscreen)
-│   ├── landing/        # Seções da Landing Page
-│   └── ui/             # Componentes base (shadcn)
-├── lib/                # Utilitários e configurações (Supabase, Utils)
-├── docs/               # Documentação completa do projeto (PRD, Schema, etc)
-├── supabase/           # Migrações e Seeds do banco de dados
-└── types/              # Definições de tipos TypeScript
-```
-
-## ⚡ Instalação e Execução
-
-### Pré-requisitos
--   Node.js 20+
--   Conta no Supabase
-
-### 1. Clone o repositório
-```bash
-git clone <repo-url>
-cd chesque-cleaning
-```
-
-### 2. Instale as dependências
 ```bash
 npm install
+npm run dev          # dev server on http://localhost:3000
+npm test             # Jest
+npm run type-check   # tsc --noEmit
+npm run lint         # ESLint (errors fail the build)
+npm run build        # production build
+npm start            # run the production build
+npm run db:generate  # regenerate types/supabase.ts (needs the Supabase CLI)
 ```
 
-### 3. Configure as variáveis de ambiente
-Crie um arquivo `.env.local` na raiz baseado no `.env.example`:
+Node 20. Create `.env.local` with the variables you need; `env.production.example` lists every name with a comment.
 
-```env
-NEXT_PUBLIC_SUPABASE_URL=your_supabase_url
-NEXT_PUBLIC_SUPABASE_ANON_KEY=your_supabase_anon_key
-SUPABASE_SERVICE_ROLE_KEY=your_service_role_key
-# Outras variáveis conforme necessário para n8n e integrações
-```
+## Chat mode
 
-### 4. Execute o servidor de desenvolvimento
+`CHAT_MODE=full` (default) runs Carol, the full assistant that books visits. `CHAT_MODE=lead` runs a short lead-capture chat. Read at request time: change it and restart, no rebuild.
+
+## Docker
+
+`NEXT_PUBLIC_*` values are baked into the bundle at build time. The build stops without the first two build args:
+
 ```bash
-npm run dev
-```
-Acesse `http://localhost:3000`.
-
-## 🐳 Deployment (Docker)
-
-O projeto está configurado para deploy via Docker, compatível com Easypanel/Coolify.
-
-### Build da Imagem
-```bash
-docker build -t chesque-cleaning .
+docker build -t chesque-cleaning \
+  --build-arg NEXT_PUBLIC_SUPABASE_URL=<project url> \
+  --build-arg NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=<publishable key> \
+  --build-arg NEXT_PUBLIC_APP_URL=<site url> .
+docker run -p 3000:3000 --env-file <server variables> chesque-cleaning
 ```
 
-### Executar Container
-```bash
-docker run -p 3000:3000 chesque-cleaning
-```
+Deploy steps, migration order and rollback: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
-**Nota sobre Deploy**: O `Dockerfile` foi otimizado para produção usando Next.js Standalone output. Certifique-se de que sua plataforma de deploy suporte Dockerfile builds.
+## Folders
 
-## 📚 Documentação
+- `app/(public)` site and chat, `app/(auth)` login, `app/(admin)/admin` admin, `app/api` route handlers.
+- `components/`, `hooks/`, `types/`, `lib/` (`ai/`, `services/`, `supabase/`, `tracking/`, `security/`, `actions/`).
+- `supabase/migrations/` SQL migrations, `supabase/schema.sql` schema snapshot.
+- `docs/` documentation, indexed in [docs/README.md](docs/README.md). `scripts/` one-off tools, not part of the app.
 
-**Toda a documentação consolidada está em [`docs/`](docs/README.md)**
-
-Acesse [**docs/README.md**](docs/README.md) para o índice completo com:
-- [Getting Started](docs/GETTING_STARTED.md) — Setup local
-- [Architecture](docs/ARCHITECTURE.md) — Design do sistema
-- [API Reference](docs/API.md) — 30+ endpoints
-- [Routes & Screens](docs/ROUTES_SCREENS.md) — 40+ páginas
-- [Development Guide](docs/DEVELOPMENT.md) — Workflow de código
-- [Deployment](docs/DEPLOYMENT.md) — Production setup
-- [Security](docs/SECURITY.md) — Auth e proteção
-- [Database Schema](docs/DATABASE.md) — Supabase
-- [Design System](docs/DESIGN_SYSTEM.md) — UI guidelines
-- [PRD](docs/PRD.md) — Product requirements
-- [Changelog](changelog.md) — Version history
-- [Roadmap](roadmap.md) — Future features
-
-## 🤝 Colaboração
-
-Instruções para desenvolvimento:
-1.  Siga o **Design System** definido em `docs/DESIGN_SYSTEM_Chesque.md`.
-2.  Mantenha a estrutura de pastas do **App Router**.
-3.  Use **Server Components** por padrão, adicione `'use client'` apenas quando necessário.
-4.  Commits devem seguir o padrão [Conventional Commits](https://www.conventionalcommits.org/).
-
----
-
-Desenvolvido para **Chesque Premium Cleaning**.
+Rules for coding agents and contributors: [CLAUDE.md](CLAUDE.md). Commits follow [Conventional Commits](https://www.conventionalcommits.org/).

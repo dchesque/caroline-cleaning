@@ -1,5 +1,6 @@
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { Badge } from '@/components/ui/badge'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { HORARIOS } from './constants'
 import { AppointmentFormData } from '../types'
@@ -8,9 +9,13 @@ import { useAdminI18n } from '@/lib/admin-i18n/context'
 interface DateTimeSectionProps {
     formData: AppointmentFormData
     onChange: (updates: Partial<AppointmentFormData>) => void
+    /** An existing visit: the frequency is chosen only when a visit is created. */
+    isEdit: boolean
+    /** The existing visit belongs to a recurrence. */
+    isRecurring: boolean
 }
 
-export function DateTimeSection({ formData, onChange }: DateTimeSectionProps) {
+export function DateTimeSection({ formData, onChange, isEdit, isRecurring }: DateTimeSectionProps) {
     const { t } = useAdminI18n()
     const agendaT = t('agenda')
 
@@ -36,13 +41,23 @@ export function DateTimeSection({ formData, onChange }: DateTimeSectionProps) {
                         <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                        {HORARIOS.map(h => (
+                        {/* a time outside the presets (a 19:00 slot, a visit booked by the chat) is shown anyway */}
+                        {[...HORARIOS, ...(HORARIOS.includes(formData.horario_inicio) || !formData.horario_inicio ? [] : [formData.horario_inicio])].map(h => (
                             <SelectItem key={h} value={h}>{h}</SelectItem>
                         ))}
                     </SelectContent>
                 </Select>
             </div>
             
+            {isEdit && isRecurring && (
+                <div className="space-y-2">
+                    <Badge variant="secondary">{agendaT.form.recurring}</Badge>
+                    <p className="text-xs text-muted-foreground">
+                        {agendaT.form.recurringNote}
+                    </p>
+                </div>
+            )}
+            {!isEdit && (
             <div className="space-y-2">
                 <Label>Frequência *</Label>
                 <Select
@@ -60,6 +75,7 @@ export function DateTimeSection({ formData, onChange }: DateTimeSectionProps) {
                     </SelectContent>
                 </Select>
             </div>
+            )}
         </div>
     )
 }

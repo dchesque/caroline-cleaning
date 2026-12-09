@@ -8,7 +8,6 @@ import { Badge } from '@/components/ui/badge'
 import { createClient } from '@/lib/supabase/client'
 import { toast } from 'sonner'
 import {
-    StickyNote,
     Lock,
     Globe,
     Edit3,
@@ -19,7 +18,7 @@ import {
 import { format } from 'date-fns'
 
 interface TabNotasProps {
-    client: any
+    client: { id: string; notas?: string | null; notas_internas?: string | null; updated_at?: string | null }
 }
 
 export function TabNotas({ client }: TabNotasProps) {
@@ -41,7 +40,7 @@ export function TabNotas({ client }: TabNotasProps) {
             if (error) throw error
             toast.success('Notas internas salvas!')
             setEditingInternas(false)
-        } catch (error) {
+        } catch {
             toast.error('Erro ao salvar')
         } finally {
             setIsLoading(false)
@@ -59,7 +58,7 @@ export function TabNotas({ client }: TabNotasProps) {
             if (error) throw error
             toast.success('Notas públicas salvas!')
             setEditingPublicas(false)
-        } catch (error) {
+        } catch {
             toast.error('Erro ao salvar')
         } finally {
             setIsLoading(false)
@@ -136,7 +135,7 @@ export function TabNotas({ client }: TabNotasProps) {
                                 <p className="text-sm whitespace-pre-wrap">{notasInternas}</p>
                             ) : (
                                 <p className="text-sm text-muted-foreground italic">
-                                    Nenhuma nota interna. Clique em "Editar" para adicionar.
+                                    Nenhuma nota interna. Clique em &quot;Editar&quot; para adicionar.
                                 </p>
                             )}
                         </div>
@@ -202,7 +201,7 @@ export function TabNotas({ client }: TabNotasProps) {
                                 <p className="text-sm whitespace-pre-wrap">{notasPublicas}</p>
                             ) : (
                                 <p className="text-sm text-muted-foreground italic">
-                                    Nenhuma nota geral. Clique em "Editar" para adicionar.
+                                    Nenhuma nota geral. Clique em &quot;Editar&quot; para adicionar.
                                 </p>
                             )}
                         </div>
@@ -213,7 +212,7 @@ export function TabNotas({ client }: TabNotasProps) {
             {/* Info de última atualização */}
             <div className="flex items-center justify-end gap-2 text-xs text-muted-foreground">
                 <Clock className="w-3 h-3" />
-                Última atualização: {format(new Date(client.updated_at), "dd/MM/yyyy 'às' HH:mm")}
+                Última atualização: {format(new Date(client.updated_at ?? 0), "dd/MM/yyyy 'às' HH:mm")}
             </div>
         </div>
     )

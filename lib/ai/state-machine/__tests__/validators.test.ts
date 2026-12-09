@@ -5,8 +5,7 @@ import {
   normalizePhone,
   formatPhone,
   extractZipFromAddress,
-  isFutureDate,
-  isSunday,
+  extractPhoneFromText,
   getDurationForService,
 } from '../validators'
 
@@ -88,6 +87,24 @@ describe('formatPhone', () => {
   })
 })
 
+describe('extractPhoneFromText', () => {
+  it.each([
+    ['(704) 555-1234', '(704) 555-1234'],
+    ['704-555-1234', '704-555-1234'],
+    ['+1 704 555 1234', '+1 704 555 1234'],
+    ['17045551234', '17045551234'],
+    ['call me at 704-555-1234 please', '704-555-1234'],
+  ])('accepts %s', (text, expected) => {
+    expect(extractPhoneFromText(text)).toBe(expected)
+  })
+
+  it('finds a phone in text but not inside a longer digit run', () => {
+    expect(extractPhoneFromText('call 704-555-1234 please')).toBe('704-555-1234')
+    expect(extractPhoneFromText('order 12345678901234567')).toBeNull()
+    expect(extractPhoneFromText('card 4111111111111111')).toBeNull()
+  })
+})
+
 // ─────────────────────────────────────────────────────────────
 // extractZipFromAddress
 // ─────────────────────────────────────────────────────────────
@@ -101,8 +118,15 @@ describe('extractZipFromAddress', () => {
     expect(extractZipFromAddress('123 Main St, Charlotte, NC 28202-1234')).toBe('28202')
   })
 
-  it('returns the first 5-digit sequence found', () => {
+  it('returns the LAST 5-digit group, not the house number', () => {
     expect(extractZipFromAddress('PO Box 12345')).toBe('12345')
+    expect(extractZipFromAddress('12345 Main St, Charlotte NC 28277')).toBe('28277')
+    expect(extractZipFromAddress('12345 Main St, Charlotte NC 28277-1234')).toBe('28277')
+  })
+
+  it('a lone leading 5-digit number is a house number, not a ZIP', () => {
+    expect(extractZipFromAddress('12345 Main St, Charlotte NC')).toBeNull()
+    expect(extractZipFromAddress('  12345 Main St')).toBeNull()
   })
 
   it('returns null when no ZIP is present', () => {
@@ -125,75 +149,6 @@ describe('extractZipFromAddress', () => {
   it('does not match a 6-digit sequence as a ZIP', () => {
     // 6-digit number should not be extracted as a 5-digit ZIP (word boundary)
     expect(extractZipFromAddress('Order 123456 processed')).toBeNull()
-  })
-})
-
-// ─────────────────────────────────────────────────────────────
-// isFutureDate
-// ─────────────────────────────────────────────────────────────
-
-describe('isFutureDate', () => {
-  it('returns true for a clearly future date', () => {
-    expect(isFutureDate('2099-12-31')).toBe(true)
-  })
-
-  it('returns false for a clearly past date', () => {
-    expect(isFutureDate('2000-01-01')).toBe(false)
-  })
-
-  it('returns true for today (date >= today in NY timezone)', () => {
-    // Build today's date string in America/New_York for the comparison
-    const nowStr = new Date().toLocaleString('en-US', { timeZone: 'America/New_York' })
-    const now = new Date(nowStr)
-    const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
-    expect(isFutureDate(todayStr)).toBe(true)
-  })
-
-  it('returns false for yesterday', () => {
-    const nowStr = new Date().toLocaleString('en-US', { timeZone: 'America/New_York' })
-    const now = new Date(nowStr)
-    now.setDate(now.getDate() - 1)
-    const yesterdayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
-    expect(isFutureDate(yesterdayStr)).toBe(false)
-  })
-
-  it('returns true for tomorrow', () => {
-    const nowStr = new Date().toLocaleString('en-US', { timeZone: 'America/New_York' })
-    const now = new Date(nowStr)
-    now.setDate(now.getDate() + 1)
-    const tomorrowStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
-    expect(isFutureDate(tomorrowStr)).toBe(true)
-  })
-})
-
-// ─────────────────────────────────────────────────────────────
-// isSunday
-// ─────────────────────────────────────────────────────────────
-
-describe('isSunday', () => {
-  it('returns true for a known Sunday', () => {
-    // 2026-04-05 is a Sunday
-    expect(isSunday('2026-04-05')).toBe(true)
-  })
-
-  it('returns false for a known Monday', () => {
-    // 2026-04-06 is a Monday
-    expect(isSunday('2026-04-06')).toBe(false)
-  })
-
-  it('returns false for a Saturday', () => {
-    // 2026-04-04 is a Saturday
-    expect(isSunday('2026-04-04')).toBe(false)
-  })
-
-  it('returns false for a midweek day', () => {
-    // 2026-04-08 is a Wednesday
-    expect(isSunday('2026-04-08')).toBe(false)
-  })
-
-  it('returns true for another Sunday far in the future', () => {
-    // 2030-01-06 is a Sunday
-    expect(isSunday('2030-01-06')).toBe(true)
   })
 })
 

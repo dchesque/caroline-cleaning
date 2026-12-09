@@ -5,9 +5,16 @@
 // fireServerConversion helper, so internal fires do NOT loopback via HTTP.
 
 import { createAdminClient } from '@/lib/supabase/server'
-import { hashData, normalizePhone } from '@/lib/tracking/utils'
+import { createHash } from 'crypto'
+import { normalizeCity, normalizePhone } from '@/lib/tracking/utils'
 import { EVENT_MAPPING, type UserData, type CustomData, type TrackingEventName } from '@/lib/tracking/types'
 import { logger } from '@/lib/logger'
+
+/** SHA256 de dado sensível (email, telefone). Server-only. */
+export function hashData(data: string): string {
+    if (!data) return ''
+    return createHash('sha256').update(data.toLowerCase().trim()).digest('hex')
+}
 
 export interface MetaCapiEventInput {
     eventName: string
@@ -110,14 +117,15 @@ function buildHashedUserData(userData: UserData | undefined, clientIp: string, u
     if (userData?.phone) hashed.ph = [hashData(normalizePhone(userData.phone))]
     if (userData?.first_name) hashed.fn = [hashData(userData.first_name)]
     if (userData?.last_name) hashed.ln = [hashData(userData.last_name)]
-    if (userData?.city) hashed.ct = [hashData(userData.city)]
+    const city = normalizeCity(userData?.city ?? '')
+    if (city) hashed.ct = [hashData(city)]
     if (userData?.state) hashed.st = [hashData(userData.state)]
     if (userData?.zip_code) hashed.zp = [hashData(userData.zip_code)]
     if (userData?.country) hashed.country = [hashData(userData.country)]
     if (userData?.external_id) hashed.external_id = [hashData(userData.external_id)]
     if (userData?.fbc) hashed.fbc = userData.fbc
     if (userData?.fbp) hashed.fbp = userData.fbp
-    if (clientIp && clientIp !== '0.0.0.0') hashed.client_ip_address = clientIp
+    if (clientIp && clientIp !== '0.0.0.0' && clientIp !== 'unknown') hashed.client_ip_address = clientIp
     if (userAgent) hashed.client_user_agent = userAgent
     return hashed
 }

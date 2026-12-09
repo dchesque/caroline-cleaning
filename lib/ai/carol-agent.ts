@@ -27,26 +27,31 @@ export interface ChatResponse {
     metrics?: {
         llmCalls: LLMCallRecord[]
         handlersExecuted: { handler: string; duration_ms: number }[]
-        extractedData: Record<string, any>
-        contextSnapshot: Record<string, any>
+        extractedData: Record<string, unknown>
+        contextSnapshot: Record<string, unknown>
         errors: { type: 'warning' | 'error'; message: string; state?: string }[]
     }
 }
 
 export class CarolAgent {
     private machine: CarolStateMachine
+    private llm: CarolLLM
 
     constructor(model?: string) {
         const services = new CarolServices()
-        const llm = new CarolLLM(model || env.defaultModel)
-        this.machine = new CarolStateMachine(services, llm)
+        this.llm = new CarolLLM(model || env.defaultModel)
+        this.machine = new CarolStateMachine(services, this.llm)
         registerAllHandlers(this.machine)
     }
 
     async chat(message: string, sessionId: string, browserContext?: BrowserContext): Promise<ChatResponse> {
         logger.info('CarolAgent.chat', { sessionId, messageLength: message.length })
 
-        const result = await this.machine.process(message, sessionId, browserContext)
+        // The calls are collected per turn: this agent is shared by every session
+        const { result, llmCalls } = await this.llm.runTurn(async () => {
+            const result = await this.machine.process(message, sessionId, browserContext)
+            return { result, llmCalls: this.llm.drainCalls() }
+        })
 
         return {
             message: result.response,
@@ -56,7 +61,7 @@ export class CarolAgent {
             cliente_id: result.cliente_id,
             state_before: result.state_before,
             conversion: result.conversion,
-            metrics: result.metrics,
+            metrics: { ...result.metrics, llmCalls },
         }
     }
 }

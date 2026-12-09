@@ -15,16 +15,25 @@ import {
     FileText,
     Send
 } from 'lucide-react'
-import { formatCurrency, formatDate } from '@/lib/utils'
+import { formatCurrency, todayNY } from '@/lib/utils'
+import { formatDate } from '@/lib/format-date'
 import { SERVICE_TYPES, FREQUENCIES, WEEKDAYS } from '@/lib/constants'
 import { SendContractButton } from './SendContractButton'
+import { formatPhoneUS } from '@/lib/formatters'
+import { logger } from '@/lib/logger'
+import { awaitingContract, priceAfterDiscount } from '@/lib/recurrence-form'
 
 const STATUS_CONTRACT = {
     pendente: { label: 'Pendente', variant: 'secondary' },
     enviado: { label: 'Aguardando Assinatura', variant: 'warning' },
     assinado: { label: 'Assinado', variant: 'success' },
     cancelado: { label: 'Cancelado', variant: 'destructive' },
-}
+} as const
+
+// This page is rendered on the server (UTC in the container): instants are shown on the company's clock.
+const dayNY = (iso: string) => formatDate(todayNY(new Date(iso)))
+const dayTimeNY = (iso: string) =>
+    `${dayNY(iso)} às ${new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' }).format(new Date(iso))}`
 
 interface PageProps {
     params: Promise<{ id: string }>
@@ -47,17 +56,33 @@ export default async function ContratoDetalhePage({ params }: PageProps) {
         cidade,
         estado,
         zip_code
-      ),
-      recorrencias (*)
+      )
     `)
         .eq('id', id)
         .single()
 
     if (error || !contract) notFound()
 
+    // recorrencias has no FK to contratos, so it cannot be embedded: query by cliente_id.
+    const { data: recorrencias, error: recError } = await supabase
+        .from('recorrencias')
+        .select('*')
+        .eq('cliente_id', contract.cliente_id)
+        .order('created_at', { ascending: false })
+    if (recError) logger.error('[contratos] recorrencias query failed', { contractId: id, code: recError.code })
+    const recurrences = recorrencias ?? []
+
     const statusConfig = STATUS_CONTRACT[contract.status as keyof typeof STATUS_CONTRACT]
-    const getLabel = (array: any[], value: string) => array.find(i => i.value === value)?.label || value
-    const recurrence = contract.recorrencias?.[0]
+    const getLabel = (array: { value: string; label: string }[], value: string) => array.find(i => i.value === value)?.label || value
+    // The plan this contract stored, off until it is signed (the signature clears the mark); otherwise the customer's newest plan.
+    const ownPlan = recurrences.find(rec => rec.motivo_pausa === awaitingContract(contract.id))
+    const recurrence = ownPlan ?? recurrences[0]
+    const isAwaiting = (rec: { id: string }) => rec.id === ownPlan?.id && ['pendente', 'enviado'].includes(contract.status)
+    // Signing turns the plan on with nobody at the screen: if that failed, or the plan was turned off later, say it here.
+    const signedWithoutPlan = contract.status === 'assinado' && contract.frequencia !== 'one_time' && !recurrences.some(rec => rec.ativo)
+    // What the customer signed and what the recurrence charges: the agreed value after the discount.
+    const discount = Number(contract.desconto_percentual) || 0
+    const finalValue = priceAfterDiscount(contract.valor_acordado, discount)
 
     return (
         <div className="space-y-6">
@@ -74,18 +99,18 @@ export default async function ContratoDetalhePage({ params }: PageProps) {
                             <h1 className="font-heading text-h2 text-foreground">
                                 Contrato #{contract.numero}
                             </h1>
-                            <Badge variant={statusConfig?.variant as any || 'secondary'}>
+                            <Badge variant={statusConfig?.variant || 'secondary'}>
                                 {statusConfig?.label || contract.status}
                             </Badge>
                         </div>
                         <p className="text-body text-muted-foreground">
-                            Criado em {formatDate(contract.created_at)}
+                            Criado em {dayNY(contract.created_at)}
                         </p>
                     </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                    {contract.status === 'pendente' && (
-                        <SendContractButton contractId={contract.id} />
+                    {(contract.status === 'pendente' || contract.status === 'enviado') && (
+                        <SendContractButton contractId={contract.id} resend={contract.status === 'enviado'} />
                     )}
                     
                     {/* Button for iPad or local signature */}
@@ -120,7 +145,7 @@ export default async function ContratoDetalhePage({ params }: PageProps) {
                                     >
                                         {contract.clientes?.nome}
                                     </Link>
-                                    <p className="text-body-sm text-muted-foreground">{contract.clientes?.telefone}</p>
+                                    <p className="text-body-sm text-muted-foreground">{formatPhoneUS(contract.clientes?.telefone)}</p>
                                     <p className="text-body-sm text-muted-foreground">{contract.clientes?.email}</p>
                                 </div>
                                 <div className="text-right">
@@ -194,7 +219,7 @@ export default async function ContratoDetalhePage({ params }: PageProps) {
                                         <div className="mt-4 space-y-1">
                                             {contract.data_assinatura && (
                                                 <p className="text-xs text-muted-foreground">
-                                                    Assinado em: {formatDate(contract.data_assinatura)} às {new Date(contract.data_assinatura).toLocaleTimeString()}
+                                                    Assinado em: {dayTimeNY(contract.data_assinatura)}
                                                 </p>
                                             )}
                                             {contract.ip_assinatura && (
@@ -223,7 +248,7 @@ export default async function ContratoDetalhePage({ params }: PageProps) {
                                     <div>
                                         <p className="text-body-sm font-medium">Contrato criado</p>
                                         <p className="text-caption text-muted-foreground">
-                                            {formatDate(contract.created_at)} às {new Date(contract.created_at).toLocaleTimeString()}
+                                            {dayTimeNY(contract.created_at)}
                                         </p>
                                     </div>
                                 </div>
@@ -235,7 +260,7 @@ export default async function ContratoDetalhePage({ params }: PageProps) {
                                         <div>
                                             <p className="text-body-sm font-medium">Enviado para o cliente</p>
                                             <p className="text-caption text-muted-foreground">
-                                                {formatDate(contract.enviado_em)}
+                                                {dayTimeNY(contract.enviado_em)}
                                             </p>
                                         </div>
                                     </div>
@@ -248,7 +273,7 @@ export default async function ContratoDetalhePage({ params }: PageProps) {
                                         <div>
                                             <p className="text-body-sm font-medium">Assinado pelo cliente</p>
                                             <p className="text-caption text-muted-foreground">
-                                                {formatDate(contract.data_assinatura)}
+                                                {dayTimeNY(contract.data_assinatura)}
                                             </p>
                                         </div>
                                     </div>
@@ -272,14 +297,19 @@ export default async function ContratoDetalhePage({ params }: PageProps) {
                             <div>
                                 <p className="text-caption text-muted-foreground">Valor por Serviço</p>
                                 <p className="text-h3 font-semibold text-brandy-rose-600">
-                                    {formatCurrency(contract.valor_acordado)}
+                                    {formatCurrency(finalValue)}
                                 </p>
+                                {discount > 0 && (
+                                    <p className="text-caption text-muted-foreground">
+                                        {formatCurrency(contract.valor_acordado)} com {discount}% de desconto
+                                    </p>
+                                )}
                             </div>
                             <div className="pt-4 border-t border-pampas">
                                 <p className="text-caption text-muted-foreground">Estimativa Mensal</p>
                                 <p className="text-h4 font-semibold">
                                     {formatCurrency(
-                                        contract.valor_acordado *
+                                        finalValue *
                                         (contract.frequencia === 'weekly' ? 4 :
                                             contract.frequencia === 'biweekly' ? 2 : 1)
                                     )}
@@ -310,8 +340,15 @@ export default async function ContratoDetalhePage({ params }: PageProps) {
                         </CardContent>
                     </Card>
 
+                    {signedWithoutPlan && (
+                        <p role="alert" className="rounded-lg border border-warning/30 bg-warning/10 p-4 text-body-sm">
+                            Contrato assinado, mas este cliente está sem recorrência ligada: nenhuma visita nova será criada.
+                            Para ligar, abra o cadastro do cliente (Editar cliente, aba de serviços) ou crie a série pela Agenda.
+                        </p>
+                    )}
+
                     {/* Recurrence Status */}
-                    {contract.recorrencias?.length > 0 && (
+                    {recurrences.length > 0 && (
                         <Card>
                             <CardHeader>
                                 <CardTitle className="flex items-center gap-2 text-h4">
@@ -320,13 +357,13 @@ export default async function ContratoDetalhePage({ params }: PageProps) {
                                 </CardTitle>
                             </CardHeader>
                             <CardContent>
-                                {contract.recorrencias.map((rec: any) => (
+                                {recurrences.map((rec) => (
                                     <div key={rec.id} className="flex items-center justify-between">
                                         <span className="text-body-sm">
                                             {getLabel(FREQUENCIES, rec.frequencia)} - {getLabel(WEEKDAYS, rec.dia_preferido)}
                                         </span>
-                                        <Badge variant={rec.ativo ? 'success' : 'secondary'}>
-                                            {rec.ativo ? 'Ativa' : 'Inativa'}
+                                        <Badge variant={rec.ativo ? 'success' : isAwaiting(rec) ? 'warning' : 'secondary'}>
+                                            {rec.ativo ? 'Ativa' : isAwaiting(rec) ? 'Liga na assinatura' : 'Inativa'}
                                         </Badge>
                                     </div>
                                 ))}

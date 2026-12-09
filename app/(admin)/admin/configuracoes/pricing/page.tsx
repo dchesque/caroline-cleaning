@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useCallback } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -34,6 +34,7 @@ import {
 } from 'lucide-react'
 import Link from 'next/link'
 import { toast } from 'sonner'
+import { revalidateLandingPage } from '@/lib/actions/revalidate'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
 
 interface PricingConfig {
@@ -63,11 +64,7 @@ export default function PricingConfigPage() {
 
     const supabase = createClient()
 
-    useEffect(() => {
-        fetchPricing()
-    }, [])
-
-    async function fetchPricing() {
+    const fetchPricing = useCallback(async () => {
         setIsLoading(true)
         const { data, error } = await supabase
             .from('pricing_config')
@@ -81,7 +78,12 @@ export default function PricingConfigPage() {
             setPricing(data || [])
         }
         setIsLoading(false)
-    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- loads on mount only: a language switch must not refetch (it would discard unsaved edits / reset the view)
+    }, [supabase])
+
+    useEffect(() => {
+        fetchPricing()
+    }, [fetchPricing])
 
     function handleEdit(item: PricingConfig) {
         setEditingItem({ ...item })
@@ -115,6 +117,7 @@ export default function PricingConfigPage() {
             toast.success(pricingT.messages.successUpdate)
             setIsModalOpen(false)
             fetchPricing()
+            revalidateLandingPage().catch((e) => console.error('Landing revalidation failed:', e))
         }
 
         setIsSaving(false)
@@ -131,6 +134,7 @@ export default function PricingConfigPage() {
         } else {
             toast.success(item.is_active ? pricingT.messages.statusDeactivated : pricingT.messages.statusActivated)
             fetchPricing()
+            revalidateLandingPage().catch((e) => console.error('Landing revalidation failed:', e))
         }
     }
 

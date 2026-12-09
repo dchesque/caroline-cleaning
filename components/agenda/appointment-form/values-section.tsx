@@ -62,7 +62,7 @@ export function ValuesSection({ formData, onChange }: ValuesSectionProps) {
                         <SelectContent>
                             {STATUS_OPTIONS.map(s => (
                                 <SelectItem key={s.value} value={s.value}>
-                                    {(agendaT.status as any)?.[s.value] || s.label}
+                                    {(agendaT.status as Record<string, string>)?.[s.value] || s.label}
                                 </SelectItem>
                             ))}
                         </SelectContent>

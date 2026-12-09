@@ -34,15 +34,16 @@ export async function GET(request: NextRequest) {
 
         const { data, error } = await supabase.rpc('get_available_slots', {
             p_data: date,
-            p_duracao_minutos: duration
+            p_duracao_minutos: duration,
+            p_equipe_id: null
         })
 
         if (error) throw error
 
-        const availableSlots = (data || []).filter((s: any) => s.disponivel)
+        const availableSlots = (data || []).filter((s: { disponivel: boolean }) => s.disponivel)
 
         return NextResponse.json({ success: true, date, slots: availableSlots })
-    } catch (error) {
+    } catch {
         return NextResponse.json(
             { success: false, error: 'Internal Server Error' },
             { status: 500 }

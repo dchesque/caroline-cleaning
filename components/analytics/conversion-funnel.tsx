@@ -1,11 +1,27 @@
 // components/analytics/conversion-funnel.tsx
 'use client'
 
-interface FunnelStep {
+import { conversionRate } from '@/lib/analytics'
+
+export interface FunnelStep {
     label: string
     value: number
     percentage: number
     color: string
+}
+
+/**
+ * The funnel of both analytics screens: the leads created in the period and, of those, the converted ones
+ * (`countLeadsAndConversions`). One base for every step, so no bar passes 100% and the screens agree.
+ */
+export function leadFunnel(
+    lead: { leads: number; converted: number },
+    labels: { leads: string; converted: string },
+): FunnelStep[] {
+    return [
+        { label: labels.leads, value: lead.leads, percentage: lead.leads ? 100 : 0, color: '#BE9982' },
+        { label: labels.converted, value: lead.converted, percentage: conversionRate(lead.leads, lead.converted), color: '#22c55e' },
+    ]
 }
 
 interface ConversionFunnelProps {

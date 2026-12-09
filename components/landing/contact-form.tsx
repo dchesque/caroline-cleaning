@@ -6,10 +6,13 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { Phone, User, MapPin, Loader2, CheckCircle2, AlertCircle } from 'lucide-react'
+import { normalizePhone } from '@/lib/formatters'
+import { useTracking } from '@/components/tracking/tracking-provider'
 import { useBusinessSettings } from '@/lib/context/business-settings-context'
 
 export function ContactForm() {
     const settings = useBusinessSettings()
+    const { trackEvent } = useTracking()
     const [formData, setFormData] = useState({
         nome: '',
         telefone: '',
@@ -19,6 +22,7 @@ export function ContactForm() {
     const [isSubmitting, setIsSubmitting] = useState(false)
     const [submitStatus, setSubmitStatus] = useState<'idle' | 'success' | 'error'>('idle')
     const [errorMessage, setErrorMessage] = useState('')
+    const [phoneError, setPhoneError] = useState('')
 
     const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
         const { name, value } = e.target
@@ -32,7 +36,9 @@ export function ContactForm() {
 
     const formatPhone = (value: string) => {
         // Remove tudo que não é número
-        const numbers = value.replace(/\D/g, '')
+        let numbers = value.replace(/\D/g, '')
+        // Pasted +1 / 1XXXXXXXXXX: drop the country code instead of cutting the last digit
+        if (numbers.length > 10 && numbers.startsWith('1')) numbers = numbers.slice(1)
 
         // Formatar como (XXX) XXX-XXXX
         if (numbers.length <= 3) return numbers
@@ -43,6 +49,7 @@ export function ContactForm() {
     const handlePhoneChange = (e: React.ChangeEvent<HTMLInputElement>) => {
         const formatted = formatPhone(e.target.value)
         setFormData(prev => ({ ...prev, telefone: formatted }))
+        setPhoneError('')
         if (submitStatus !== 'idle') {
             setSubmitStatus('idle')
             setErrorMessage('')
@@ -51,6 +58,10 @@ export function ContactForm() {
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault()
+        if (normalizePhone(formData.telefone) === null) {
+            setPhoneError('Please enter a valid 10-digit phone number')
+            return
+        }
         setIsSubmitting(true)
         setErrorMessage('')
 
@@ -65,12 +76,16 @@ export function ContactForm() {
 
             if (result.success) {
                 setSubmitStatus('success')
+                // Same eventId as the server's CAPI event, so Meta counts one Lead.
+                if (result.conversion?.eventId) {
+                    trackEvent('Lead', { content_name: 'Contact Form' }, undefined, { eventId: result.conversion.eventId })
+                }
                 setFormData({ nome: '', telefone: '', cidade: '', mensagem: '' })
             } else {
                 setSubmitStatus('error')
                 setErrorMessage(result.error || 'Something went wrong')
             }
-        } catch (error) {
+        } catch {
             setSubmitStatus('error')
             setErrorMessage('Failed to submit. Please try again.')
         } finally {
@@ -153,9 +168,16 @@ export function ContactForm() {
                                             value={formData.telefone}
                                             onChange={handlePhoneChange}
                                             required
+                                            aria-invalid={!!phoneError}
+                                            aria-describedby={phoneError ? 'telefone-error' : undefined}
                                             className="pl-10"
                                         />
                                     </div>
+                                    {phoneError && (
+                                        <p id="telefone-error" role="alert" className="text-sm text-red-600">
+                                            {phoneError}
+                                        </p>
+                                    )}
                                 </div>
 
                                 {/* Cidade */}
@@ -222,7 +244,7 @@ export function ContactForm() {
                                 </Button>
 
                                 <p className="text-xs text-center text-muted-foreground">
-                                    We'll contact you within 24 hours. No spam, ever.
+                                    We&apos;ll contact you within 24 hours. No spam, ever.
                                 </p>
                             </div>
                         </form>

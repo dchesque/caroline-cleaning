@@ -1,54 +1,15 @@
 // lib/tracking/utils.ts
 
-import { TrackingConfig } from './types';
-
 /**
  * Gera um event_id único para deduplicação.
  * Funciona tanto no Node.js quanto no browser.
  */
 export function generateEventId(): string {
     if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-        // Browser: window.crypto.randomUUID()
         return `evt_${crypto.randomUUID()}`;
-    }
-    if (typeof require === 'function') {
-        // Node.js: dinamicamente require crypto apenas no servidor
-        try {
-            const nodeCrypto = require('crypto');
-            return `evt_${nodeCrypto.randomUUID()}`;
-        } catch {
-            // Fall through para fallback
-        }
     }
     // Fallback seguro para ambientes sem crypto API
     return `evt_${Date.now()}_${Math.random().toString(36).slice(2, 15)}`;
-}
-
-/**
- * Hash SHA256 para dados sensíveis (email, telefone)
- * Server-only (requer Node.js crypto)
- */
-export function hashData(data: string): string {
-    if (!data) return '';
-    const normalized = data.toLowerCase().trim();
-    // Require dinâmico para não quebrar no cliente
-    if (typeof require === 'function') {
-        try {
-            const nodeCrypto = require('crypto');
-            return nodeCrypto.createHash('sha256').update(normalized).digest('hex');
-        } catch {
-            // Fall through
-        }
-    }
-    // Fallback para browser (não deve ser usado, mas previne crash)
-    // SHA-256 via SubtleCrypto seria assíncrono, então retornamos um hash simples
-    let hash = 0;
-    for (let i = 0; i < normalized.length; i++) {
-        const char = normalized.charCodeAt(i);
-        hash = ((hash << 5) - hash) + char;
-        hash = hash & hash; // Convert to 32bit integer
-    }
-    return Math.abs(hash).toString(16);
 }
 
 /**
@@ -74,6 +35,11 @@ export function normalizePhone(phone: string): string {
 
   // Fallback: return as-is (too short or ambiguous)
   return digits;
+}
+
+/** City as Meta matches it: letters only, without the state ("Fort Mill, SC" -> "fortmill"). */
+export function normalizeCity(city: string): string {
+  return city.split(',')[0].toLowerCase().replace(/[^\p{L}]/gu, '');
 }
 
 /**
@@ -116,58 +82,4 @@ export function getUtmParams(): Record<string, string> {
     });
 
     return utmParams;
-}
-
-/**
- * Mapeia configurações do Supabase para TrackingConfig
- */
-export function mapSupabaseConfigToTracking(configs: Array<{ chave: string; valor: unknown }>): TrackingConfig {
-    const getValue = (key: string): string => {
-        const config = configs.find(c => c.chave === key);
-        if (!config || config.valor == null) return '';
-        const raw = config.valor;
-        if (typeof raw === 'string') return raw.replace(/^"|"$/g, '');
-        if (typeof raw === 'number' || typeof raw === 'boolean') return String(raw);
-        return '';
-    };
-
-    const getBool = (key: string): boolean => {
-        const config = configs.find(c => c.chave === key);
-        if (!config) return false;
-        const raw = config.valor;
-        if (typeof raw === 'boolean') return raw;
-        if (typeof raw === 'number') return raw === 1;
-        if (typeof raw === 'string') {
-            const v = raw.replace(/^"|"$/g, '').toLowerCase();
-            return v === 'true' || v === '1';
-        }
-        return false;
-    };
-
-    return {
-        meta_enabled: getBool('tracking_meta_enabled'),
-        meta_pixel_id: getValue('tracking_meta_pixel_id'),
-        meta_access_token: getValue('tracking_meta_access_token'),
-        meta_capi_enabled: getBool('tracking_meta_capi_enabled'),
-        meta_test_event_code: getValue('tracking_meta_test_event_code'),
-
-        google_ads_enabled: getBool('tracking_google_ads_enabled'),
-        google_ads_id: getValue('tracking_google_ads_id'),
-        google_ads_label: getValue('tracking_google_ads_label'),
-
-        ga4_enabled: getBool('tracking_ga4_enabled'),
-        ga4_measurement_id: getValue('tracking_ga4_measurement_id'),
-
-        gtm_enabled: getBool('tracking_gtm_enabled'),
-        gtm_id: getValue('tracking_gtm_id'),
-
-        tiktok_enabled: getBool('tracking_tiktok_enabled'),
-        tiktok_pixel_id: getValue('tracking_tiktok_pixel_id'),
-
-        utmify_enabled: getBool('tracking_utmify_enabled'),
-        utmify_pixel_id: getValue('tracking_utmify_pixel_id'),
-
-        custom_head_scripts: getValue('tracking_custom_head_scripts'),
-        custom_body_scripts: getValue('tracking_custom_body_scripts'),
-    };
 }

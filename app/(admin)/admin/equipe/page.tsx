@@ -1,7 +1,8 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { createClient } from '@/lib/supabase/client'
+import { todayNY } from '@/lib/utils'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -62,7 +63,8 @@ import {
     XCircle,
 } from 'lucide-react'
 import { toast } from 'sonner'
-import { format } from 'date-fns'
+import { format, parseISO } from 'date-fns'
+import { diffMembers } from './diff-members'
 
 interface Membro {
     id: string
@@ -123,7 +125,7 @@ const EMPTY_MEMBER: Membro = {
     foto_url: null,
     cor: '#C48B7F',
     ativo: true,
-    data_admissao: new Date().toISOString().split('T')[0],
+    data_admissao: todayNY(),
     notas: ''
 }
 
@@ -168,12 +170,7 @@ export default function EquipePage() {
         { value: 'general', label: groupsT.types.general },
     ]
 
-    useEffect(() => {
-        fetchMembros()
-        fetchEquipesData()
-    }, [])
-
-    const fetchMembros = async () => {
+    const fetchMembros = useCallback(async () => {
         setIsLoading(true)
         const { data, error } = await supabase.from('equipe').select('*').order('nome')
         if (error) {
@@ -183,25 +180,33 @@ export default function EquipePage() {
             setMembros(data || [])
         }
         setIsLoading(false)
-    }
+    }, [supabase])
 
-    const fetchEquipesData = async () => {
+    const fetchEquipesData = useCallback(async () => {
         const [equipesRes, membrosSimpleRes, membrosMappingRes] = await Promise.all([
             supabase.from('equipes').select('*').order('nome'),
             supabase.from('equipe').select('id, nome, cargo, cor, ativo').eq('ativo', true).order('nome'),
             supabase.from('equipe_membros').select('equipe_id, membro_id'),
         ])
-        if (equipesRes.data) setEquipes(equipesRes.data)
-        if (membrosSimpleRes.data) setMembrosSimple(membrosSimpleRes.data)
-        if (membrosMappingRes.data) {
-            const map: Record<string, string[]> = {}
-            for (const row of membrosMappingRes.data) {
-                if (!map[row.equipe_id]) map[row.equipe_id] = []
-                map[row.equipe_id].push(row.membro_id)
-            }
-            setEquipeMembroIds(map)
+        if (equipesRes.error || membrosSimpleRes.error || membrosMappingRes.error) {
+            console.error('Error fetching groups:', equipesRes.error, membrosSimpleRes.error, membrosMappingRes.error)
+            toast.error('Erro ao carregar equipes')
+            return // keep what is on screen: never replace it with empty lists
         }
-    }
+        setEquipes(equipesRes.data || [])
+        setMembrosSimple(membrosSimpleRes.data || [])
+        const map: Record<string, string[]> = {}
+        for (const row of membrosMappingRes.data || []) {
+            if (!map[row.equipe_id]) map[row.equipe_id] = []
+            map[row.equipe_id].push(row.membro_id)
+        }
+        setEquipeMembroIds(map)
+    }, [supabase])
+
+    useEffect(() => {
+        fetchMembros()
+        fetchEquipesData()
+    }, [fetchMembros, fetchEquipesData])
 
     // ---- MEMBER HANDLERS ----
     const handleCreate = () => {
@@ -278,7 +283,7 @@ export default function EquipePage() {
             setIsToggleStatusDialogOpen(false)
             setMemberToToggle(null)
             fetchMembros()
-        } catch (error) {
+        } catch {
             toast.error('Erro ao alterar status')
         }
     }
@@ -292,7 +297,7 @@ export default function EquipePage() {
             setIsDeleteDialogOpen(false)
             setMemberToDelete(null)
             fetchMembros()
-        } catch (error) {
+        } catch {
             toast.error('Erro ao excluir membro')
         }
     }
@@ -350,8 +355,8 @@ export default function EquipePage() {
             }
             setShowEquipeModal(false)
             fetchEquipesData()
-        } catch (err: any) {
-            toast.error(err.message || 'Erro ao salvar equipe')
+        } catch (err) {
+            toast.error((err as { message?: string })?.message || 'Erro ao salvar equipe')
         } finally {
             setIsSaving(false)
         }
@@ -374,8 +379,8 @@ export default function EquipePage() {
             if (error) throw error
             toast.success(equipe.ativo ? 'Equipe desativada' : 'Equipe ativada')
             fetchEquipesData()
-        } catch (err: any) {
-            toast.error(err.message || 'Erro ao alterar status')
+        } catch (err) {
+            toast.error((err as { message?: string })?.message || 'Erro ao alterar status')
         }
     }
 
@@ -389,17 +394,27 @@ export default function EquipePage() {
         if (!managingEquipe) return
         setIsSaving(true)
         try {
-            await supabase.from('equipe_membros').delete().eq('equipe_id', managingEquipe.id)
-            if (selectedMembroIds.length > 0) {
-                const rows = selectedMembroIds.map(membro_id => ({ equipe_id: managingEquipe.id, membro_id }))
+            // insert first, then delete: a failure in between leaves an extra member, never a team missing members
+            const { toAdd, toRemove } = diffMembers(equipeMembroIds[managingEquipe.id] ?? [], selectedMembroIds)
+            if (toAdd.length > 0) {
+                const rows = toAdd.map(membro_id => ({ equipe_id: managingEquipe.id, membro_id }))
                 const { error } = await supabase.from('equipe_membros').insert(rows)
+                if (error) throw error
+            }
+            if (toRemove.length > 0) {
+                const { error } = await supabase
+                    .from('equipe_membros')
+                    .delete()
+                    .eq('equipe_id', managingEquipe.id)
+                    .in('membro_id', toRemove)
                 if (error) throw error
             }
             toast.success('Membros atualizados!')
             setShowManageMembrosModal(false)
             fetchEquipesData()
-        } catch (err: any) {
-            toast.error(err.message || 'Erro ao salvar membros')
+        } catch (err) {
+            toast.error((err as { message?: string })?.message || 'Erro ao salvar membros')
+            fetchEquipesData() // dialog stays open; show what is really stored
         } finally {
             setIsSaving(false)
         }
@@ -582,7 +597,7 @@ export default function EquipePage() {
                                             )}
                                             <div className="flex items-center gap-2">
                                                 <Calendar className="w-4 h-4" />
-                                                {teamT.card.since} {format(new Date(membro.data_admissao), 'MMM yyyy')}
+                                                {teamT.card.since} {membro.data_admissao ? format(parseISO(membro.data_admissao), 'MMM yyyy') : ''}
                                             </div>
                                         </div>
                                     </CardContent>
@@ -769,9 +784,9 @@ export default function EquipePage() {
                                     <Label>{teamT.modal.role}</Label>
                                     <Select
                                         value={editingMembro.cargo}
-                                        onValueChange={(v: any) => setEditingMembro({
+                                        onValueChange={(v) => setEditingMembro({
                                             ...editingMembro,
-                                            cargo: v
+                                            cargo: v as Membro['cargo']
                                         })}
                                     >
                                         <SelectTrigger className="bg-white border-gray-200 shadow-sm">

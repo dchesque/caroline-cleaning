@@ -11,49 +11,57 @@ import {
     Tooltip,
     ResponsiveContainer
 } from 'recharts'
-import { format, subMonths, startOfMonth, endOfMonth } from 'date-fns'
+import { format, parseISO } from 'date-fns'
+import { toast } from 'sonner'
+import { todayNY } from '@/lib/utils'
+import { fetchAll } from '@/lib/supabase/fetch-all'
+import { monthlyTotals } from './totals'
 import { ptBR } from 'date-fns/locale'
 
 export function RevenueChart() {
-    const [data, setData] = useState<any[]>([])
+    const [data, setData] = useState<{ month: string; receita: number; despesa: number }[]>([])
+    const [loadError, setLoadError] = useState<string | null>(null)
     const supabase = createClient()
 
     useEffect(() => {
         const fetchData = async () => {
-            const months = []
-
-            for (let i = 5; i >= 0; i--) {
-                const date = subMonths(new Date(), i)
-                const start = format(startOfMonth(date), 'yyyy-MM-dd')
-                const end = format(endOfMonth(date), 'yyyy-MM-dd')
-
-                const { data: revenue } = await supabase
-                    .from('financeiro')
-                    .select('valor')
-                    .eq('tipo', 'receita')
-                    .eq('status', 'pago')
-                    .gte('data', start)
-                    .lte('data', end)
-
-                const { data: expenses } = await supabase
-                    .from('financeiro')
-                    .select('valor')
-                    .eq('tipo', 'custo') // Changed from 'despesa' to 'custo' based on SQL schema
-                    .gte('data', start)
-                    .lte('data', end)
-
-                months.push({
-                    month: format(date, 'MMM', { locale: ptBR }), // Localized month
-                    receita: revenue?.reduce((acc, r) => acc + r.valor, 0) || 0,
-                    despesa: expenses?.reduce((acc, r) => acc + r.valor, 0) || 0,
-                })
+            // Últimos 6 meses (o atual e 5 anteriores): uma consulta, agrupada por mês em memória.
+            // financeiro.data é DATE: os 7 primeiros caracteres (YYYY-MM) são o mês.
+            const [y, m] = todayNY().split('-').map(Number)
+            const at = (offset: number) => new Date(Date.UTC(y, m - 1 + offset, 1, 12))
+            const start = at(-5).toISOString().slice(0, 10)
+            const end = new Date(at(1).getTime() - 86400000).toISOString().slice(0, 10)
+            try {
+                const rows = await fetchAll<{ valor: number; data: string; tipo: string; status: string }>((from, to) =>
+                    supabase
+                        .from('financeiro')
+                        .select('valor, data, tipo, status')
+                        .in('tipo', ['receita', 'custo']) // 'custo' é a despesa no schema
+                        .gte('data', start)
+                        .lte('data', end)
+                        .order('id')
+                        .range(from, to))
+                // monthlyTotals carries the rule of the cards above (paid revenue, paid cost)
+                const keys = [-5, -4, -3, -2, -1, 0].map(offset => at(offset).toISOString().slice(0, 7))
+                const months = monthlyTotals(rows, keys).map(t => ({
+                    month: format(parseISO(`${t.month}-01`), 'MMM', { locale: ptBR }),
+                    receita: t.revenue,
+                    despesa: t.expenses,
+                }))
+                setData(months)
+            } catch (e) {
+                const message = e instanceof Error ? e.message : String(e)
+                toast.error(message)
+                setLoadError(message)
             }
-
-            setData(months)
         }
 
         fetchData()
-    }, [])
+    }, [supabase])
+
+    if (loadError) {
+        return <div className="h-[300px] flex items-center justify-center text-destructive">{loadError}</div>
+    }
 
     return (
         <ResponsiveContainer width="100%" height={300}>
@@ -75,7 +83,7 @@ export function RevenueChart() {
                 />
                 <Tooltip
                     cursor={{ fill: 'transparent' }}
-                    formatter={(value: any) => [`$${Number(value).toFixed(2)}`, '']}
+                    formatter={(value) => [`$${Number(value).toFixed(2)}`, '']}
                     contentStyle={{
                         backgroundColor: 'white',
                         border: '1px solid #E8E4E1',

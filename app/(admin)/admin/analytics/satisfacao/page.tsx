@@ -6,7 +6,7 @@ import Link from 'next/link'
 import { createClient } from '@/lib/supabase/client'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
-import { ArrowLeft, Star, MessageSquareText, ThumbsUp, CheckCircle2 } from 'lucide-react'
+import { ArrowLeft, Star, MessageSquareText, ThumbsUp, Loader2 } from 'lucide-react'
 import { KPICard } from '@/components/analytics/kpi-card'
 import { PeriodSelector } from '@/components/analytics/period-selector'
 import { SatisfactionChart } from '@/components/analytics/satisfaction-chart'
@@ -20,18 +20,47 @@ import {
     Tooltip,
     ResponsiveContainer,
 } from 'recharts'
-import { format, subDays, startOfMonth, startOfYear, parseISO } from 'date-fns'
+import { format, parseISO } from 'date-fns'
+import { toast } from 'sonner'
+import { LoadError } from '@/components/analytics/load-error'
+import { getDateRange, toTimestampBounds, type Period } from '@/lib/date-range'
 import { ptBR } from 'date-fns/locale'
+
+const PERIOD_MAP: Record<string, Period> = {
+    '7d': 'last_7',
+    '30d': 'last_30',
+    '90d': 'last_90',
+    month: 'month',
+    lastMonth: 'last_month',
+    year: 'year',
+}
+
+type FeedbackRow = {
+    id: string
+    rating: number
+    comentario?: string | null
+    created_at: string
+    clientes?: { nome?: string | null } | null
+    agendamentos?: { tipo?: string | null } | null
+}
+
+type SatisfacaoData = {
+    kpis: { avgRating: number | string; totalAssessments: number; fiveStarsPercent: number | string }
+    distribution: { rating: number; count: number; percentage: number }[]
+    evolution: { date: string; avg: number }[]
+    recentFeedback: FeedbackRow[]
+}
 
 export default function SatisfacaoPage() {
     const [period, setPeriod] = useState('30d')
     const [isLoading, setIsLoading] = useState(true)
-    const [data, setData] = useState<any>({
+    const [loadError, setLoadError] = useState<string | null>(null)
+    const [reloadKey, setReloadKey] = useState(0)
+    const [data, setData] = useState<SatisfacaoData>({
         kpis: {
             avgRating: 0,
             totalAssessments: 0,
             fiveStarsPercent: 0,
-            responseRate: 0,
         },
         distribution: [],
         evolution: [],
@@ -41,29 +70,27 @@ export default function SatisfacaoPage() {
     const supabase = createClient()
 
     useEffect(() => {
+        let cancelled = false
         async function fetchData() {
             setIsLoading(true)
+            setLoadError(null)
 
-            let startDate = subDays(new Date(), 30)
-            if (period === '7d') startDate = subDays(new Date(), 7)
-            if (period === '90d') startDate = subDays(new Date(), 90)
-            if (period === 'month') startDate = startOfMonth(new Date())
-            if (period === 'year') startDate = startOfYear(new Date())
-            if (period === 'lastMonth') {
-                const lastMonth = subDays(startOfMonth(new Date()), 1)
-                startDate = startOfMonth(lastMonth)
-            }
-
-            const startDateStr = startDate.toISOString()
+            // created_at is timestamptz: New York day bounds, end exclusive.
+            const { from, to } = toTimestampBounds(getDateRange(PERIOD_MAP[period] ?? 'last_30'))
 
             // 1. Fetch Feedback Data
             const { data: feedbackData, error } = await supabase
                 .from('feedback')
-                .select('*, clientes(nome)')
-                .gte('created_at', startDateStr)
+                .select('*, clientes(nome), agendamentos(tipo)')
+                .gte('created_at', from)
+                .lt('created_at', to)
                 .order('created_at', { ascending: false })
 
-            if (feedbackData) {
+            if (cancelled) return
+            if (error) {
+                toast.error(error.message)
+                setLoadError(error.message)
+            } else if (feedbackData) {
                 const total = feedbackData.length
                 const sum = feedbackData.reduce((acc, curr) => acc + curr.rating, 0)
                 const avg = total > 0 ? sum / total : 0
@@ -99,7 +126,6 @@ export default function SatisfacaoPage() {
                         avgRating: avg.toFixed(1),
                         totalAssessments: total,
                         fiveStarsPercent: fiveStarsPercent.toFixed(1),
-                        responseRate: 98, // Mocked
                     },
                     distribution: dist,
                     evolution: evolutionData,
@@ -111,7 +137,12 @@ export default function SatisfacaoPage() {
         }
 
         fetchData()
-    }, [period, supabase])
+        return () => { cancelled = true }
+    }, [period, supabase, reloadKey])
+
+    if (loadError) return <LoadError message={loadError} onRetry={() => setReloadKey(k => k + 1)} />
+
+    if (isLoading) return <div className="flex items-center justify-center min-h-[400px]"><Loader2 className="w-8 h-8 animate-spin text-brandy-rose-600" /></div>
 
     return (
         <div className="space-y-6">
@@ -132,7 +163,7 @@ export default function SatisfacaoPage() {
             </div>
 
             {/* KPI Cards */}
-            <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="grid sm:grid-cols-3 gap-4">
                 <KPICard
                     title="Média Rating"
                     value={data.kpis.avgRating}
@@ -156,14 +187,6 @@ export default function SatisfacaoPage() {
                     icon={ThumbsUp}
                     iconColor="text-success"
                     iconBgColor="bg-success/10"
-                />
-                <KPICard
-                    title="Taxa de Resposta"
-                    value={`${data.kpis.responseRate}%`}
-                    subtitle="Feedback respondido"
-                    icon={CheckCircle2}
-                    iconColor="text-primary"
-                    iconBgColor="bg-primary/10"
                 />
             </div>
 
@@ -226,7 +249,7 @@ export default function SatisfacaoPage() {
                 </CardHeader>
                 <CardContent>
                     <div className="space-y-6">
-                        {data.recentFeedback.map((fb: any) => (
+                        {data.recentFeedback.map((fb) => (
                             <div key={fb.id} className="flex gap-4 pb-6 border-b border-pampas last:border-0 last:pb-0">
                                 <div className="w-12 h-12 rounded-full bg-brandy-rose-100 flex items-center justify-center text-brandy-rose-600 font-bold shrink-0">
                                     {fb.clientes?.nome?.substring(0, 2).toUpperCase() || 'AN'}
@@ -246,10 +269,10 @@ export default function SatisfacaoPage() {
                                             />
                                         ))}
                                     </div>
-                                    <p className="text-body-sm text-foreground italic">"{fb.comentario || 'Sem comentários'}"</p>
+                                    <p className="text-body-sm text-foreground italic">&quot;{fb.comentario || 'Sem comentários'}&quot;</p>
                                     <div className="pt-2">
                                         <Badge variant="outline" className="text-[10px] uppercase font-bold tracking-wider">
-                                            {fb.tipo_servico || 'Serviço Geral'}
+                                            {fb.agendamentos?.tipo ?? '-'}
                                         </Badge>
                                     </div>
                                 </div>

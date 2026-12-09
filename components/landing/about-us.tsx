@@ -1,25 +1,10 @@
 // components/landing/about-us.tsx
-'use client'
-
-import { useState, useEffect } from 'react'
 import Image from 'next/image'
 import { CheckCircle2 } from 'lucide-react'
-import { getBusinessSettingsClient, BusinessSettings } from '@/lib/business-config'
+import { getBusinessSettingsServer } from '@/lib/business-config-server'
 
-export function AboutUs() {
-    const [settings, setSettings] = useState<BusinessSettings | null>(null)
-    const [isLoading, setIsLoading] = useState(true)
-
-    useEffect(() => {
-        const loadSettings = async () => {
-            const data = await getBusinessSettingsClient()
-            setSettings(data)
-            setIsLoading(false)
-        }
-        loadSettings()
-    }, [])
-
-    if (isLoading || !settings) return null
+export async function AboutUs() {
+    const settings = await getBusinessSettingsServer()
 
     return (
         <section id="about" className="py-16 md:py-24 bg-white">
@@ -46,8 +31,7 @@ export function AboutUs() {
                                     alt="Founder & Owner"
                                     fill
                                     className="object-cover"
-                                    sizes="(max-width: 768px) 100vw, 50vw"
-                                    priority
+                                    sizes="(max-width: 448px) 100vw, (max-width: 1024px) 448px, 552px"
                                 />
                             </div>
 

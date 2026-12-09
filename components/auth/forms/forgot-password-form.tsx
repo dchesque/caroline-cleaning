@@ -34,7 +34,7 @@ export function ForgotPasswordForm({ onBackToPassword }: Props) {
         <Alert className="bg-emerald-50 border-emerald-200 text-emerald-900">
           <CheckCircle2 className="h-4 w-4" />
           <AlertDescription>
-            If an account exists for <strong>{email}</strong>, we've sent a reset link.
+            If an account exists for <strong>{email}</strong>, we&apos;ve sent a reset link.
             Check your inbox and click the link to set a new password.
           </AlertDescription>
         </Alert>

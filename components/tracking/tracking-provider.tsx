@@ -1,7 +1,6 @@
 'use client';
 
-import React, { createContext, useContext, useEffect, useRef, useState, useCallback, ReactNode } from 'react';
-import Script from 'next/script';
+import React, { createContext, useContext, useEffect, useRef, useCallback, ReactNode, Suspense } from 'react';
 import { usePathname, useSearchParams } from 'next/navigation';
 import {
     TrackingConfig,
@@ -13,7 +12,6 @@ import {
     EVENT_MAPPING
 } from '@/lib/tracking/types';
 import {
-    mapSupabaseConfigToTracking,
     generateEventId,
     getFacebookCookies,
     getUtmParams
@@ -22,11 +20,11 @@ import {
 // Declarações globais para TypeScript
 declare global {
     interface Window {
-        fbq: any;
-        _fbq: any;
-        gtag: any;
-        dataLayer: any[];
-        ttq: any;
+        fbq: (...args: unknown[]) => void;
+        _fbq: unknown;
+        gtag: (...args: unknown[]) => void;
+        dataLayer: unknown[];
+        ttq: { track: (event: string, params?: Record<string, unknown>) => void };
     }
 }
 
@@ -78,47 +76,49 @@ function RawHtmlInjector({ html, target, id }: { html: string; target: 'head' | 
     return null;
 }
 
+/**
+ * Fires PageView on client-side route changes (path or query string).
+ * The first load is covered by each platform's inline snippet, so the first
+ * URL seen is only recorded. The last tracked URL is kept in a ref so React
+ * strict mode re-running the effect cannot fire it twice.
+ */
+function PageViewTracker() {
+    const { config, isLoaded, trackEvent } = useTracking();
+    const pathname = usePathname();
+    const searchParams = useSearchParams();
+    const url = `${pathname}?${searchParams.toString()}`;
+    const lastUrl = useRef<string | null>(null);
+
+    useEffect(() => {
+        if (!isLoaded || !config) return;
+        if (lastUrl.current === null) {
+            lastUrl.current = url;
+            return;
+        }
+        if (lastUrl.current === url) return;
+        const timer = setTimeout(() => {
+            lastUrl.current = url;
+            trackEvent('PageView', { content_name: document.title });
+        }, 100);
+        return () => clearTimeout(timer);
+    }, [url, isLoaded, config, trackEvent]);
+
+    return null;
+}
+
 interface TrackingProviderProps {
     children: ReactNode;
     /**
-     * Optional server-side hydrated config. When present, pixel scripts
-     * mount on first render (before hydration fetch), so Meta Pixel Helper
-     * and other extensions detect events immediately on initial paint.
+     * The config built on the server (app/(public)/layout.tsx): pixel scripts
+     * mount on first render, so Meta Pixel Helper and other extensions detect
+     * events immediately on initial paint. Nothing is fetched in the browser.
      */
     initialConfig?: TrackingConfig | null;
 }
 
 export function TrackingProvider({ children, initialConfig }: TrackingProviderProps) {
-    const [config, setConfig] = useState<TrackingConfig | null>(initialConfig ?? null);
-    const [isLoaded, setIsLoaded] = useState<boolean>(!!initialConfig);
-    const pathname = usePathname();
-    const searchParams = useSearchParams();
-    // Each platform's base snippet fires the initial PageView on its own.
-    // We skip the first effect-driven PageView to avoid duplicates and only
-    // emit PageView via trackEvent on subsequent SPA route changes.
-    const initialPageViewSkipped = useRef(false);
-
-    // Carregar configurações apenas se não veio do SSR
-    useEffect(() => {
-        if (initialConfig) return;
-        async function loadConfig() {
-            try {
-                const response = await fetch('/api/tracking/config');
-                const result = await response.json();
-
-                if (result.success && result.data) {
-                    const trackingConfig = mapSupabaseConfigToTracking(result.data);
-                    setConfig(trackingConfig);
-                }
-            } catch (error) {
-                console.error('Failed to load tracking config:', error);
-            } finally {
-                setIsLoaded(true);
-            }
-        }
-
-        loadConfig();
-    }, [initialConfig]);
+    const config = initialConfig ?? null;
+    const isLoaded = !!config;
 
     // Função principal de tracking
     const trackEvent = useCallback((
@@ -217,20 +217,6 @@ export function TrackingProvider({ children, initialConfig }: TrackingProviderPr
 
     }, [config]);
 
-    // Disparar PageView em mudanças de rota (SPA). Pula a primeira invocação
-    // porque a snippet inline de cada pixel já disparou o PageView inicial.
-    useEffect(() => {
-        if (!isLoaded || !config) return;
-        if (!initialPageViewSkipped.current) {
-            initialPageViewSkipped.current = true;
-            return;
-        }
-        const timer = setTimeout(() => {
-            trackEvent('PageView', { content_name: document.title });
-        }, 100);
-        return () => clearTimeout(timer);
-    }, [pathname, searchParams, isLoaded, config, trackEvent]);
-
     return (
         <TrackingContext.Provider value={{ config, isLoaded, trackEvent }}>
             {/* Scripts de Tracking */}
@@ -251,6 +237,7 @@ n.queue=[];t=b.createElement(e);t.async=!0;
 t.src=v;s=b.getElementsByTagName(e)[0];
 s.parentNode.insertBefore(t,s)}(window, document,'script',
 'https://connect.facebook.net/en_US/fbevents.js');
+fbq.disablePushState = true;
 fbq('init', '${String(config.meta_pixel_id).replace(/'/g, "")}');
 fbq('track', 'PageView');`,
                             }}
@@ -259,6 +246,7 @@ fbq('track', 'PageView');`,
                     {/* Meta Pixel noscript fallback */}
                     {config.meta_enabled && config.meta_pixel_id && (
                         <noscript>
+                            {/* eslint-disable-next-line @next/next/no-img-element -- 1x1 tracking pixel inside noscript, next/image needs JS */}
                             <img
                                 height={1}
                                 width={1}
@@ -292,6 +280,7 @@ ${config.google_ads_enabled && config.google_ads_id ? `gtag('config', '${String(
 
                     {/* Google Tag Manager — plain <script> for SSR delivery */}
                     {config.gtm_enabled && config.gtm_id && (
+                        // eslint-disable-next-line @next/next/next-script-for-ga -- deliberate: plain <script> so the snippet ships in the SSR HTML, next/script would defer it
                         <script
                             id="gtm-script"
                             dangerouslySetInnerHTML={{
@@ -353,6 +342,11 @@ ttq.page();
                     )}
                 </>
             )}
+
+            {/* useSearchParams lives only here, so only this leaf bails out of SSR */}
+            <Suspense fallback={null}>
+                <PageViewTracker />
+            </Suspense>
 
             {children}
 

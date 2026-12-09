@@ -1,7 +1,6 @@
 'use client'
 
 import { useState } from 'react'
-import { useRouter } from 'next/navigation'
 import { UnifiedLead } from '@/types/leads'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
 import { createClient } from '@/lib/supabase/client'
@@ -26,6 +25,7 @@ import {
 } from '@/components/ui/select'
 import { Users, Phone, MessageSquare, MapPin, Trash2, Calendar } from 'lucide-react'
 import { format } from 'date-fns'
+import { phoneHref } from '@/components/leads'
 import { ptBR, enUS } from 'date-fns/locale'
 
 interface LeadDetailModalProps {
@@ -50,7 +50,13 @@ const sourceLabels = {
   form: 'Formulário de Contato'
 }
 
-export function LeadDetailModal({ lead, open, onOpenChange, onLeadUpdated, onConvert }: LeadDetailModalProps) {
+// Remounted per lead: the notes field (and the return-date form) must start from the lead being
+// opened, not keep what was typed for the previous one.
+export function LeadDetailModal(props: LeadDetailModalProps) {
+  return <LeadDetailModalBody key={props.lead?.id} {...props} />
+}
+
+function LeadDetailModalBody({ lead, open, onOpenChange, onLeadUpdated, onConvert }: LeadDetailModalProps) {
   const { t, locale } = useAdminI18n()
   const leadsT = t('leads')
   const common = t('common')
@@ -62,10 +68,20 @@ export function LeadDetailModal({ lead, open, onOpenChange, onLeadUpdated, onCon
   const [notes, setNotes] = useState(lead?.notas || '')
   const [showReturnDate, setShowReturnDate] = useState(false)
   const [returnDate, setReturnDate] = useState('')
-  const router = useRouter()
   const supabase = createClient()
 
+  // An UPDATE matching no row returns no error (RLS, row gone): treat as failure
+  const mustHit = ({ data, error }: { data: { id: string }[] | null; error: unknown }) => {
+    if (error) throw error
+    if (!data || data.length === 0) throw new Error('No row updated')
+  }
+
   if (!lead) return null
+
+  // The chat asks for the street address; it is on the clientes row (select '*'), not in the row type
+  const address = lead.source === 'chat'
+    ? (lead.original_record as { endereco_completo?: string | null }).endereco_completo
+    : null
 
   const getStatusLabel = (status: string) => {
     return leadsT.status?.[status as keyof typeof leadsT.status] || status
@@ -82,10 +98,17 @@ export function LeadDetailModal({ lead, open, onOpenChange, onLeadUpdated, onCon
   }
 
   const handleStatusChange = async (newStatus: string) => {
+    // "Convertido" is not a plain status: it goes through the conversion, which creates the
+    // client and checks for a duplicate phone.
+    if (newStatus === 'convertido') {
+      onConvert?.(lead)
+      return
+    }
+
     setIsSaving(true)
 
     try {
-      const updateData: any = { status: newStatus }
+      const updateData: { status: string; contacted_at?: string } = { status: newStatus }
 
       if (newStatus === 'contatado' && lead.status !== 'contatado') {
         updateData.contacted_at = new Date().toISOString()
@@ -97,17 +120,20 @@ export function LeadDetailModal({ lead, open, onOpenChange, onLeadUpdated, onCon
         return
       }
 
-      if (lead.source === 'chat') {
-        await supabase.from('clientes').update(updateData).eq('id', lead.id)
-      } else {
-        await supabase.from('contact_leads').update(updateData).eq('id', lead.id)
-      }
+      // clientes has no 'novo' status: chat leads use 'lead'
+      if (lead.source === 'chat' && newStatus === 'novo') updateData.status = 'lead'
 
-      toast.success(leadsT.actions?.convert || 'Status atualizado')
+      mustHit(await supabase
+        .from(lead.source === 'chat' ? 'clientes' : 'contact_leads')
+        .update(updateData)
+        .eq('id', lead.id)
+        .select('id'))
+
+      toast.success(leadsT.success?.statusUpdated || 'Status atualizado')
       onLeadUpdated()
       onOpenChange(false)
     } catch (err) {
-      toast.error('Erro ao atualizar status')
+      toast.error(leadsT.error?.updateStatus || 'Erro ao atualizar status')
       console.error(err)
     } finally {
       setIsSaving(false)
@@ -128,11 +154,11 @@ export function LeadDetailModal({ lead, open, onOpenChange, onLeadUpdated, onCon
         data_retorno: returnDate
       }
 
-      if (lead.source === 'chat') {
-        await supabase.from('clientes').update(updateData).eq('id', lead.id)
-      } else {
-        await supabase.from('contact_leads').update(updateData).eq('id', lead.id)
-      }
+      mustHit(await supabase
+        .from(lead.source === 'chat' ? 'clientes' : 'contact_leads')
+        .update(updateData)
+        .eq('id', lead.id)
+        .select('id'))
 
       toast.success('Lead marcado para retorno')
       onLeadUpdated()
@@ -146,16 +172,14 @@ export function LeadDetailModal({ lead, open, onOpenChange, onLeadUpdated, onCon
   }
 
   const handleSaveNotes = async () => {
-    if (notes === lead.notas) return
+    if (notes === (lead.notas || '')) return
 
     setIsSaving(true)
 
     try {
-      if (lead.source === 'chat') {
-        await supabase.from('clientes').update({ notas_internas: notes }).eq('id', lead.id)
-      } else {
-        await supabase.from('contact_leads').update({ notas: notes }).eq('id', lead.id)
-      }
+      mustHit(lead.source === 'chat'
+        ? await supabase.from('clientes').update({ notas_internas: notes }).eq('id', lead.id).select('id')
+        : await supabase.from('contact_leads').update({ notas: notes }).eq('id', lead.id).select('id'))
 
       toast.success('Notas salvas')
       onLeadUpdated()
@@ -173,11 +197,11 @@ export function LeadDetailModal({ lead, open, onOpenChange, onLeadUpdated, onCon
     setIsDeleting(true)
 
     try {
-      if (lead.source === 'chat') {
-        await supabase.from('clientes').update({ deleted_at: new Date().toISOString() }).eq('id', lead.id)
-      } else {
-        await supabase.from('contact_leads').update({ deleted_at: new Date().toISOString() }).eq('id', lead.id)
-      }
+      mustHit(await supabase
+        .from(lead.source === 'chat' ? 'clientes' : 'contact_leads')
+        .update({ deleted_at: new Date().toISOString() })
+        .eq('id', lead.id)
+        .select('id'))
 
       toast.success('Lead excluído')
       onLeadUpdated()
@@ -222,24 +246,30 @@ export function LeadDetailModal({ lead, open, onOpenChange, onLeadUpdated, onCon
             <div className="p-3 bg-muted rounded-lg space-y-2">
               <div className="flex items-center gap-2 text-sm">
                 <Phone className="w-4 h-4 text-muted-foreground" />
-                <a href={`tel:${lead.telefone}`} className="text-brandy-rose-600 hover:underline">
+                <a href={phoneHref('tel', lead.telefone)} className="text-brandy-rose-600 hover:underline">
                   {formatPhone(lead.telefone)}
                 </a>
               </div>
-              {lead.cidade && (
+              {address && (
                 <div className="flex items-center gap-2 text-sm">
                   <MapPin className="w-4 h-4 text-muted-foreground" />
-                  {lead.cidade}
+                  {address}
+                </div>
+              )}
+              {lead.location_display !== '—' && (
+                <div className="flex items-center gap-2 text-sm">
+                  <MapPin className="w-4 h-4 text-muted-foreground" />
+                  {lead.location_display}
                 </div>
               )}
             </div>
 
             <div className="grid grid-cols-2 gap-2">
-              <a href={`tel:${lead.telefone}`} className="flex items-center justify-center gap-2 p-2 rounded-lg bg-green-50 text-green-700 hover:bg-green-100 transition-colors text-sm">
+              <a href={phoneHref('tel', lead.telefone)} className="flex items-center justify-center gap-2 p-2 rounded-lg bg-green-50 text-green-700 hover:bg-green-100 transition-colors text-sm">
                 <Phone className="w-4 h-4" />
                 {leadsT.actions?.call || 'Ligar'}
               </a>
-              <a href={`sms:${lead.telefone}`} className="flex items-center justify-center gap-2 p-2 rounded-lg bg-blue-50 text-blue-700 hover:bg-blue-100 transition-colors text-sm">
+              <a href={phoneHref('sms', lead.telefone)} className="flex items-center justify-center gap-2 p-2 rounded-lg bg-blue-50 text-blue-700 hover:bg-blue-100 transition-colors text-sm">
                 <MessageSquare className="w-4 h-4" />
                 {leadsT.actions?.sms || 'SMS'}
               </a>
@@ -249,7 +279,8 @@ export function LeadDetailModal({ lead, open, onOpenChange, onLeadUpdated, onCon
           {lead.source === 'form' && lead.mensagem && (
             <div className="space-y-2">
               <Label>{leadsT.modal?.message || 'Mensagem'}</Label>
-              <div className="p-3 bg-muted rounded-lg text-sm">
+              {/* one line per time the person wrote (the contact route adds a dated line) */}
+              <div className="p-3 bg-muted rounded-lg text-sm whitespace-pre-wrap">
                 {lead.mensagem}
               </div>
             </div>

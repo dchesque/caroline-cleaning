@@ -39,9 +39,6 @@ npm run type-check
 
 # Linting
 npm run lint
-
-# Format code
-npm run format
 ```
 
 ### 4. Commit Changes
@@ -253,16 +250,13 @@ lib/
 │   └── client.ts
 │
 ├── config/                # Configuration
-│   └── webhooks.ts
 │
-├── actions/               # Server Actions
-│   └── webhook.ts
+├── actions/               # Server Actions (auth, recurrences, revalidate)
 │
 └── utils.ts               # Utilities
 
 hooks/
 ├── use-chat.ts            # Chat state
-├── use-webhook.ts         # Webhook notifications
 └── use-appointment-form.ts
 
 types/

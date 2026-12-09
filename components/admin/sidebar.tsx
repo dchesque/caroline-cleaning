@@ -27,7 +27,6 @@ import {
     DollarSign,
     Settings,
     Menu,
-    MessageSquare,
     BarChart3,
     UserPlus,
     Users2,
@@ -39,24 +38,22 @@ import {
     ChevronUp,
     Bot,
     UserCircle,
-    Package,
     MapPin,
-    UserCog,
     Tag,
-    Scissors,
     Images,
     LogOut,
+    type LucideIcon,
 } from 'lucide-react'
 
 type NavigationItem = {
     key: keyof TranslationKeys['sidebar']
     href: string
-    icon: any
+    icon: LucideIcon
     dividerBefore?: boolean
     submenu?: {
         key: keyof TranslationKeys['sidebar']
         href: string
-        icon: any
+        icon: LucideIcon
     }[]
 }
 
@@ -74,8 +71,7 @@ const navigation: NavigationItem[] = [
     { key: 'finance',    href: '/admin/financeiro', icon: DollarSign },
 
     // Communication
-    { key: 'messages',   href: '/admin/mensagens',  icon: MessageSquare, dividerBefore: true },
-    { key: 'chatLogs',   href: '/admin/chat-logs',  icon: Bot },
+    { key: 'chatLogs',   href: '/admin/chat-logs',  icon: Bot, dividerBefore: true },
     { key: 'trackingEvents', href: '/admin/tracking/events', icon: BarChart3 },
 
     // Team & Analytics
@@ -91,10 +87,7 @@ const navigation: NavigationItem[] = [
         submenu: [
             { key: 'settingsCompany',  href: '/admin/configuracoes/empresa',        icon: Building2 },
             { key: 'settingsLanding',  href: '/admin/configuracoes/pagina-inicial', icon: Layout },
-            { key: 'settingsServices', href: '/admin/configuracoes/servicos',       icon: Scissors },
-            { key: 'settingsAddons',   href: '/admin/configuracoes/addons',         icon: Package },
             { key: 'settingsAreas',    href: '/admin/configuracoes/areas',          icon: MapPin },
-            { key: 'settingsTeam',     href: '/admin/configuracoes/equipe',         icon: UserCog },
             { key: 'settingsPricing',  href: '/admin/configuracoes/pricing',        icon: Tag },
             { key: 'settingsSystem',   href: '/admin/configuracoes/sistema',        icon: Cog },
             { key: 'settingsTracking', href: '/admin/configuracoes/trackeamento',   icon: BarChart3 },
@@ -105,7 +98,7 @@ const navigation: NavigationItem[] = [
 
 interface SidebarContentProps {
     pathname: string
-    user: any
+    user: { email?: string | null } | null
     profile?: { full_name: string | null; avatar_url: string | null; role: string } | null
     onLinkClick?: () => void
 }
@@ -127,7 +120,7 @@ function SidebarContent({ pathname, user, profile, onLinkClick }: SidebarContent
     return (
         <div className="flex flex-col h-full bg-white">
             <div className="flex items-center h-16 px-6 border-b border-[#EAE0D5]">
-                <Link href="/admin" className="flex items-center gap-2">
+                <Link href="/admin" prefetch={false} className="flex items-center gap-2">
                     <span className="font-heading text-2xl text-[#C48B7F]">Chesque</span>
                     <span className="font-heading text-2xl text-[#5D5D5D]">Admin</span>
                 </Link>
@@ -177,6 +170,7 @@ function SidebarContent({ pathname, user, profile, onLinkClick }: SidebarContent
                                                         <Link
                                                             key={subitem.key}
                                                             href={subitem.href}
+                                                            prefetch={false}
                                                             onClick={onLinkClick}
                                                             className={cn(
                                                                 'flex items-center gap-3 px-3 py-2 rounded-lg text-xs font-medium transition-colors',
@@ -204,6 +198,7 @@ function SidebarContent({ pathname, user, profile, onLinkClick }: SidebarContent
                                 )}
                                 <Link
                                     href={item.href}
+                                    prefetch={false}
                                     onClick={onLinkClick}
                                     className={cn(
                                         'flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors',
@@ -247,7 +242,7 @@ function SidebarContent({ pathname, user, profile, onLinkClick }: SidebarContent
                         </DropdownMenuLabel>
                         <DropdownMenuSeparator />
                         <DropdownMenuItem asChild>
-                            <Link href="/admin/conta" onClick={onLinkClick} className="cursor-pointer">
+                            <Link href="/admin/conta" prefetch={false} onClick={onLinkClick} className="cursor-pointer">
                                 <UserCircle className="mr-2 h-4 w-4" />
                                 {common.myAccount}
                             </Link>
@@ -267,7 +262,7 @@ function SidebarContent({ pathname, user, profile, onLinkClick }: SidebarContent
     )
 }
 
-export function Sidebar({ user, profile }: { user: any; profile?: { full_name: string | null; avatar_url: string | null; role: string } | null }) {
+export function Sidebar({ user, profile }: { user: { email?: string | null } | null; profile?: { full_name: string | null; avatar_url: string | null; role: string } | null }) {
     const [isMobileOpen, setIsMobileOpen] = useState(false)
     const pathname = usePathname()
 

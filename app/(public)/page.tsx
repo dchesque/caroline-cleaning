@@ -1,4 +1,3 @@
-import { Header } from '@/components/landing/header'
 import { Hero } from '@/components/landing/hero'
 import { TrustBadges } from '@/components/landing/trust-badges'
 import { Services } from '@/components/landing/services'
@@ -12,15 +11,18 @@ import { CTASection } from '@/components/landing/cta-section'
 import { ContactForm } from '@/components/landing/contact-form'
 import { Footer } from '@/components/landing/footer'
 import { WhatsIncluded } from '@/components/landing/whats-included'
+import { getPublicPricing, getPublicServiceAreas } from '@/lib/business-config-server'
 
-export default function HomePage() {
+export default async function HomePage() {
+    const [pricing, areas] = await Promise.all([getPublicPricing(), getPublicServiceAreas()])
+
     return (
         <>
             <main>
-                <Hero />
+                <Hero areas={areas} />
                 <TrustBadges />
                 <Services />
-                <Pricing />
+                <Pricing items={pricing} />
                 <HowItWorks />
                 <WhatsIncluded />
                 <AboutUs />

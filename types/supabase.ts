@@ -155,7 +155,7 @@ export type Database = {
           servico_tipo: string
           duracao_minutos: number
           valor_base: number
-          addons?: any[] | null
+          addons?: unknown[] | null
           created_at: string
           updated_at: string
         }
@@ -166,7 +166,7 @@ export type Database = {
           servico_tipo: string
           duracao_minutos?: number
           valor_base?: number
-          addons?: any[] | null
+          addons?: unknown[] | null
           created_at?: string
           updated_at?: string
         }
@@ -177,7 +177,7 @@ export type Database = {
           servico_tipo?: string
           duracao_minutos?: number
           valor_base?: number
-          addons?: any[] | null
+          addons?: unknown[] | null
           created_at?: string
           updated_at?: string
         }

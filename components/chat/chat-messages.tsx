@@ -2,6 +2,7 @@ import { useRef, useEffect } from 'react'
 import type { ChatMessage } from '@/types/carol'
 import { MessageBubble } from './message-bubble'
 import { TypingIndicator } from './typing-indicator'
+import { useBusinessSettings } from '@/lib/context/business-settings-context'
 
 interface ChatMessagesProps {
     messages: ChatMessage[]
@@ -9,6 +10,7 @@ interface ChatMessagesProps {
 }
 
 export function ChatMessages({ messages, isLoading }: ChatMessagesProps) {
+    const { ai_name: assistantName } = useBusinessSettings()
     const scrollRef = useRef<HTMLDivElement>(null)
 
     useEffect(() => {
@@ -25,7 +27,7 @@ export function ChatMessages({ messages, isLoading }: ChatMessagesProps) {
             <div className="flex flex-col min-h-full justify-end">
                 {messages.length === 0 && (
                     <div className="flex-1 flex items-center justify-center text-muted-foreground text-sm p-8 text-center opacity-50">
-                        Start a conversation with Carol...
+                        Start a conversation{assistantName && ` with ${assistantName}`}...
                     </div>
                 )}
 

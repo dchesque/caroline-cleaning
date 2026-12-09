@@ -8,6 +8,7 @@ import { handleGreeting } from './greeting'
 
 // Phone
 import { handleCollectPhone, handleConfirmPhone, handleLookupCustomer } from './phone'
+import { handleVerifyPhone } from './verify'
 
 // Customer
 import {
@@ -34,8 +35,7 @@ import {
   handleCollectTime,
   handleCreateBooking,
   handleConfirmSummary,
-  handleCollectPreference,
-  handleUpdatePreference,
+  handleBookingDone,
 } from './booking'
 
 // Cancel
@@ -75,6 +75,7 @@ export function registerAllHandlers(engine: CarolStateMachine): void {
   engine.registerHandler('COLLECT_PHONE', handleCollectPhone)
   engine.registerHandler('CONFIRM_PHONE', handleConfirmPhone)
   engine.registerHandler('LOOKUP_CUSTOMER', handleLookupCustomer)
+  engine.registerHandler('VERIFY_PHONE', handleVerifyPhone)
 
   // New customer
   engine.registerHandler('NEW_CUSTOMER_NAME', handleNewCustomerName)
@@ -100,8 +101,7 @@ export function registerAllHandlers(engine: CarolStateMachine): void {
   engine.registerHandler('COLLECT_TIME', handleCollectTime)
   engine.registerHandler('CREATE_BOOKING', handleCreateBooking)
   engine.registerHandler('CONFIRM_SUMMARY', handleConfirmSummary)
-  engine.registerHandler('COLLECT_PREFERENCE', handleCollectPreference)
-  engine.registerHandler('UPDATE_PREFERENCE', handleUpdatePreference)
+  engine.registerHandler('COLLECT_PREFERENCE', handleBookingDone)
 
   // Cancel flow
   engine.registerHandler('SHOW_APPOINTMENTS', handleShowAppointments)

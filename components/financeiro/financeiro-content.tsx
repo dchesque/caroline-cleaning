@@ -17,9 +17,15 @@ import {
 } from 'lucide-react'
 import { formatCurrency } from '@/lib/utils'
 import { Skeleton } from '@/components/ui/skeleton'
-import { RevenueChart } from '@/components/financeiro/revenue-chart'
+import dynamic from 'next/dynamic'
 import { RecentTransactions } from '@/components/financeiro/recent-transactions'
 import { Suspense } from 'react'
+
+// recharts loads in its own chunk: the cards and the transactions do not wait for it
+const RevenueChart = dynamic(() => import('@/components/financeiro/revenue-chart').then(m => m.RevenueChart), {
+    ssr: false,
+    loading: () => <Skeleton className="h-[300px]" />,
+})
 
 interface FinanceiroContentProps {
     stats: {

@@ -5,26 +5,15 @@
 // which failed, and why (http status, fbtrace_id, error message).
 
 import { NextRequest, NextResponse } from 'next/server'
-import { createClient, createAdminClient } from '@/lib/supabase/server'
+import { requireAdmin, createAdminClient } from '@/lib/supabase/server'
 import { logger } from '@/lib/logger'
+import { fetchAll } from '@/lib/supabase/fetch-all'
 import { checkRateLimit, getClientIp, RATE_LIMITS } from '@/lib/rate-limit'
 
 export async function GET(req: NextRequest) {
   try {
-    const supabase = await createClient()
-    const { data: { user } } = await supabase.auth.getUser()
-    if (!user) {
+    if (!(await requireAdmin())) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-    }
-
-    const { data: profile } = await supabase
-      .from('user_profiles')
-      .select('role')
-      .eq('id', user.id)
-      .single()
-
-    if (!profile || profile.role !== 'admin') {
-      return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
     }
 
     if (!checkRateLimit(getClientIp(req), RATE_LIMITS.admin)) {
@@ -67,18 +56,26 @@ export async function GET(req: NextRequest) {
 
     // Aggregate counts for the dashboard header (last 24h)
     const yesterday = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()
-    const { data: statsRows } = await admin
-      .from('tracking_events')
-      .select('event_name, sent_to_meta')
-      .gte('created_at', yesterday)
-
-    const stats: Record<string, { total: number; ok: number }> = {}
-    for (const r of statsRows || []) {
-      const name = (r as { event_name: string }).event_name
-      const ok = (r as { sent_to_meta: boolean }).sent_to_meta
-      if (!stats[name]) stats[name] = { total: 0, ok: 0 }
-      stats[name].total += 1
-      if (ok) stats[name].ok += 1
+    // Stats are secondary: if they fail, the list still returns and stats_24h is null ("unavailable").
+    let stats: Record<string, { total: number; ok: number }> | null = {}
+    try {
+      const statsRows = await fetchAll<{ event_name: string; sent_to_meta: boolean }>((a, b) =>
+        admin
+          .from('tracking_events')
+          .select('event_name, sent_to_meta')
+          .gte('created_at', yesterday)
+          .order('created_at')
+          .order('id')
+          .range(a, b)
+      )
+      for (const r of statsRows) {
+        if (!stats[r.event_name]) stats[r.event_name] = { total: 0, ok: 0 }
+        stats[r.event_name].total += 1
+        if (r.sent_to_meta) stats[r.event_name].ok += 1
+      }
+    } catch (err) {
+      logger.error('tracking-events stats failed', { error: err instanceof Error ? err.message : String(err) })
+      stats = null
     }
 
     return NextResponse.json({

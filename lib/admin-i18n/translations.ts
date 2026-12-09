@@ -15,6 +15,7 @@ export const translations = {
             myAccount: 'Minha Conta',
             admin: 'Admin',
             loading: 'Carregando...',
+            tryAgain: 'Tentar novamente',
             error: 'Ocorreu um erro',
             save: 'Salvar',
             cancel: 'Cancelar',
@@ -85,7 +86,6 @@ export const translations = {
             leads: 'Leads',
             contracts: 'Contratos',
             finance: 'Financeiro',
-            messages: 'Mensagens',
             chatLogs: 'Chat Logs',
             trackingEvents: 'Eventos de Rastreamento',
             team: 'Equipe',
@@ -93,10 +93,7 @@ export const translations = {
             settings: 'Configurações',
             settingsCompany: 'Empresa',
             settingsLanding: 'Página Inicial',
-            settingsServices: 'Serviços',
-            settingsAddons: 'Add-ons',
             settingsAreas: 'Áreas Atendidas',
-            settingsTeam: 'Equipe',
             settingsPricing: 'Precificação',
             settingsSystem: 'Sistema',
             settingsTracking: 'Trackeamento',
@@ -132,10 +129,14 @@ export const translations = {
             alerts: {
                 title: 'Alertas',
                 empty: 'Sem novos alertas.',
-                overduePayments: 'Pagamentos pendentes',
+                loadError: 'Não foi possível carregar os alertas. Isto não significa que não há alertas.',
+                overduePayments: 'Pagamentos pendentes (todas as datas)',
                 overduePaymentsDesc: (count: number, total: string) => `${count} fatura(s) pendente(s) — ${total}`,
                 pendingCallbacks: 'Callbacks pendentes',
                 pendingCallbacksDesc: (count: number) => `${count} cliente(s) aguardando retorno`,
+                callbackAskedOn: (date: string) => `pedido em ${date}`,
+                callbackDone: 'Marcar como feito',
+                callbackError: 'Não foi possível marcar como feito',
                 failedNotifications: 'Notificações falharam',
                 failedNotificationsDesc: (count: number) => `${count} notificação(ões) com falha no envio`,
                 lowRating: 'Avaliação baixa recente',
@@ -144,6 +145,7 @@ export const translations = {
             subtitles: {
                 confirmed: 'confirmados',
                 thisWeek: 'Esta semana',
+                awaitingContact: 'Aguardando contato',
                 vsLastMonth: 'vs mês anterior',
                 last90Days: 'Últimos 90 dias',
             }
@@ -216,6 +218,9 @@ export const translations = {
                 addons: 'Serviços Adicionais',
                 notes: 'Observações',
                 notesPlaceholder: 'Observações sobre este agendamento...',
+                recurring: 'Recorrente',
+                recurringNote: 'Mudar esta visita não muda as outras da série.',
+                addonIncluded: 'já no valor da visita',
             },
             summary: {
                 title: 'Resumo',
@@ -248,6 +253,11 @@ export const translations = {
                 addons: 'Adicionais',
                 notes: 'Observações',
             },
+            undoFailed: 'Falha ao desfazer o agendamento parcial; confira a agenda',
+            recurrenceVisitsDeferred: 'Agendamento salvo. As visitas recorrentes serão geradas pela rotina noturna.',
+            recurrenceExists: 'Este cliente já tem uma recorrência ativa. Agende como avulso ou altere a recorrência no cadastro do cliente.',
+            conflict: (visits: string) => `Já existe visita neste horário: ${visits}. Salvar mesmo assim?`,
+            recurrenceCustomerStopped: (status: string) => `Este cliente está marcado como "${status}". A recorrência será salva, mas NÃO vai gerar nenhuma visita enquanto o status do cliente não voltar para Ativo: só o que for marcado à mão na Agenda acontece. Salvar mesmo assim?`,
         },
         leads: {
             title: 'Central de Leads',
@@ -319,6 +329,7 @@ export const translations = {
                 existingClient: '⚠️ Já existe um cliente com este telefone. O lead será vinculado ao cliente existente.',
                 success: 'Lead convertido com sucesso!',
                 error: 'Erro ao converter lead. Tente novamente.',
+                invalidPhone: 'Telefone do lead inválido. Corrija o telefone antes de converter.',
                 warning: 'Após converter, o lead será movido para a lista de clientes.'
             },
             success: {
@@ -334,6 +345,7 @@ export const translations = {
         clients: {
             title: 'Clientes',
             subtitle: 'Gerencie seus clientes e leads',
+            loadFailed: 'Erro ao carregar os clientes. A lista abaixo pode estar incompleta: isto não quer dizer que o cliente não existe. Recarregue a página.',
             newClient: 'Novo Cliente',
             filters: {
                 search: 'Buscar clientes por nome ou telefone...',
@@ -357,7 +369,7 @@ export const translations = {
                 sendSms: 'Enviar SMS',
                 whatsapp: 'WhatsApp',
                 changeStatus: 'Alterar Status',
-                delete: 'Excluir',
+                delete: 'Arquivar',
                 noResults: 'Nenhum cliente encontrado',
             },
             status: {
@@ -374,12 +386,33 @@ export const translations = {
                 oneTime: 'Avulso',
                 regular: 'Regular',
             },
+            statusChange: {
+                failed: 'Não foi possível alterar o status. Nada foi alterado.',
+                failedAfterRecurrences: (recurrences: number) => `O status NÃO foi alterado${recurrences > 0 ? `, mas ${recurrences} recorrência(s) do cliente já foram desativadas` : ''}. Tente novamente.`,
+                // 'pausado' e 'cancelado': o que parou e o que o admin ainda precisa fazer à mão
+                stopped: (recurrences: number, futureVisits: number | null) =>
+                    (recurrences > 0
+                        ? `${recurrences} recorrência(s) desativada(s): nenhuma visita nova será criada. Para retomar depois são dois passos: voltar o status para Ativo E configurar a recorrência de novo no cadastro do cliente. `
+                        : 'O cliente não tinha recorrência ativa. ') +
+                    (futureVisits === null
+                        ? 'Não foi possível contar as visitas futuras: confira a Agenda e cancele as que ainda estiverem marcadas.'
+                        : futureVisits > 0
+                            ? `${futureVisits} visita(s) de hoje em diante CONTINUAM na Agenda e o lembrete por SMS ainda sai para elas: cancele-as manualmente.`
+                            : 'Não há visitas futuras na Agenda.'),
+                // voltar para 'ativo' não religa recorrência: o admin precisa saber disso e onde ligar
+                activeWithoutPlan: (plansOff: number | null) => plansOff === null
+                    ? 'Não foi possível conferir a recorrência deste cliente. Voltar para Ativo NÃO religa recorrência: abra Editar cliente, aba Serviços, e confira se há uma ligada.'
+                    : `O cliente está Ativo, mas a recorrência dele continua DESLIGADA (${plansOff} desligada(s), nenhuma ligada): nenhuma visita nova será criada. Voltar para Ativo não religa a recorrência. Para ligar: Editar cliente, aba Serviços (informe dias, horário e valor por visita e salve), ou crie a série pela Agenda.`,
+            },
             deleteDialog: {
-                title: 'Confirmar Exclusão',
-                description: 'Tem certeza que deseja excluir o cliente <strong>{name}</strong>?',
-                warning: 'Esta ação não pode ser desfeita. Todos os dados do cliente serão removidos permanentemente.',
-                deleting: 'Excluindo...',
-                confirm: 'Excluir',
+                title: 'Arquivar cliente',
+                description: 'Tem certeza que deseja arquivar o cliente {name}?',
+                warning: 'O cliente sai das listas e das buscas e as recorrências dele são desativadas. O histórico (visitas, contratos e financeiro) é mantido. As visitas já marcadas na Agenda NÃO são canceladas: cancele as futuras manualmente.',
+                deleting: 'Arquivando...',
+                confirm: 'Arquivar',
+                done: 'Cliente arquivado',
+                failed: 'Não foi possível arquivar o cliente. Nada foi alterado.',
+                failedAfterRecurrences: 'As recorrências foram desativadas, mas o cliente NÃO foi arquivado. Tente novamente.',
             },
             modal: {
                 newTitle: 'Novo Cliente',
@@ -418,6 +451,8 @@ export const translations = {
                     noDays: 'Nenhum dia configurado.',
                     addDay: 'Adicionar Dia',
                     addons: 'Add-ons',
+                    addonsNote: 'Os add-ons marcados aparecem em cada visita gerada, já incluídos no valor (na visita eles entram com preço 0). O valor por visita acima é o preço final: some nele o preço dos add-ons. Não desmarque e marque de novo o add-on na visita, pela Agenda: aí ele seria cobrado outra vez.',
+                    visitValue: 'Valor por visita',
                     accessType: 'Tipo de Acesso',
                     accessTypes: {
                         clientHome: 'Cliente em casa',
@@ -443,9 +478,25 @@ export const translations = {
                     phoneInvalid: 'Telefone inválido',
                     emailInvalid: 'Email inválido',
                     addressRequired: 'Endereço é obrigatório',
+                    recurrenceTimeInvalid: 'Informe o horário da recorrência',
+                    recurrenceValueInvalid: 'Informe o valor da recorrência (maior que zero)',
+                    recurrenceDaysInvalid: 'Escolha pelo menos um dia da semana para a recorrência',
                 },
                 success: 'Cliente cadastrado com sucesso!',
+                duplicatePhone: (name: string) => `Já existe um cliente com este telefone: ${name}. Nada foi salvo. Abra o cadastro dele, ou clique em Finalizar de novo para cadastrar mesmo assim (ficarão dois clientes com o mesmo telefone).`,
+                duplicateOpen: 'Abrir cadastro',
                 error: 'Erro ao salvar cliente',
+                recurrenceNotSaved: 'Cliente salvo, mas a recorrência não foi salva. Abra o cliente e configure a recorrência.',
+                serviceTypeRefused: 'O banco de dados ainda não aceita o tipo de serviço escolhido (um tipo criado na tela Serviços precisa ser liberado no banco). Escolha outro tipo ou peça ao desenvolvedor.',
+                visitsDeferred: 'Cliente salvo. Os agendamentos serão gerados pela rotina noturna.',
+                recurrenceReused: 'A recorrência anterior deste cliente foi reativada. As visitas que já estavam na Agenda foram mantidas; o novo dia, horário e valor valem depois da última delas.',
+                recurrenceVisitsKept: (visits: number | null) => visits === null
+                    ? 'Recorrência salva. Não foi possível contar as visitas já geradas: elas continuam na Agenda com o dia, horário, valor e add-ons ANTIGOS. Confira a Agenda.'
+                    : `Recorrência salva, mas ${visits} visita(s) já gerada(s) continuam na Agenda com o dia, horário, valor e add-ons ANTIGOS. A mudança só vale para as visitas criadas depois da última delas. Corrija ou cancele essas visitas na Agenda.`,
+                oneTimeVisitsKept: (visits: number | null) => visits === null
+                    ? 'Recorrência desativada. Não foi possível contar as visitas já geradas: confira a Agenda e cancele as que não devem acontecer.'
+                    : `Recorrência desativada, mas ${visits} visita(s) já gerada(s) CONTINUAM na Agenda e o lembrete por SMS ainda sai para elas. Cancele manualmente as que não devem acontecer.`,
+                loadFailed: 'Não foi possível carregar os dados deste cliente. Nada pode ser salvo: feche e abra o cliente de novo.',
             }
         },
         team: {
@@ -566,6 +617,7 @@ export const translations = {
         contracts: {
             title: 'Contratos',
             subtitle: 'Gerencie os contratos dos seus clientes',
+            loadFailed: 'Erro ao carregar os contratos. A lista e os totais abaixo podem estar incompletos. Recarregue a página.',
             newContract: 'Novo Contrato',
             stats: {
                 total: 'Total',
@@ -635,41 +687,6 @@ export const translations = {
                 editAddon: 'Editar Adicional',
                 newAddon: 'Novo Adicional',
                 addonDescription: 'Configure os detalhes do serviço adicional',
-                addons: {
-                    title: 'Serviços Adicionais',
-                    subtitle: 'Configure os extras (addons) disponíveis para agendamento',
-                    newAddon: 'Novo Addon',
-                    errorLoading: 'Erro ao carregar addons',
-                    successCreate: 'Addon criado!',
-                    successUpdate: 'Addon atualizado!',
-                    successDelete: 'Addon excluído!',
-                    successStatusUpdate: 'Status do addon atualizado!',
-                    confirmDelete: 'Tem certeza que deseja excluir',
-                    noDescription: 'Sem descrição definida',
-                    billingTypes: {
-                        fixed: 'Preço Fixo',
-                        perUnit: 'Por Unidade',
-                        perHour: 'Por Hora',
-                        hourShort: 'hora',
-                        unitShort: 'unidade'
-                    },
-                    fields: {
-                        name: 'Nome',
-                        code: 'Código (Slug)',
-                        description: 'Descrição',
-                        price: 'Preço ($)',
-                        billingType: 'Tipo de Cobrança',
-                        unitName: 'Nome da Unidade',
-                        additionalTime: 'Tempo Adicional (minutos)',
-                        additionalTimeHelp: 'Tempo extra adicionado à duração total do serviço',
-                        active: 'Ativo',
-                        activeHelp: 'Disponível para seleção'
-                    },
-                    validation: {
-                        addonRequired: 'Código e Nome são obrigatórios',
-                        codeFormat: 'Código deve conter apenas letras minúsculas e underscore'
-                    }
-                },
                 pricing: {
                     title: 'Configuração de Preços',
                     subtitle: 'Gerencie os ranges de preço exibidos no site',
@@ -735,59 +752,16 @@ export const translations = {
                 validation: {
                     required: 'Código e Nome são obrigatórios',
                     codeFormat: 'Código deve conter apenas letras minúsculas e underscore',
+                    durationAndMultiplier: 'Informe o multiplicador de preço e a duração em minutos (os dois maiores que zero)',
                     addonRequired: 'Código, Nome e Preço são obrigatórios',
                 },
                 confirmDelete: 'Tem certeza que deseja excluir?',
                 successCreate: 'Criado com sucesso!',
+                newCodeWarning: 'Atenção: este código de serviço é novo e o banco de dados ainda não o aceita em visitas, recorrências, contratos nem no cadastro do cliente. Salvar com este tipo vai dar erro até o banco ser atualizado (peça ao desenvolvedor).',
                 successUpdate: 'Atualizado com sucesso!',
                 successDelete: 'Excluído com sucesso!',
                 successStatusUpdate: 'Status atualizado!',
             }
-        },
-        pricing: {
-            title: 'Configuração de Preços',
-            subtitle: 'Gerencie os ranges de preço exibidos no site',
-            howItWorks: {
-                title: 'Como funciona:',
-                description: 'Os preços configurados aqui são exibidos na seção "Pricing" da landing page. O valor final é sempre definido via chat com base no tamanho da casa.'
-            },
-            table: {
-                title: 'Serviços e Preços',
-                description: 'Clique em editar para modificar os valores',
-                order: 'Ordem',
-                service: 'Serviço',
-                minPrice: 'Preço Mín',
-                maxPrice: 'Preço Máx',
-                badge: 'Selo (Badge)',
-                active: 'Ativo'
-            },
-            fields: {
-                serviceName: 'Nome do Serviço',
-                description: 'Descrição',
-                minPrice: 'Preço Mínimo ($)',
-                maxPrice: 'Preço Máximo ($)',
-                badge: 'Selo (opcional)',
-                badgePlaceholder: 'Ex: Mais Popular, Melhor Valor',
-                displayOrder: 'Ordem de Exibição',
-                internalNotes: 'Notas Internas',
-                notesPlaceholder: 'Notas visíveis apenas para admin...',
-                activeOnSite: 'Ativo no site'
-            },
-            messages: {
-                errorLoading: 'Erro ao carregar preços',
-                errorSaving: 'Erro ao salvar',
-                successUpdate: 'Preço atualizado com sucesso!',
-                statusActivated: 'Serviço ativado',
-                statusDeactivated: 'Serviço desativado'
-            }
-        },
-        messages: {
-            title: 'Mensagens',
-            subtitle: 'Histórico de conversas com a Carol (IA)',
-            searchPlaceholder: 'Buscar por nome ou telefone...',
-            noConversations: 'Nenhuma conversa encontrada',
-            visitor: 'Visitante',
-            msgs: 'msgs',
         },
         analytics: {
             title: 'Analytics',
@@ -862,8 +836,8 @@ export const translations = {
                 },
                 fields: {
                     businessName: 'Nome da Empresa',
-                    businessPhone: 'Telefone (interno)',
-                    businessPhoneDisplay: 'Telefone (exibição)',
+                    businessPhone: 'Telefone (mostrado e usado nos links do site)',
+                    businessPhoneDisplay: 'Telefone reserva (só se o campo acima não for um número válido)',
                     businessEmail: 'Email',
                     businessWebsite: 'Website',
                     businessAddress: 'Endereço',
@@ -1143,136 +1117,8 @@ export const translations = {
                 },
             },
 
-            // Webhooks
-            webhooks: {
-                title: 'Webhooks & Integrações',
-                subtitle: 'Documentação técnica para orquestração de fluxos com n8n',
-                back: 'Voltar',
-                tabs: {
-                    overview: 'Visão Geral',
-                    outbound: 'Outbound',
-                    inbound: 'Inbound',
-                    config: 'Configuração'
-                },
-                status: {
-                    ready: 'Webhooks configurados e prontos',
-                    pending: 'Configuração pendente',
-                    configureNow: 'Configurar agora',
-                    active: 'Ativo'
-                },
-                seconds: 'segundos',
-                howItWorks: {
-                    title: 'Como funciona',
-                    subtitle: 'O sistema utiliza uma arquitetura de webhooks bidirecional para orquestrar automações no n8n.'
-                },
-                cards: {
-                    outbound: {
-                        title: 'Outbound',
-                        direction: 'App → n8n',
-                        description: 'O app dispara eventos (JSON via POST) para endpoints específicos no n8n sempre que uma ação relevante ocorre no sistema.',
-                        events: '15 eventos disponíveis',
-                        retry: 'Mecanismo de retry automático',
-                        cta: 'Ver webhooks outbound'
-                    },
-                    inbound: {
-                        title: 'Inbound',
-                        direction: 'n8n → App',
-                        description: 'O n8n envia dados de volta para o app através de um endpoint único, processando as respostas através de handlers internos.',
-                        events: '4 eventos de entrada',
-                        endpoint: 'Endpoint: /api/webhook/n8n',
-                        cta: 'Ver webhooks inbound'
-                    }
-                },
-                useCases: {
-                    title: 'Casos de Uso Comuns',
-                    leads: {
-                        title: 'Capturar Leads',
-                        desc: 'Processamento de novos contatos e IA'
-                    },
-                    notifications: {
-                        title: 'Notificações',
-                        desc: 'Alertas e confirmações automáticas'
-                    },
-                    postService: {
-                        title: 'Pós-Serviço',
-                        desc: 'Reviews e integração financeira'
-                    },
-                    engagement: {
-                        title: 'Reengajamento',
-                        desc: 'Fidelização de clientes inativos'
-                    }
-                },
-                list: {
-                    search: 'Buscar webhook...',
-                    empty: 'Nenhum webhook encontrado',
-                    clearSearch: 'Limpar busca',
-                    outboundTitle: 'Webhooks Outbound',
-                    outboundSubtitle: 'Eventos disparados pelo App para o n8n',
-                    inboundTitle: 'Webhooks Inbound',
-                    inboundSubtitle: 'Eventos disparados pelo n8n para o App',
-                    inboundAlert: 'Endpoint Único: Todas as requisições de entrada devem ser enviadas para POST /api/webhook/n8n. O sistema identifica o evento pelo campo event presente no body.'
-                },
-                configTab: {
-                    title: 'Configuração',
-                    subtitle: 'Gerencie as variáveis de ambiente necessárias para habilitar o sistema de webhooks',
-                    status: 'Status Atual',
-                    envFile: 'Arquivo de Ambiente',
-                    envHelp: 'Adicione ao seu arquivo .env.local',
-                    copyEnv: 'Copiar .env',
-                    security: {
-                        title: 'Segurança',
-                        item1: 'Todas as requisições (Inbound/Outbound) incluem obrigatoriamente o header x-webhook-secret.',
-                        item2: 'Em desenvolvimento (NODE_ENV !== "production"), a validação de secret é opcional para facilitar testes locais.'
-                    },
-                    technical: {
-                        title: 'Configurações Técnicas',
-                        timeout: 'Timeout Padrão',
-                        timeoutChat: 'Timeout Chat',
-                        retries: 'Tentativas (Retry)',
-                        retryDelay: 'Atraso entre Retry'
-                    }
-                },
-                modal: {
-                    config: 'Configuração',
-                    payload: 'Payload (TS)',
-                    payloadTitle: 'Payload para o evento',
-                    secretPlaceholder: 'SUA_CHAVE_SECRET',
-                    example: 'Exemplo',
-                    curl: 'Testar (cURL)',
-                    endpoint: 'Endpoint',
-                    method: 'Método',
-                    timeout: 'Timeout',
-                    retries: 'Retries',
-                    interface: 'Interface',
-                    url: 'URL Completa',
-                    hook: 'React Hook',
-                    handler: 'Handler Interno',
-                    tsInterface: 'Interface TypeScript',
-                    copyInterface: 'Copiar Interface',
-                    objectFields: 'Campos do Objeto',
-                    table: {
-                        field: 'Campo',
-                        type: 'Tipo',
-                        required: 'Obr',
-                        desc: 'Descrição'
-                    },
-                    jsonBody: 'Corpo da Requisição (JSON)',
-                    copyJson: 'Copiar JSON',
-                    curlTitle: 'Comando para Teste',
-                    copyCurl: 'Comando completo para teste via cURL:',
-                    howToTest: 'Como testar',
-                    howToTestDesc: 'Certifique-se de que o seu servidor local ou endpoint n8n esteja acessível. Se configurado corretamente, o n8n receberá este payload e iniciará o workflow correspondente.'
-                },
-                categories: {
-                    chat: 'Chat',
-                    leads: 'Leads',
-                    appointments: 'Agendamentos',
-                    feedback: 'Feedback',
-                    payments: 'Pagamentos',
-                    clients: 'Clientes',
-                    notifications: 'Notificações'
-                }
-            },
+            loadError: 'Não foi possível carregar as configurações. Nada foi alterado.',
+            reloadSettings: 'Recarregar configurações',
         },
         account: {
             title: 'Minha Conta',
@@ -1315,7 +1161,7 @@ export const translations = {
                 newPasswordPlaceholder: 'Digite a nova senha',
                 confirmPassword: 'Confirmar Nova Senha',
                 confirmPasswordPlaceholder: 'Confirme a nova senha',
-                passwordRequirements: 'A senha deve ter pelo menos 8 caracteres',
+                passwordRequirements: 'A senha deve ter pelo menos 12 caracteres',
                 updatePassword: 'Atualizar Senha',
                 updating: 'Atualizando...',
                 passwordSuccess: 'Senha alterada com sucesso!',
@@ -1350,13 +1196,12 @@ export const translations = {
                 emailNotificationsDescription: 'Receber alertas importantes por email',
                 pushNotifications: 'Notificações Push',
                 pushNotificationsDescription: 'Receber notificações no navegador',
-                smsNotifications: 'Notificações por SMS',
-                smsNotificationsDescription: 'Receber alertas críticos por SMS',
+                whatsappAlerts: 'Alertas por WhatsApp',
+                alertsNote: 'Os alertas chegam por WhatsApp no telefone do seu perfil (número dos EUA). "Novo Agendamento" também avisa de cancelamentos e remarcações feitos pelo chat e manda o lembrete 1h antes de cada visita. "Novo Lead" também avisa de pedidos de ligação. O número principal de alertas, definido no servidor, recebe sempre todos os alertas, mesmo com estas opções desligadas.',
                 notificationTypes: {
                     title: 'Tipos de Alerta',
                     newLead: 'Novo Lead',
                     newAppointment: 'Novo Agendamento',
-                    appointmentReminder: 'Lembrete de Agendamento',
                     paymentReceived: 'Pagamento Recebido',
                     lowRating: 'Avaliação Baixa',
                 },
@@ -1534,6 +1379,7 @@ export const translations = {
             clientOptional: 'Cliente (Opcional)',
             selectClient: 'Selecione um cliente',
             noneWalkIn: 'Nenhum / Avulso',
+            paymentNone: 'Não informada',
             category: 'Categoria',
             select: 'Selecione',
             value: 'Valor ($)',
@@ -1658,6 +1504,7 @@ export const translations = {
             myAccount: 'My Account',
             admin: 'Admin',
             loading: 'Loading...',
+            tryAgain: 'Try again',
             error: 'An error occurred',
             save: 'Save',
             cancel: 'Cancel',
@@ -1728,7 +1575,6 @@ export const translations = {
             leads: 'Leads',
             contracts: 'Contracts',
             finance: 'Finance',
-            messages: 'Messages',
             chatLogs: 'Chat Logs',
             trackingEvents: 'Tracking Events',
             team: 'Team',
@@ -1736,14 +1582,10 @@ export const translations = {
             settings: 'Settings',
             settingsCompany: 'Company',
             settingsLanding: 'Landing Page',
-            settingsServices: 'Services',
-            settingsAddons: 'Add-ons',
             settingsAreas: 'Service Areas',
-            settingsTeam: 'Team',
             settingsPricing: 'Pricing',
             settingsSystem: 'System',
             settingsTracking: 'Tracking',
-            settingsWebhooks: 'Webhooks',
             account: 'My Account',
             menu: 'Navigation Menu',
             beforeAfter: 'Before & After',
@@ -1776,10 +1618,14 @@ export const translations = {
             alerts: {
                 title: 'Alerts',
                 empty: 'No new alerts.',
-                overduePayments: 'Overdue payments',
+                loadError: 'Could not load the alerts. This does not mean there are none.',
+                overduePayments: 'Pending payments (all dates)',
                 overduePaymentsDesc: (count: number, total: string) => `${count} pending invoice(s) — ${total}`,
                 pendingCallbacks: 'Pending callbacks',
                 pendingCallbacksDesc: (count: number) => `${count} client(s) waiting for callback`,
+                callbackAskedOn: (date: string) => `asked on ${date}`,
+                callbackDone: 'Mark as done',
+                callbackError: 'Could not mark as done',
                 failedNotifications: 'Failed notifications',
                 failedNotificationsDesc: (count: number) => `${count} notification(s) failed to send`,
                 lowRating: 'Recent low rating',
@@ -1788,6 +1634,7 @@ export const translations = {
             subtitles: {
                 confirmed: 'confirmed',
                 thisWeek: 'This week',
+                awaitingContact: 'Awaiting contact',
                 vsLastMonth: 'vs last month',
                 last90Days: 'Last 90 days',
             }
@@ -1860,6 +1707,9 @@ export const translations = {
                 addons: 'Additional Services',
                 notes: 'Notes',
                 notesPlaceholder: 'Notes about this appointment...',
+                recurring: 'Recurring',
+                recurringNote: 'Changing this visit does not change the others in the series.',
+                addonIncluded: 'already in the visit value',
             },
             summary: {
                 title: 'Summary',
@@ -1892,6 +1742,11 @@ export const translations = {
                 addons: 'Add-ons',
                 notes: 'Notes',
             },
+            undoFailed: 'Could not undo the partial appointment; please check the agenda',
+            recurrenceVisitsDeferred: 'Appointment saved. The recurring visits will be generated by the nightly job.',
+            recurrenceExists: 'This client already has an active recurrence. Book it as one-time or change the recurrence in the client record.',
+            conflict: (visits: string) => `There is already a visit at this time: ${visits}. Save anyway?`,
+            recurrenceCustomerStopped: (status: string) => `This client is marked "${status}". The recurrence will be saved, but it will generate NO visit until the client's status is back to Active: only what is booked by hand in the Agenda happens. Save anyway?`,
         },
         leads: {
             title: 'Leads Hub',
@@ -1963,6 +1818,7 @@ export const translations = {
                 existingClient: '⚠️ A client with this phone already exists. The lead will be linked to the existing client.',
                 success: 'Lead converted successfully!',
                 error: 'Error converting lead. Please try again.',
+                invalidPhone: 'Lead phone is invalid. Fix the phone before converting.',
                 warning: 'After conversion, the lead will be moved to the clients list.'
             },
             success: {
@@ -1978,6 +1834,7 @@ export const translations = {
         clients: {
             title: 'Clients',
             subtitle: 'Manage your clients and leads',
+            loadFailed: 'Could not load the clients. The list below may be incomplete: this does not mean the client does not exist. Reload the page.',
             newClient: 'New Client',
             filters: {
                 search: 'Search clients by name or phone...',
@@ -2001,7 +1858,7 @@ export const translations = {
                 sendSms: 'Send SMS',
                 whatsapp: 'WhatsApp',
                 changeStatus: 'Change Status',
-                delete: 'Delete',
+                delete: 'Archive',
                 noResults: 'No clients found',
             },
             status: {
@@ -2018,12 +1875,31 @@ export const translations = {
                 oneTime: 'One Time',
                 regular: 'Regular',
             },
+            statusChange: {
+                failed: 'Could not change the status. Nothing was changed.',
+                failedAfterRecurrences: (recurrences: number) => `The status was NOT changed${recurrences > 0 ? `, but ${recurrences} recurrence(s) of this client were already turned off` : ''}. Try again.`,
+                stopped: (recurrences: number, futureVisits: number | null) =>
+                    (recurrences > 0
+                        ? `${recurrences} recurrence(s) turned off: no new visit will be created. Resuming later takes two steps: set the status back to Active AND set the recurrence up again in the client record. `
+                        : 'The client had no active recurrence. ') +
+                    (futureVisits === null
+                        ? 'Could not count the future visits: check the Agenda and cancel the ones still booked.'
+                        : futureVisits > 0
+                            ? `${futureVisits} visit(s) from today on are STILL in the Agenda and the SMS reminder still goes out for them: cancel them manually.`
+                            : 'There are no future visits in the Agenda.'),
+                activeWithoutPlan: (plansOff: number | null) => plansOff === null
+                    ? "Could not check this client's recurrence. Back to Active does NOT turn a recurrence back on: open Edit client, Services tab, and check whether one is on."
+                    : `The client is Active, but their recurrence is still OFF (${plansOff} off, none on): no new visit will be created. Back to Active does not turn the recurrence back on. To turn it on: Edit client, Services tab (set the days, time and price per visit and save), or create the series in the Agenda.`,
+            },
             deleteDialog: {
-                title: 'Confirm Deletion',
-                description: 'Are you sure you want to delete client <strong>{name}</strong>?',
-                warning: 'This action cannot be undone. All client data will be permanently removed.',
-                deleting: 'Deleting...',
-                confirm: 'Delete',
+                title: 'Archive client',
+                description: 'Are you sure you want to archive client {name}?',
+                warning: 'The client leaves lists and searches and their recurrences are turned off. History (visits, contracts and finance) is kept. Visits already in the Agenda are NOT cancelled: cancel the future ones by hand.',
+                deleting: 'Archiving...',
+                confirm: 'Archive',
+                done: 'Client archived',
+                failed: 'Could not archive the client. Nothing was changed.',
+                failedAfterRecurrences: 'The recurrences were turned off, but the client was NOT archived. Try again.',
             },
             modal: {
                 newTitle: 'New Client',
@@ -2062,6 +1938,8 @@ export const translations = {
                     noDays: 'No days configured.',
                     addDay: 'Add Day',
                     addons: 'Add-ons',
+                    addonsNote: "The ticked add-ons show on every generated visit, already included in the price (on the visit they cost 0). The price per visit above is the final price: add the add-ons' price to it. Do not untick and tick the add-on again on the visit, in the Agenda: it would be charged again.",
+                    visitValue: 'Price per visit',
                     accessType: 'Access Type',
                     accessTypes: {
                         clientHome: 'Client at home',
@@ -2087,9 +1965,25 @@ export const translations = {
                     phoneInvalid: 'Invalid phone',
                     emailInvalid: 'Invalid email',
                     addressRequired: 'Address is required',
+                    recurrenceTimeInvalid: 'Enter the recurrence time',
+                    recurrenceValueInvalid: 'Enter the recurrence value (greater than zero)',
+                    recurrenceDaysInvalid: 'Choose at least one weekday for the recurrence',
                 },
                 success: 'Client registered successfully!',
+                duplicatePhone: (name: string) => `A client with this phone already exists: ${name}. Nothing was saved. Open that record, or click Finish again to register anyway (there will be two clients with the same phone).`,
+                duplicateOpen: 'Open record',
                 error: 'Error saving client',
+                recurrenceNotSaved: 'Client saved, but the recurrence was not. Open the client and set the recurrence there.',
+                serviceTypeRefused: 'The database does not accept the chosen service type yet (a type created on the Services screen has to be allowed in the database). Choose another type or ask the developer.',
+                visitsDeferred: 'Client saved. The visits will be generated by the nightly job.',
+                recurrenceReused: "This client's previous recurrence was turned back on. The visits already in the Agenda were kept; the new day, time and price apply after the last of them.",
+                recurrenceVisitsKept: (visits: number | null) => visits === null
+                    ? 'Recurrence saved. Could not count the visits already generated: they stay in the Agenda with the OLD weekday, time, price and add-ons. Check the Agenda.'
+                    : `Recurrence saved, but ${visits} visit(s) already generated stay in the Agenda with the OLD weekday, time, price and add-ons. The change only applies to visits created after the last of them. Fix or cancel those visits in the Agenda.`,
+                oneTimeVisitsKept: (visits: number | null) => visits === null
+                    ? 'Recurrence turned off. Could not count the visits already generated: check the Agenda and cancel the ones that should not happen.'
+                    : `Recurrence turned off, but ${visits} visit(s) already generated are STILL in the Agenda and the SMS reminder still goes out for them. Cancel manually the ones that should not happen.`,
+                loadFailed: "Could not load this client's data. Nothing can be saved: close and open the client again.",
             }
         },
         team: {
@@ -2211,6 +2105,7 @@ export const translations = {
             title: 'Contracts',
             subtitle: 'Manage your clients\' contracts',
             newContract: 'New Contract',
+            loadFailed: 'Could not load the contracts. The list and the totals below may be incomplete. Reload the page.',
             stats: {
                 total: 'Total',
                 signed: 'Signed',
@@ -2279,6 +2174,43 @@ export const translations = {
                 editAddon: 'Edit Add-on',
                 newAddon: 'New Add-on',
                 addonDescription: 'Configure additional service details',
+                pricing: {
+                    title: 'Pricing Setup',
+                    subtitle: 'Manage the price ranges shown on the website',
+                    howItWorks: {
+                        title: 'How it works:',
+                        description: 'The prices set here appear in the "Pricing" section of the landing page. The final price is always set in the chat, based on the size of the home.'
+                    },
+                    table: {
+                        title: 'Services and Prices',
+                        description: 'Click edit to change the values',
+                        order: 'Order',
+                        service: 'Service',
+                        minPrice: 'Min Price',
+                        maxPrice: 'Max Price',
+                        badge: 'Badge',
+                        active: 'Active'
+                    },
+                    fields: {
+                        serviceName: 'Service Name',
+                        description: 'Description',
+                        minPrice: 'Minimum Price ($)',
+                        maxPrice: 'Maximum Price ($)',
+                        badge: 'Badge (optional)',
+                        badgePlaceholder: 'E.g. Most Popular, Best Value',
+                        displayOrder: 'Display Order',
+                        internalNotes: 'Internal Notes',
+                        notesPlaceholder: 'Notes visible to admins only...',
+                        activeOnSite: 'Active on site'
+                    },
+                    messages: {
+                        errorLoading: 'Error loading prices',
+                        errorSaving: 'Error saving',
+                        successUpdate: 'Price updated successfully!',
+                        statusActivated: 'Service activated',
+                        statusDeactivated: 'Service deactivated'
+                    }
+                },
                 fields: {
                     code: 'Code',
                     codeHelp: 'Lowercase letters and underscore only',
@@ -2307,22 +2239,16 @@ export const translations = {
                 validation: {
                     required: 'Code and Name are required',
                     codeFormat: 'Code must contain only lowercase letters and underscore',
+                    durationAndMultiplier: 'Enter the price multiplier and the duration in minutes (both greater than zero)',
                     addonRequired: 'Code, Name and Price are required',
                 },
                 confirmDelete: 'Are you sure you want to delete?',
                 successCreate: 'Created successfully!',
+                newCodeWarning: 'Warning: this service code is new and the database does not accept it yet in visits, recurrences, contracts or the client record. Saving with this type will fail until the database is updated (ask the developer).',
                 successUpdate: 'Updated successfully!',
                 successDelete: 'Deleted successfully!',
                 successStatusUpdate: 'Status updated!',
             }
-        },
-        messages: {
-            title: 'Messages',
-            subtitle: 'History of conversations with Carol (AI)',
-            searchPlaceholder: 'Search by name or phone...',
-            noConversations: 'No conversations found',
-            visitor: 'Visitor',
-            msgs: 'msgs',
         },
         analytics: {
             title: 'Analytics',
@@ -2379,10 +2305,6 @@ export const translations = {
                     title: 'Tracking',
                     description: 'Pixels, tags and tracking scripts',
                 },
-                webhooksCard: {
-                    title: 'Webhooks',
-                    description: 'Technical documentation and n8n integration',
-                },
             },
 
             // Company
@@ -2401,8 +2323,8 @@ export const translations = {
                 },
                 fields: {
                     businessName: 'Company Name',
-                    businessPhone: 'Phone (Internal)',
-                    businessPhoneDisplay: 'Phone (Display)',
+                    businessPhone: 'Phone (shown on the site and used in its links)',
+                    businessPhoneDisplay: 'Fallback phone (only if the field above is not a valid number)',
                     businessEmail: 'Email',
                     businessWebsite: 'Website',
                     businessAddress: 'Address',
@@ -2682,136 +2604,8 @@ export const translations = {
                 },
             },
 
-            // Webhooks
-            webhooks: {
-                title: 'Webhooks & Integrations',
-                subtitle: 'Technical documentation for workflow orchestration with n8n',
-                back: 'Back',
-                tabs: {
-                    overview: 'Overview',
-                    outbound: 'Outbound',
-                    inbound: 'Inbound',
-                    config: 'Configuration'
-                },
-                status: {
-                    ready: 'Webhooks configured and ready',
-                    pending: 'Configuration pending',
-                    configureNow: 'Configure now',
-                    active: 'Active'
-                },
-                seconds: 'seconds',
-                howItWorks: {
-                    title: 'How it works',
-                    subtitle: 'The system uses a bidirectional webhook architecture to orchestrate automations in n8n.'
-                },
-                cards: {
-                    outbound: {
-                        title: 'Outbound',
-                        direction: 'App → n8n',
-                        description: 'The app triggers events (JSON via POST) to specific endpoints in n8n whenever a relevant action occurs in the system.',
-                        events: '15 events available',
-                        retry: 'Automatic retry mechanism',
-                        cta: 'View outbound webhooks'
-                    },
-                    inbound: {
-                        title: 'Inbound',
-                        direction: 'n8n → App',
-                        description: 'n8n sends data back to the app through a single endpoint, processing responses through internal handlers.',
-                        events: '4 input events',
-                        endpoint: 'Endpoint: /api/webhook/n8n',
-                        cta: 'View inbound webhooks'
-                    }
-                },
-                useCases: {
-                    title: 'Common Use Cases',
-                    leads: {
-                        title: 'Capture Leads',
-                        desc: 'Processing new contacts and AI'
-                    },
-                    notifications: {
-                        title: 'Notifications',
-                        desc: 'Automatic alerts and confirmations'
-                    },
-                    postService: {
-                        title: 'Post-Service',
-                        desc: 'Reviews and financial integration'
-                    },
-                    engagement: {
-                        title: 'Reengagement',
-                        desc: 'Loyalty for inactive clients'
-                    }
-                },
-                list: {
-                    search: 'Search webhook...',
-                    empty: 'No webhooks found',
-                    clearSearch: 'Clear search',
-                    outboundTitle: 'Outbound Webhooks',
-                    outboundSubtitle: 'Events triggered by the App to n8n',
-                    inboundTitle: 'Inbound Webhooks',
-                    inboundSubtitle: 'Events triggered by n8n to the App',
-                    inboundAlert: 'Single Endpoint: All inbound requests must be sent to POST /api/webhook/n8n. The system identifies the event by the event field present in the body.'
-                },
-                configTab: {
-                    title: 'Configuration',
-                    subtitle: 'Manage environment variables needed to enable the webhook system',
-                    status: 'Current Status',
-                    envFile: 'Environment File',
-                    envHelp: 'Add to your .env.local file',
-                    copyEnv: 'Copy .env',
-                    security: {
-                        title: 'Security',
-                        item1: 'All requests (Inbound/Outbound) must include the x-webhook-secret header.',
-                        item2: 'In development (NODE_ENV !== "production"), secret validation is optional.'
-                    },
-                    technical: {
-                        title: 'Technical Settings',
-                        timeout: 'Default Timeout',
-                        timeoutChat: 'Chat Timeout',
-                        retries: 'Attempts (Retry)',
-                        retryDelay: 'Delay between Retry'
-                    }
-                },
-                modal: {
-                    config: 'Configuration',
-                    payload: 'Payload (TS)',
-                    payloadTitle: 'Payload for event',
-                    secretPlaceholder: 'YOUR_SECRET_KEY',
-                    example: 'Example',
-                    curl: 'Test (cURL)',
-                    endpoint: 'Endpoint',
-                    method: 'Method',
-                    timeout: 'Timeout',
-                    retries: 'Retries',
-                    interface: 'Interface',
-                    url: 'Full URL',
-                    hook: 'React Hook',
-                    handler: 'Internal Handler',
-                    tsInterface: 'TypeScript Interface',
-                    copyInterface: 'Copy Interface',
-                    objectFields: 'Object Fields',
-                    table: {
-                        field: 'Field',
-                        type: 'Type',
-                        required: 'Req',
-                        desc: 'Description'
-                    },
-                    jsonBody: 'Request Body (JSON)',
-                    copyJson: 'Copy JSON',
-                    curlTitle: 'Test Command',
-                    copyCurl: 'Copy cURL',
-                    howToTest: 'How to test',
-                    howToTestDesc: 'Make sure your local server or n8n endpoint is accessible. If correctly configured, n8n will receive this payload and start the corresponding workflow.'
-                },
-                categories: {
-                    chat: 'Chat',
-                    leads: 'Leads',
-                    appointments: 'Appointments',
-                    feedback: 'Feedback',
-                    payments: 'Payments',
-                    clients: 'Clients',
-                    notifications: 'Notifications'
-                }
-            },
+            loadError: 'Could not load the settings. Nothing was changed.',
+            reloadSettings: 'Reload settings',
         },
         account: {
             title: 'My Account',
@@ -2854,7 +2648,7 @@ export const translations = {
                 newPasswordPlaceholder: 'Enter new password',
                 confirmPassword: 'Confirm New Password',
                 confirmPasswordPlaceholder: 'Confirm new password',
-                passwordRequirements: 'Password must be at least 8 characters',
+                passwordRequirements: 'Password must be at least 12 characters',
                 updatePassword: 'Update Password',
                 updating: 'Updating...',
                 passwordSuccess: 'Password changed successfully!',
@@ -2889,13 +2683,12 @@ export const translations = {
                 emailNotificationsDescription: 'Receive important alerts via email',
                 pushNotifications: 'Push Notifications',
                 pushNotificationsDescription: 'Receive notifications in the browser',
-                smsNotifications: 'SMS Notifications',
-                smsNotificationsDescription: 'Receive critical alerts via SMS',
+                whatsappAlerts: 'WhatsApp alerts',
+                alertsNote: 'Alerts are sent by WhatsApp to the phone on your profile (US number). "New Appointment" also covers cancellations and reschedules made in the chat, and the reminder one hour before each visit. "New Lead" also covers call-back requests. The main alert number, set on the server, always gets every alert, even with these options off.',
                 notificationTypes: {
                     title: 'Alert Types',
                     newLead: 'New Lead',
                     newAppointment: 'New Appointment',
-                    appointmentReminder: 'Appointment Reminder',
                     paymentReceived: 'Payment Received',
                     lowRating: 'Low Rating',
                 },
@@ -3073,6 +2866,7 @@ export const translations = {
             clientOptional: 'Client (Optional)',
             selectClient: 'Select a client',
             noneWalkIn: 'None / Walk-in',
+            paymentNone: 'Not specified',
             category: 'Category',
             select: 'Select',
             value: 'Value ($)',
@@ -3188,3 +2982,8 @@ export const translations = {
 };
 
 export type TranslationKeys = typeof translations['pt-BR'];
+
+// A key in one language and not in the other fails type-check (assignment checks missing keys both ways).
+type WidenStrings<T> = T extends string ? string : { [K in keyof T]: WidenStrings<T[K]> };
+export const enHasEveryPtKey: WidenStrings<typeof translations['pt-BR']> = translations['en-US'];
+export const ptHasEveryEnKey: WidenStrings<typeof translations['en-US']> = translations['pt-BR'];

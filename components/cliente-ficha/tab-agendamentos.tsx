@@ -1,8 +1,7 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { createClient } from '@/lib/supabase/client'
-import Link from 'next/link'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -38,14 +37,12 @@ import {
     MoreHorizontal,
     CheckCircle,
     XCircle,
-    CalendarX,
     Receipt,
     TrendingUp,
-    AlertCircle,
     Ban
 } from 'lucide-react'
-import { format, startOfMonth, endOfMonth } from 'date-fns'
-import { ptBR } from 'date-fns/locale'
+import { format, endOfMonth, parseISO } from 'date-fns'
+import { todayNY } from '@/lib/utils'
 import { toast } from 'sonner'
 import { AppointmentModal } from '@/components/agenda/appointment-modal'
 
@@ -80,21 +77,28 @@ const TIPO_LABELS: Record<string, string> = {
 
 interface TabAgendamentosProps {
     clientId: string
-    clientName?: string
 }
 
-export function TabAgendamentos({ clientId, clientName }: TabAgendamentosProps) {
-    const [appointments, setAppointments] = useState<any[]>([])
+// valor_final is a generated column; fall back to the form's formula for rows that lack it
+const finalValue = (a: { valor_final?: number | string | null; valor?: number | string | null; valor_addons?: number | string | null; desconto_percentual?: number | string | null }): number =>
+    a.valor_final != null
+        ? Number(a.valor_final)
+        : ((Number(a.valor) || 0) + (Number(a.valor_addons) || 0)) * (1 - (Number(a.desconto_percentual) || 0) / 100)
+
+type ClientAppointment = Parameters<typeof finalValue>[0] & { id: string; data: string; status: string; tipo: string; horario_inicio: string; duracao_minutos?: number | null }
+
+export function TabAgendamentos({ clientId }: TabAgendamentosProps) {
+    const [appointments, setAppointments] = useState<ClientAppointment[]>([])
     const [isLoading, setIsLoading] = useState(true)
     const [showNewModal, setShowNewModal] = useState(false)
     const [cancelingId, setCancelingId] = useState<string | null>(null)
     const supabase = createClient()
 
     // Calcular métricas
-    const now = new Date()
-    const monthStart = format(startOfMonth(now), 'yyyy-MM-dd')
-    const monthEnd = format(endOfMonth(now), 'yyyy-MM-dd')
-    const today = format(now, 'yyyy-MM-dd')
+    // The company's day (New York), not the day on the admin's computer.
+    const today = todayNY()
+    const monthStart = `${today.slice(0, 8)}01`
+    const monthEnd = format(endOfMonth(parseISO(today)), 'yyyy-MM-dd')
 
     // Separar próximos e histórico
     const upcoming = appointments.filter(a => a.data >= today && !['cancelado', 'concluido'].includes(a.status))
@@ -112,17 +116,17 @@ export function TabAgendamentos({ clientId, clientName }: TabAgendamentosProps) 
     const monthScheduled = monthAppointments.filter(a => ['agendado', 'confirmado'].includes(a.status))
 
     // Financeiro
-    const totalRevenue = completedAppointments.reduce((acc, a) => acc + (Number(a.valor) || 0), 0)
-    const monthRevenue = monthCompleted.reduce((acc, a) => acc + (Number(a.valor) || 0), 0)
-    const pendingRevenue = pendingAppointments.reduce((acc, a) => acc + (Number(a.valor) || 0), 0)
-    const monthPendingRevenue = monthScheduled.reduce((acc, a) => acc + (Number(a.valor) || 0), 0)
+    const totalRevenue = completedAppointments.reduce((acc, a) => acc + finalValue(a), 0)
+    const monthRevenue = monthCompleted.reduce((acc, a) => acc + finalValue(a), 0)
+    const pendingRevenue = pendingAppointments.reduce((acc, a) => acc + finalValue(a), 0)
+    const monthPendingRevenue = monthScheduled.reduce((acc, a) => acc + finalValue(a), 0)
 
     // Taxa de cancelamento
     const cancelRate = totalAppointments > 0
         ? ((canceledAppointments.length / totalAppointments) * 100).toFixed(1)
         : '0'
 
-    const fetchAppointments = async () => {
+    const fetchAppointments = useCallback(async () => {
         setIsLoading(true)
         const { data, error } = await supabase
             .from('agendamentos')
@@ -134,11 +138,11 @@ export function TabAgendamentos({ clientId, clientName }: TabAgendamentosProps) 
             setAppointments(data)
         }
         setIsLoading(false)
-    }
+    }, [supabase, clientId])
 
     useEffect(() => {
         fetchAppointments()
-    }, [clientId])
+    }, [fetchAppointments])
 
     // Calcular horário de fim
     const calcEndTime = (startTime: string, duration: number) => {
@@ -196,7 +200,7 @@ export function TabAgendamentos({ clientId, clientName }: TabAgendamentosProps) 
         }
     }
 
-    const handleCreateInvoice = async (appointment: any) => {
+    const handleCreateInvoice = async (appointment: ClientAppointment) => {
         // Verificar se já existe fatura
         const { data: existing } = await supabase
             .from('financeiro')
@@ -214,8 +218,8 @@ export function TabAgendamentos({ clientId, clientName }: TabAgendamentosProps) 
             agendamento_id: appointment.id,
             tipo: 'receita',
             categoria: 'servico',
-            descricao: `${TIPO_LABELS[appointment.tipo] || appointment.tipo} - ${format(new Date(appointment.data), 'dd/MM/yyyy')}`,
-            valor: appointment.valor || 0,
+            descricao: `${TIPO_LABELS[appointment.tipo] || appointment.tipo} - ${format(parseISO(appointment.data), 'dd/MM/yyyy')}`,
+            valor: finalValue(appointment),
             data: appointment.data,
             status: 'pendente'
         }])
@@ -367,7 +371,7 @@ export function TabAgendamentos({ clientId, clientName }: TabAgendamentosProps) 
                                     {upcoming.map((app) => (
                                         <TableRow key={app.id}>
                                             <TableCell className="font-medium">
-                                                {format(new Date(app.data), "dd/MM/yyyy")}
+                                                {format(parseISO(app.data), "dd/MM/yyyy")}
                                             </TableCell>
                                             <TableCell>
                                                 {app.horario_inicio?.slice(0, 5)} - {calcEndTime(app.horario_inicio, app.duracao_minutos || 180)}
@@ -376,7 +380,7 @@ export function TabAgendamentos({ clientId, clientName }: TabAgendamentosProps) 
                                                 {TIPO_LABELS[app.tipo] || app.tipo}
                                             </TableCell>
                                             <TableCell>
-                                                {app.valor ? `$${Number(app.valor).toFixed(2)}` : '-'}
+                                                {finalValue(app) ? `$${finalValue(app).toFixed(2)}` : '-'}
                                             </TableCell>
                                             <TableCell>
                                                 <Badge className={STATUS_COLORS[app.status]}>
@@ -449,12 +453,12 @@ export function TabAgendamentos({ clientId, clientName }: TabAgendamentosProps) 
                                     </TableRow>
                                 </TableHeader>
                                 <TableBody>
-                                    {history.slice(0, 10).map((app) => (
+                                    {history.map((app) => (
                                         <TableRow key={app.id}>
-                                            <TableCell>{format(new Date(app.data), "dd/MM/yyyy")}</TableCell>
+                                            <TableCell>{format(parseISO(app.data), "dd/MM/yyyy")}</TableCell>
                                             <TableCell>{TIPO_LABELS[app.tipo] || app.tipo}</TableCell>
                                             <TableCell>
-                                                {app.valor ? `$${Number(app.valor).toFixed(2)}` : '-'}
+                                                {finalValue(app) ? `$${finalValue(app).toFixed(2)}` : '-'}
                                             </TableCell>
                                             <TableCell>
                                                 <Badge variant="outline" className="capitalize">

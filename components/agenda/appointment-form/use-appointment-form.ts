@@ -1,10 +1,15 @@
-import { useState, useEffect, useMemo, useCallback } from 'react'
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { toast } from 'sonner'
 import { format } from 'date-fns'
-import { parseCurrency } from '@/lib/formatters'
-import { ServicoTipo, Addon, AddonSelecionado, AppointmentFormData } from '../types'
+import { deriveOpenState } from './duration'
+import { endTime, formDuration, formValues, initialStartTime, openAddons, overlapping, recurrenceRow, visitPayload } from './save-payload'
+import { clientSearchFilter } from '@/components/clientes/search-filter'
+import { ServicoTipo, Addon, AddonSelecionado, AppointmentFormData, ClientOption } from '../types'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
+import { runRecurrencesNow } from '@/lib/actions/recurrences'
+import { confirmPlanForStoppedClient } from '@/lib/archive-client'
+import { isServiceTypeRefused, readInactiveRecurrences, recurrenceActivation, type InactiveRecurrence } from '@/lib/recurrence-form'
 
 interface UseAppointmentFormProps {
     open: boolean
@@ -28,13 +33,18 @@ export function useAppointmentForm({
 
     const [isLoading, setIsLoading] = useState(false)
     const [isSaving, setIsSaving] = useState(false)
-    const [clients, setClients] = useState<any[]>([])
+    // an existing visit must be fully loaded (with its add-on snapshot) before it can be saved
+    const [visitReady, setVisitReady] = useState(false)
+    const [clients, setClients] = useState<ClientOption[]>([])
     const [serviceTypes, setServiceTypes] = useState<ServicoTipo[]>([])
     const [addonsDisponiveis, setAddonsDisponiveis] = useState<Addon[]>([])
     const [clientSearch, setClientSearch] = useState('')
-    const [selectedClient, setSelectedClient] = useState<any>(null)
+    const [selectedClient, setSelectedClient] = useState<ClientOption | null>(null)
     const [addonsSelecionados, setAddonsSelecionados] = useState<AddonSelecionado[]>([])
     const [dataLoaded, setDataLoaded] = useState(false)
+    const [isRecurring, setIsRecurring] = useState(false)
+    // the existing visit as it was when the form opened; null for a new one
+    const loaded = useRef<{ status: string; slot: string } | null>(null)
 
     const [formData, setFormData] = useState<AppointmentFormData>({
         data: '',
@@ -71,6 +81,8 @@ export function useAppointmentForm({
 
     // Controlar reset e inicialização quando o modal abre
     useEffect(() => {
+        setVisitReady(false)
+        loaded.current = null
         if (!open) return
 
         const init = async () => {
@@ -84,30 +96,52 @@ export function useAppointmentForm({
                         .single()
 
                     if (app && !error) {
+                        const savedAddons: AddonSelecionado[] = Array.isArray(app.addons)
+                            ? app.addons.map((a: { codigo?: string; id?: string; nome: string; preco?: number; preco_unitario?: number; quantidade?: number }) => ({
+                                codigo: a.codigo || a.id,
+                                nome: a.nome,
+                                preco: a.preco || a.preco_unitario || 0,
+                                quantidade: a.quantidade || 1
+                            }))
+                            : []
+
+                        // duracao_minutos is the saved TOTAL. One lookup (no `ativo` filter) feeds both the
+                        // base and each saved add-on's frozen minutes, so open and save agree.
+                        // The same lookup gives the price of one more unit of an add-on that came with the plan (openAddons).
+                        const catalogMinutes: Record<string, number | null> = {}
+                        const catalogPrice: Record<string, number | null> = {}
+                        if (savedAddons.length > 0) {
+                            const { data: minutes, error: minError } = await supabase
+                                .from('addons')
+                                .select('codigo, minutos_adicionais, preco')
+                                .in('codigo', savedAddons.map(a => a.codigo))
+                            if (minError) throw minError
+                            minutes?.forEach(m => {
+                                catalogMinutes[m.codigo] = m.minutos_adicionais
+                                catalogPrice[m.codigo] = m.preco
+                            })
+                        }
+                        const { base: baseMinutes, addons: snapshotAddons } =
+                            deriveOpenState(app.duracao_minutos, openAddons(savedAddons, catalogPrice), catalogMinutes)
+
                         setFormData({
                             data: app.data,
                             horario_inicio: app.horario_inicio.substring(0, 5),
-                            duracao_minutos: app.duracao_minutos.toString(),
+                            duracao_minutos: baseMinutes.toString(),
                             tipo: app.tipo,
                             status: app.status,
                             valor: app.valor?.toString() || '',
                             desconto_percentual: app.desconto_percentual?.toString() || '0',
                             notas: app.notas || '',
-                            frequencia: 'one_time' // Em edição, não mudamos a recorrência aqui para não quebrar a série toda, a menos que especificado
+                            frequencia: 'one_time' // an existing visit never starts a series: the field is not shown (DateTimeSection)
                         })
                         setSelectedClient(app.cliente)
+                        setIsRecurring(!!app.recorrencia_id)
 
                         // Garantir que os addons carregados correspondam ao tipo AddonSelecionado
-                        if (app.addons && Array.isArray(app.addons)) {
-                            setAddonsSelecionados(app.addons.map((a: any) => ({
-                                codigo: a.codigo || a.id,
-                                nome: a.nome,
-                                preco: a.preco || a.preco_unitario || 0,
-                                quantidade: a.quantidade || 1
-                            })))
-                        } else {
-                            setAddonsSelecionados([])
-                        }
+                        setAddonsSelecionados(snapshotAddons)
+                        loaded.current = { status: app.status, slot: `${app.data} ${app.horario_inicio.substring(0, 5)} ${app.duracao_minutos}` }
+                        setVisitReady(true)
                     }
                 } catch (error) {
                     console.error('Error loading appointment:', error)
@@ -116,10 +150,13 @@ export function useAppointmentForm({
                     setIsLoading(false)
                 }
             } else {
+                setVisitReady(true)
+                setIsRecurring(false)
                 setFormData({
                     data: selectedDate ? format(selectedDate, 'yyyy-MM-dd') : '',
-                    horario_inicio: '09:00',
-                    duracao_minutos: '180',
+                    horario_inicio: initialStartTime(selectedDate),
+                    // the default service brings its own duration, as choosing it in the list does (handleServiceChange)
+                    duracao_minutos: String(serviceTypes[0]?.duracao_base_minutos || 180),
                     tipo: serviceTypes.length > 0 ? serviceTypes[0].codigo : '',
                     status: 'agendado',
                     valor: '',
@@ -155,7 +192,7 @@ export function useAppointmentForm({
         if (open && dataLoaded && serviceTypes.length > 0) {
             setFormData(prev => {
                 if (!prev.tipo && !appointmentId) {
-                    return { ...prev, tipo: serviceTypes[0].codigo }
+                    return { ...prev, tipo: serviceTypes[0].codigo, duracao_minutos: String(serviceTypes[0].duracao_base_minutos || 180) }
                 }
                 return prev
             })
@@ -164,57 +201,39 @@ export function useAppointmentForm({
 
     // Buscar clientes com debounce
     useEffect(() => {
-        if (clientSearch.length < 2) {
+        // The same filter as the Clientes screen; null when nothing searchable was typed
+        const filter = clientSearch.trim().length < 2 ? null : clientSearchFilter(clientSearch)
+        if (!filter) {
             setClients([])
             return
         }
 
         const searchClients = async () => {
             setIsLoading(true)
-            const { data } = await supabase
+            const { data, error } = await supabase
                 .from('clientes')
                 .select('id, nome, telefone, endereco_completo')
-                .or(`nome.ilike.%${clientSearch}%,telefone.ilike.%${clientSearch}%`)
+                .is('deleted_at', null)
+                .or(filter)
                 .limit(5)
 
+            // a failed search must not look like "no such client": the admin would register the client again
+            if (error) {
+                console.error('Client search failed:', error.code)
+                toast.error(t('common').error)
+            }
             setClients(data || [])
             setIsLoading(false)
         }
 
         const debounce = setTimeout(searchClients, 300)
         return () => clearTimeout(debounce)
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- `t` is only the text of the error toast: a language switch must not search again
     }, [clientSearch, supabase])
 
-    // Calcular valores
-    const calculatedValues = useMemo(() => {
-        const valorBase = parseCurrency(formData.valor) || 0
-        const valorAddons = addonsSelecionados.reduce((acc, a) => acc + (a.preco * a.quantidade), 0)
-        const subtotal = valorBase + valorAddons
-        const desconto = parseCurrency(formData.desconto_percentual) || 0
-        const valorDesconto = subtotal * (desconto / 100)
-        const valorFinal = subtotal - valorDesconto
-
-        return { valorBase, valorAddons, subtotal, desconto, valorDesconto, valorFinal }
-    }, [formData.valor, formData.desconto_percentual, addonsSelecionados])
-
-    // Calcular duração total
-    const duracaoTotal = useMemo(() => {
-        const duracaoBase = parseInt(formData.duracao_minutos) || 180
-        const duracaoAddons = addonsSelecionados.reduce((acc, a) => {
-            const addon = addonsDisponiveis.find(ad => ad.codigo === a.codigo)
-            return acc + ((addon?.minutos_adicionais || 0) * a.quantidade)
-        }, 0)
-        return duracaoBase + duracaoAddons
-    }, [formData.duracao_minutos, addonsSelecionados, addonsDisponiveis])
-
-    // Calcular horário de término
-    const calculateEndTime = (startTime: string, durationMinutes: number): string => {
-        const [hours, minutes] = startTime.split(':').map(Number)
-        const totalMinutes = hours * 60 + minutes + durationMinutes
-        const endHours = Math.floor(totalMinutes / 60) % 24
-        const endMinutes = totalMinutes % 60
-        return `${endHours.toString().padStart(2, '0')}:${endMinutes.toString().padStart(2, '0')}`
-    }
+    // The numbers of the summary card are the ones saved: both come from save-payload.ts
+    const calculatedValues = useMemo(() => formValues(formData, addonsSelecionados), [formData, addonsSelecionados])
+    const duracaoTotal = useMemo(() => formDuration(formData, addonsSelecionados), [formData, addonsSelecionados])
 
     // Toggle addon
     const toggleAddon = useCallback((addon: Addon) => {
@@ -227,7 +246,8 @@ export function useAppointmentForm({
                 codigo: addon.codigo,
                 nome: addon.nome,
                 preco: addon.preco,
-                quantidade: 1
+                quantidade: 1,
+                minutos_adicionais: addon.minutos_adicionais || 0
             }]
         })
     }, [])
@@ -255,6 +275,8 @@ export function useAppointmentForm({
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault()
 
+        if (!visitReady) return
+
         if (!selectedClient) {
             toast.error(agendaT.validation?.clientRequired)
             return
@@ -270,24 +292,63 @@ export function useAppointmentForm({
             return
         }
 
+        const startsRecurrence = !appointmentId && !!formData.frequencia && formData.frequencia !== 'one_time'
+        // recorrencias.valor is NOT NULL and is the price of every generated visit
+        if (startsRecurrence && !(calculatedValues.valorBase > 0)) {
+            toast.error(t('clients').modal.validation.recurrenceValueInvalid)
+            return
+        }
+
         setIsSaving(true)
 
         try {
-            const horarioFim = calculateEndTime(formData.horario_inicio, duracaoTotal)
+            // The customer's inactive recurrences, read before anything is written (recurrenceActivation: the rule
+            // shared with the contract page and the edit-client modal).
+            let inactiveRows: InactiveRecurrence[] = []
+            let liveAhead: string[] = []
+            // set when an old row is turned back on instead of inserting a new one
+            let reused: InactiveRecurrence | null = null
+            if (startsRecurrence) {
+                // One active recurrence per customer: a second one would double the series. Read before anything is written.
+                const { data: active, error: activeError } = await supabase
+                    .from('recorrencias')
+                    .select('id')
+                    .eq('cliente_id', selectedClient.id)
+                    .eq('ativo', true)
+                    .limit(1)
+                if (activeError) throw activeError
+                if (active?.length) {
+                    toast.error(agendaT.recurrenceExists)
+                    return
+                }
+                // The generator creates no visit for a customer marked paused or cancelled: the series would be saved,
+                // the screen would say "created" and no second visit would ever appear. Asked before anything is
+                // written, so it cannot be missed (the same question as the edit-client form). A one-time visit is never asked.
+                if (!(await confirmPlanForStoppedClient(supabase, selectedClient.id, t))) return
+                const read = await readInactiveRecurrences(supabase, selectedClient.id)
+                if (read.error) throw read.error
+                inactiveRows = read.inactive
+                liveAhead = read.liveAhead
+            }
 
-            const payload = {
-                cliente_id: selectedClient.id,
-                data: formData.data,
-                horario_inicio: formData.horario_inicio,
-                horario_fim_estimado: horarioFim,
-                duracao_minutos: duracaoTotal,
-                tipo: formData.tipo,
-                status: formData.status,
-                valor: calculatedValues.valorBase || null,
-                valor_addons: calculatedValues.valorAddons || null,
-                desconto_percentual: calculatedValues.desconto || null,
-                addons: addonsSelecionados.length > 0 ? addonsSelecionados : null,
-                notas: formData.notas.trim() || null
+            const payload = visitPayload(selectedClient.id, formData, addonsSelecionados, loaded.current?.status)
+
+            // Another live visit at the same time: the Agenda on screen may be hours old and the chat books too.
+            // With more than one team this can be right, so it is a question and not a block. An existing visit
+            // asks only when its day, time or duration changed.
+            if (loaded.current?.slot !== `${payload.data} ${payload.horario_inicio} ${payload.duracao_minutos}`) {
+                let sameDay = supabase
+                    .from('agendamentos')
+                    .select('horario_inicio, duracao_minutos, cliente:clientes(nome)')
+                    .eq('data', payload.data)
+                    .not('status', 'in', '(cancelado,reagendado)')
+                if (appointmentId) sameDay = sameDay.neq('id', appointmentId)
+                const { data: others, error: othersError } = await sameDay
+                if (othersError) throw othersError
+                const clash = overlapping(others ?? [], payload.horario_inicio, payload.duracao_minutos)
+                    .map(v => `${(v.cliente as { nome?: string } | null)?.nome ?? '?'} ${v.horario_inicio.substring(0, 5)}`)
+                    .join(', ')
+                if (clash && !confirm(agendaT.conflict(clash))) return
             }
 
             if (appointmentId) {
@@ -309,39 +370,57 @@ export function useAppointmentForm({
 
                 // Se houver frequência, cria a recorrência e engatilha o cron
                 if (formData.frequencia && formData.frequencia !== 'one_time') {
-                    // Descobre o dia preferido baseado na data inicial
-                    const dateObj = new Date(`${formData.data}T12:00:00.000Z`)
-                    const dayNames = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday']
-                    const diaPreferido = dayNames[dateObj.getUTCDay()]
-
-                    const { data: recurrence, error: recError } = await supabase
-                        .from('recorrencias')
-                        .insert([{
-                            cliente_id: selectedClient.id,
-                            frequencia: formData.frequencia,
-                            dia_preferido: diaPreferido,
-                            horario: formData.horario_inicio,
-                            tipo_servico: formData.tipo,
-                            valor: calculatedValues.valorBase || null,
-                            data_inicio: formData.data,
-                            ultimo_agendamento: formData.data, // Já geramos o de hoje acima
-                            ativo: true
-                        }])
-                        .select()
-                        .single()
-
-                    if (recError) throw recError
-
-                    // Associa a recorrência ao agendamento base
-                    if (newApp && recurrence) {
-                        await supabase
-                            .from('agendamentos')
-                            .update({ recorrencia_id: recurrence.id, e_recorrente: true })
-                            .eq('id', newApp.id)
+                    // Undo what this save created; the undo's own errors are read too
+                    const undo = async (recurrenceId?: string) => {
+                        // .select('id') so that 0 rows removed (RLS) counts as a failed undo
+                        const { data: delApp, error: delAppErr } = await supabase
+                            .from('agendamentos').delete().eq('id', newApp.id).select('id')
+                        let delRecErr: unknown = null
+                        if (recurrenceId) {
+                            // A row made by this save is removed; a reused one goes back to inactive with the ultimo_agendamento
+                            // it had (its other columns are rewritten by whatever turns it on next).
+                            const { data: delRec, error } = reused
+                                ? await supabase.from('recorrencias')
+                                    .update({ ativo: false, ultimo_agendamento: reused.ultimo_agendamento })
+                                    .eq('id', recurrenceId).select('id')
+                                : await supabase.from('recorrencias').delete().eq('id', recurrenceId).select('id')
+                            delRecErr = error ?? (delRec?.length ? null : new Error('recorrencia not removed'))
+                        }
+                        if (delAppErr || !delApp?.length || delRecErr) {
+                            console.error('Undo of recurring save failed', delAppErr, delRecErr)
+                            toast.error(agendaT.undoFailed)
+                        }
                     }
 
-                    // Gatilho do cron
-                    fetch('/api/cron/recurrences').catch(console.error)
+                    const write = recurrenceActivation(inactiveRows, liveAhead, recurrenceRow(formData, addonsSelecionados))
+                    if (write.kind === 'reuse') reused = write.row
+                    const { data: recurrence, error: recError } = write.kind === 'reuse'
+                        ? await supabase.from('recorrencias').update(write.columns).eq('id', write.row.id).select().single()
+                        : await supabase.from('recorrencias').insert([{ cliente_id: selectedClient.id, ...write.columns }]).select().single()
+
+                    if (recError || !recurrence) {
+                        // a reused row may have been written even though no row came back: put it back as it was
+                        await undo(reused?.id)
+                        throw recError ?? new Error('recorrencias write returned no row')
+                    }
+
+                    // Associa a recorrência ao agendamento base
+                    const { error: linkError } = await supabase
+                        .from('agendamentos')
+                        .update({ recorrencia_id: recurrence.id, e_recorrente: true })
+                        .eq('id', newApp.id)
+
+                    if (linkError) {
+                        await undo(recurrence.id)
+                        throw linkError
+                    }
+
+                    // An old row was turned back on: its visits stay, so the new day/time/price start after them.
+                    if (reused) toast.warning(t('clients').modal.recurrenceReused)
+                    // Saved already: a failure here only delays the visits to the nightly job.
+                    // The call itself can reject (network drop, tab older than the last deploy): same warning, never "not saved".
+                    const generated = await runRecurrencesNow().catch(() => ({ error: 'unreachable' }))
+                    if ('error' in generated) toast.warning(agendaT.recurrenceVisitsDeferred)
                 }
 
                 // Notify admins via Evolution API (fire-and-forget)
@@ -369,7 +448,10 @@ export function useAppointmentForm({
 
         } catch (error) {
             console.error('Error saving appointment:', error)
-            toast.error(appointmentId ? agendaT.error?.update : agendaT.error?.create)
+            // A service code the database does not accept yet (visit or recurrence): say that, not "error"
+            toast.error(isServiceTypeRefused(error as { code?: string; message?: string })
+                ? t('clients').modal.serviceTypeRefused
+                : appointmentId ? agendaT.error?.update : agendaT.error?.create)
         } finally {
             setIsSaving(false)
         }
@@ -393,8 +475,10 @@ export function useAppointmentForm({
         handleSubmit,
         calculatedValues,
         duracaoTotal,
-        calculateEndTime,
+        calculateEndTime: endTime,
         isLoading,
-        isSaving
+        isSaving,
+        visitReady,
+        isRecurring
     }
 }

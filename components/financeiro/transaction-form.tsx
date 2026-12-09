@@ -1,7 +1,8 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { createClient } from '@/lib/supabase/client'
+import { todayNY } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import {
@@ -24,10 +25,26 @@ import { Loader2 } from 'lucide-react'
 import { FORMAS_PAGAMENTO } from './constants'
 import { CategoryQuickForm } from './category-quick-form'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
+import type { FinanceTransaction, FinanceCategory } from './types'
+
+/** WhatsApp alert to the owners that a payment came in. Fire-and-forget: it never blocks or fails the save. */
+export function notifyPaymentReceived(data: {
+    name?: string | null
+    amount: number
+    method?: string | null
+    description?: string | null
+    date?: string
+}) {
+    fetch('/api/notify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ event: 'paymentReceived', data: { ...data, name: data.name || 'Avulso' } }),
+    }).catch(() => {})
+}
 
 interface TransactionFormProps {
     type: 'receita' | 'custo'
-    transaction?: any | null
+    transaction?: FinanceTransaction | null
     open: boolean
     onOpenChange: (open: boolean) => void
     onSuccess: () => void
@@ -48,13 +65,13 @@ export function TransactionForm({
         subcategoria: '',
         descricao: '',
         valor: '',
-        data: new Date().toISOString().split('T')[0],
+        data: todayNY(),
         forma_pagamento: '',
         status: 'pendente',
         cliente_id: 'null'
     })
-    const [clientes, setClientes] = useState<any[]>([])
-    const [dbCategories, setDbCategories] = useState<any[]>([])
+    const [clientes, setClientes] = useState<{ id: string; nome: string }[]>([])
+    const [dbCategories, setDbCategories] = useState<FinanceCategory[]>([])
     const supabase = createClient()
 
     useEffect(() => {
@@ -65,7 +82,7 @@ export function TransactionForm({
                 descricao: transaction.descricao || '',
                 valor: transaction.valor.toString(),
                 data: transaction.data,
-                forma_pagamento: transaction.forma_pagamento,
+                forma_pagamento: transaction.forma_pagamento || '',
                 status: transaction.status || 'pendente',
                 cliente_id: transaction.cliente_id || 'null'
             })
@@ -75,7 +92,7 @@ export function TransactionForm({
                 subcategoria: '',
                 descricao: '',
                 valor: '',
-                data: new Date().toISOString().split('T')[0],
+                data: todayNY(),
                 forma_pagamento: '',
                 status: type === 'receita' ? 'pendente' : 'pago',
                 cliente_id: 'null'
@@ -83,7 +100,7 @@ export function TransactionForm({
         }
     }, [transaction, open, type])
 
-    const fetchCategories = async () => {
+    const fetchCategories = useCallback(async () => {
         const { data } = await supabase
             .from('financeiro_categorias')
             .select('*')
@@ -92,13 +109,13 @@ export function TransactionForm({
             .order('nome')
 
         if (data) setDbCategories(data)
-    }
+    }, [supabase, type])
 
     useEffect(() => {
         if (open) {
             fetchCategories()
         }
-    }, [open, type])
+    }, [open, fetchCategories])
 
     useEffect(() => {
         if (type === 'receita') {
@@ -106,13 +123,14 @@ export function TransactionForm({
                 const { data } = await supabase
                     .from('clientes')
                     .select('id, nome')
+                    .is('deleted_at', null)
                     .order('nome')
 
                 if (data) setClientes(data)
             }
             fetchClientes()
         }
-    }, [type])
+    }, [type, supabase])
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault()
@@ -126,19 +144,19 @@ export function TransactionForm({
                 return
             }
 
-            const payload: any = {
+            const payload: Record<string, string | number | null> = {
                 tipo: type,
                 categoria: formData.categoria,
                 subcategoria: formData.subcategoria || null,
                 descricao: formData.descricao,
                 valor: valor,
                 data: formData.data,
-                forma_pagamento: formData.forma_pagamento,
+                forma_pagamento: formData.forma_pagamento || null,
                 status: formData.status,
             }
 
-            if (type === 'receita' && formData.cliente_id !== 'null') {
-                payload.cliente_id = formData.cliente_id
+            if (type === 'receita') {
+                payload.cliente_id = formData.cliente_id === 'null' ? null : formData.cliente_id
             }
 
             if (transaction) {
@@ -155,27 +173,18 @@ export function TransactionForm({
                     .insert(payload)
 
                 if (error) throw error
-
-                // Notify admins when a paid revenue is logged (fire-and-forget)
-                if (type === 'receita' && formData.status === 'pago') {
-                    const clientName = clientes.find(c => c.id === formData.cliente_id)?.nome
-                    fetch('/api/notify', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({
-                            event: 'paymentReceived',
-                            data: {
-                                name: clientName || 'Avulso',
-                                amount: valor,
-                                method: formData.forma_pagamento,
-                                description: formData.descricao,
-                                date: formData.data,
-                            },
-                        }),
-                    }).catch(() => {})
-                }
-
                 toast.success(type === 'receita' ? txT.revenueCreated : txT.expenseCreated)
+            }
+
+            // Tell the owners when a revenue becomes paid: created paid, or edited into paid
+            if (type === 'receita' && formData.status === 'pago' && transaction?.status !== 'pago') {
+                notifyPaymentReceived({
+                    name: clientes.find(c => c.id === formData.cliente_id)?.nome,
+                    amount: valor,
+                    method: formData.forma_pagamento,
+                    description: formData.descricao,
+                    date: formData.data,
+                })
             }
 
             onSuccess()
@@ -293,13 +302,14 @@ export function TransactionForm({
                         <div className="space-y-2">
                             <Label>{txT.payment}</Label>
                             <Select
-                                value={formData.forma_pagamento}
-                                onValueChange={(val) => setFormData({ ...formData, forma_pagamento: val })}
+                                value={formData.forma_pagamento || 'null'}
+                                onValueChange={(val) => setFormData({ ...formData, forma_pagamento: val === 'null' ? '' : val })}
                             >
                                 <SelectTrigger className="bg-white border-gray-200 shadow-sm">
                                     <SelectValue placeholder={txT.select} />
                                 </SelectTrigger>
                                 <SelectContent>
+                                    <SelectItem value="null">{txT.paymentNone}</SelectItem>
                                     {FORMAS_PAGAMENTO.map(forma => (
                                         <SelectItem key={forma.value} value={forma.value}>
                                             {forma.label}

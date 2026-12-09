@@ -32,7 +32,7 @@ import {
     MessageSquare,
     Calendar,
     Pencil,
-    Trash2,
+    Archive,
     CheckCircle,
     UserX,
     UserMinus,
@@ -41,9 +41,12 @@ import {
 import { toast } from 'sonner'
 import { cn } from '@/lib/utils'
 import { AppointmentModal } from '@/components/agenda/appointment-modal'
+import { formatPhoneUS, normalizePhone } from '@/lib/formatters'
+import { archiveClient, setClientStatus } from '@/lib/archive-client'
+import { useAdminI18n } from '@/lib/admin-i18n/context'
 
 interface ClientHeaderProps {
-    client: any
+    client: { id: string; nome: string; status: string; telefone?: string | null; email?: string | null; cidade?: string | null; estado?: string | null }
 }
 
 const STATUS_CONFIG = {
@@ -58,6 +61,11 @@ export function ClientHeader({ client }: ClientHeaderProps) {
     const router = useRouter()
     const searchParams = useSearchParams()
     const supabase = createClient()
+    const clientsT = useAdminI18n().t('clients')
+    const archiveT = clientsT.deleteDialog
+    const statusT = clientsT.statusChange
+    // tel:/sms:/WhatsApp links exist only for a phone that normalises to 10 digits
+    const phone = normalizePhone(client.telefone || '')
     const [isDeleting, setIsDeleting] = useState(false)
     const [showDeleteDialog, setShowDeleteDialog] = useState(false)
     const [showAppointmentModal, setShowAppointmentModal] = useState(false)
@@ -76,60 +84,57 @@ export function ClientHeader({ client }: ClientHeaderProps) {
     // Função para alterar status
     const handleStatusChange = async (newStatus: string) => {
         try {
-            const { error } = await supabase
-                .from('clientes')
-                .update({ status: newStatus })
-                .eq('id', client.id)
-
-            if (error) throw error
+            // 'pausado' and 'cancelado' also turn the recurrences off (setClientStatus)
+            const outcome = await setClientStatus(supabase, client.id, newStatus)
+            if (outcome.result !== 'ok') {
+                toast.error(outcome.result === 'status_failed' ? statusT.failedAfterRecurrences(outcome.recurrences) : statusT.failed)
+                if (outcome.result === 'status_failed') router.refresh()
+                return
+            }
 
             setCurrentStatus(newStatus)
-            toast.success(`Status alterado para ${STATUS_CONFIG[newStatus as keyof typeof STATUS_CONFIG]?.label}`)
+            const done = `Status alterado para ${STATUS_CONFIG[newStatus as keyof typeof STATUS_CONFIG]?.label}`
+            if (outcome.stopped) {
+                // stays on screen until dismissed: it tells the admin what is still left to do by hand
+                toast.warning(done, { description: statusT.stopped(outcome.stopped.recurrences, outcome.stopped.futureVisits), duration: Infinity, closeButton: true })
+                router.refresh() // the tabs show the recurrence, now off
+            } else if (outcome.plansOff !== undefined && outcome.plansOff !== 0) {
+                // 'ativo' turns no plan back on: said here, and it stays until dismissed, or no visit would ever appear
+                toast.warning(done, { description: statusT.activeWithoutPlan(outcome.plansOff), duration: Infinity, closeButton: true })
+            } else {
+                toast.success(done)
+            }
         } catch (error) {
-            console.error('Error updating status:', error)
-            toast.error('Erro ao alterar status')
+            console.error('Error updating status:', error instanceof Error ? error.name : 'unknown')
+            toast.error(statusT.failed)
         }
     }
 
-    // Função para excluir cliente
+    // Arquiva o cliente (não apaga: o histórico dele continua na Agenda e no Financeiro)
     const handleDelete = async () => {
         setIsDeleting(true)
         try {
-            const { error } = await supabase
-                .from('clientes')
-                .delete()
-                .eq('id', client.id)
+            const result = await archiveClient(supabase, client.id)
+            if (result !== 'ok') {
+                // stays open: nothing is reported as done
+                toast.error(result === 'archive_failed' ? archiveT.failedAfterRecurrences : archiveT.failed)
+                return
+            }
 
-            if (error) throw error
-
-            toast.success('Cliente excluído com sucesso')
+            toast.success(archiveT.done)
+            setShowDeleteDialog(false)
             router.push('/admin/clientes')
         } catch (error) {
-            console.error('Error deleting client:', error)
-            toast.error('Erro ao excluir cliente')
+            console.error('Error archiving client:', error instanceof Error ? error.name : 'unknown')
+            toast.error(archiveT.failed)
         } finally {
             setIsDeleting(false)
-            setShowDeleteDialog(false)
         }
     }
 
-    // Função para abrir SMS
-    const handleSMS = () => {
-        const cleanPhone = client.telefone.replace(/\D/g, '')
-        window.open(`sms:+1${cleanPhone}`, '_blank')
-    }
-
-    // Função para abrir WhatsApp
-    const handleWhatsApp = () => {
-        const cleanPhone = client.telefone.replace(/\D/g, '')
-        window.open(`https://wa.me/1${cleanPhone}`, '_blank')
-    }
-
-    // Função para ligar
-    const handleCall = () => {
-        const cleanPhone = client.telefone.replace(/\D/g, '')
-        window.open(`tel:+1${cleanPhone}`, '_blank')
-    }
+    const handleSMS = () => window.open(`sms:+1${phone}`, '_blank')
+    const handleWhatsApp = () => window.open(`https://wa.me/1${phone}`, '_blank')
+    const handleCall = () => window.open(`tel:+1${phone}`, '_blank')
 
     return (
         <>
@@ -175,7 +180,7 @@ export function ClientHeader({ client }: ClientHeaderProps) {
                         <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-muted-foreground">
                             <span className="flex items-center gap-1">
                                 <Phone className="h-3.5 w-3.5" />
-                                {client.telefone}
+                                {formatPhoneUS(client.telefone)}
                             </span>
                             {client.email && (
                                 <span className="flex items-center gap-1">
@@ -195,6 +200,7 @@ export function ClientHeader({ client }: ClientHeaderProps) {
 
                 {/* Right Side - Action Buttons */}
                 <div className="flex items-center gap-2 pl-12 sm:pl-0">
+                    {phone && (<>
                     {/* SMS Button */}
                     <Button
                         variant="outline"
@@ -227,6 +233,7 @@ export function ClientHeader({ client }: ClientHeaderProps) {
                         <Phone className="h-4 w-4" />
                         <span className="hidden sm:inline">Ligar</span>
                     </Button>
+                    </>)}
 
                     {/* Schedule Button */}
                     <Button
@@ -255,8 +262,8 @@ export function ClientHeader({ client }: ClientHeaderProps) {
                                 onClick={() => setShowDeleteDialog(true)}
                                 className="text-red-600 focus:text-red-600"
                             >
-                                <Trash2 className="mr-2 h-4 w-4" />
-                                Excluir Cliente
+                                <Archive className="mr-2 h-4 w-4" />
+                                {archiveT.confirm}
                             </DropdownMenuItem>
                         </DropdownMenuContent>
                     </DropdownMenu>
@@ -267,11 +274,13 @@ export function ClientHeader({ client }: ClientHeaderProps) {
             <Dialog open={showDeleteDialog} onOpenChange={setShowDeleteDialog}>
                 <DialogContent>
                     <DialogHeader>
-                        <DialogTitle>Confirmar Exclusão</DialogTitle>
+                        <DialogTitle>{archiveT.title}</DialogTitle>
                         <DialogDescription>
-                            Tem certeza que deseja excluir o cliente <strong>{client.nome}</strong>?
+                            {archiveT.description.split('{name}')[0]}
+                            <strong>{client.nome}</strong>
+                            {archiveT.description.split('{name}')[1]}
                             <br /><br />
-                            Esta ação não pode ser desfeita.
+                            {archiveT.warning}
                         </DialogDescription>
                     </DialogHeader>
                     <DialogFooter>
@@ -283,7 +292,7 @@ export function ClientHeader({ client }: ClientHeaderProps) {
                             onClick={handleDelete}
                             disabled={isDeleting}
                         >
-                            {isDeleting ? 'Excluindo...' : 'Excluir'}
+                            {isDeleting ? archiveT.deleting : archiveT.confirm}
                         </Button>
                     </DialogFooter>
                 </DialogContent>

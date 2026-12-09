@@ -63,10 +63,10 @@
 | Service | Purpose | Config |
 |---------|---------|--------|
 | **OpenRouter API** | LLM gateway for Carol AI | `OPENROUTER_API_KEY` |
-| **Twilio** | SMS/WhatsApp notifications | `TWILIO_*` env vars |
-| **n8n** | Workflow automation (webhooks) | `N8N_WEBHOOK_*` env vars |
-| **Google Analytics** | Traffic & conversion tracking | `NEXT_PUBLIC_GA_ID` |
-| **Sentry** | Error tracking & monitoring | `SENTRY_DSN` |
+| **Twilio** | SMS to customers (visit reminder, contract link) | `TWILIO_*` env vars |
+| **Evolution API** | WhatsApp alerts to the owners | `EVOLUTION_*` env vars |
+| **n8n** | Workflow automation (webhooks) | `N8N_WEBHOOK_SECRET` |
+| **Meta / Google / TikTok pixels** | Tracking, set in `/admin/configuracoes/trackeamento` | `configuracoes` rows (`grupo = 'trackeamento'`) |
 
 ---
 
@@ -119,8 +119,7 @@ Admin Panel (Dashboard updates live)
 ```
 Admin Panel (App Component)
     ↓
-useWebhook* Hook (e.g., useNotifyAppointmentCreated)
-    ↓ Server Action (sendWebhookAction)
+Server action / route handler
     ↓
 Supabase (Insert/Update)
     ↓
@@ -194,14 +193,11 @@ caroline-cleaning/
 │   │   └── middleware.ts         # Auth middleware
 │   │
 │   ├── config/                   # Configuration
-│   │   ├── webhooks.ts           # Webhook settings
 │   │   └── business-config.ts    # Company settings
 │   │
 │   ├── services/                 # Business logic
-│   │   └── webhookService.ts     # Webhook processing
 │   │
-│   ├── actions/                  # Server actions
-│   │   └── webhook.ts            # sendWebhookAction
+│   ├── actions/                  # Server actions (auth.ts, recurrences.ts, revalidate.ts)
 │   │
 │   ├── utils.ts                  # Utility functions
 │   ├── formatters.ts             # Date/currency/phone formatting
@@ -211,7 +207,6 @@ caroline-cleaning/
 │
 ├── hooks/                        # Custom React hooks
 │   ├── use-chat.ts               # Chat state & messages
-│   ├── use-webhook.ts            # Webhook notifications
 │   └── use-appointment-form.ts   # Form state
 │
 ├── types/                        # TypeScript definitions
@@ -221,10 +216,11 @@ caroline-cleaning/
 │
 ├── supabase/                     # Database migrations & seeds
 │   ├── migrations/               # SQL migration files
-│   └── seeds/                    # Seed data scripts
+│   ├── schema.sql                # Schema snapshot
+│   └── reset.sql
 │
 ├── docs/                         # Documentation (this folder)
-├── .env.example                  # Environment variables template
+├── env.production.example        # Environment variable names
 ├── Dockerfile                    # Docker build config
 ├── next.config.ts                # Next.js configuration
 └── package.json                  # Dependencies & scripts
@@ -279,9 +275,6 @@ export async function POST(request: Request) {
   // 3. Mutate database
   const { data } = await supabase.from('messages').insert({...});
   
-  // 4. Trigger webhooks if needed
-  await sendWebhookAction('appointment_created', {...});
-  
   // 5. Return response
   return Response.json({ success: true, data });
 }
@@ -310,18 +303,6 @@ const { data, error } = await supabase
 
 **Location**: `lib/services/`  
 **Responsibility**: Complex operations, external integrations, webhook processing
-
-**Key Services**:
-- `WebhookService` — Processes incoming n8n events (leads, bookings, feedback)
-- Handles idempotency (checks for duplicate events by timestamp/ID)
-
-**Usage**:
-```ts
-import { WebhookService } from '@/lib/services/webhookService';
-
-const service = new WebhookService();
-const result = await service.processWebhook('lead_created', payload);
-```
 
 ### 5. Utility Layer (Helpers)
 
@@ -361,25 +342,7 @@ export function useChat() {
 
 ### 2. Server Actions (Secure Mutations)
 
-```ts
-// lib/actions/webhook.ts
-'use server'
-
-export async function sendWebhookAction(
-  eventType: string,
-  payload: unknown
-) {
-  const secret = process.env.N8N_WEBHOOK_SECRET;
-  const hmac = crypto.createHmac('sha256', secret);
-  hmac.update(JSON.stringify(payload));
-  
-  await fetch(process.env.NEXT_PUBLIC_N8N_WEBHOOK_URL, {
-    method: 'POST',
-    headers: { 'x-webhook-secret': hmac.digest('hex') },
-    body: JSON.stringify({ event: eventType, payload })
-  });
-}
-```
+Server actions live in `lib/actions/` (`auth.ts`, `recurrences.ts`, `revalidate.ts`). Inbound n8n events arrive at `app/api/webhook/n8n/`.
 
 ### 3. Realtime Subscriptions
 
@@ -459,7 +422,7 @@ Next.js Server (App Router)
     ├── Middleware (auth, rate-limit)
     ├── Pages (SSR/ISR)
     ├── Components (React)
-    └── Hooks (useChat, useWebhook)
+    └── Hooks (useChat)
     ↓
 API Routes (Route Handlers)
     ├── Validation (Zod)

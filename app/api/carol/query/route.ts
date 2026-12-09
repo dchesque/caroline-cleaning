@@ -1,41 +1,30 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminClient } from '@/lib/supabase/server'
-import { timingSafeEqual } from 'crypto'
+import type { SupabaseClient } from '@supabase/supabase-js'
 import { logger } from '@/lib/logger'
-import { CarolQuerySchema, parseJson } from '@/lib/validation/schemas'
+import { CarolQuerySchema, hasBearer, parseJson } from '@/lib/validation/schemas'
+import { CarolServices } from '@/lib/services/carol-services'
+import { normalizePhone } from '@/lib/formatters'
+
+/** A phone as `clientes.telefone` holds it (10 digits). One that is not a US number is kept as it came. */
+const storedPhone = (phone: unknown): string => normalizePhone(String(phone)) ?? String(phone)
 
 function escapeLikePattern(value: string): string {
     return value.replace(/[%_\\]/g, '\\$&');
 }
 
-type QueryType =
-    | 'client_info'
-    | 'client_history'
-    | 'available_slots'
-    | 'service_pricing'
-    | 'service_areas'
-    | 'business_info'
-
-interface QueryPayload {
-    type: QueryType
-    params: Record<string, any>
-}
+// What each query reads from `params`. The schema only checks that `params` is an object, so these are the
+// shapes the callers (n8n) send, not something validated here.
+type ClientInfoParams = { phone?: string; email?: string; client_id?: string }
+type ClientHistoryParams = { client_id?: string; phone?: string; limit?: number }
+type AvailableSlotsParams = { date?: string; duration?: number; days_ahead?: number }
+type ServicePricingParams = { service_type?: string }
+type ServiceAreasParams = { zip_code?: string }
 
 export async function POST(request: NextRequest) {
     // Auth: internal-only bearer token
-    const authHeader = request.headers.get('authorization') || ''
-    const internalSecret = process.env.CRON_SECRET
-
-    if (!internalSecret) {
-        logger.error('CRON_SECRET not configured')
-        return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-    }
-
-    const expectedAuth = `Bearer ${internalSecret}`
-    if (
-        authHeader.length !== expectedAuth.length ||
-        !timingSafeEqual(Buffer.from(authHeader), Buffer.from(expectedAuth))
-    ) {
+    if (!process.env.CRON_SECRET) logger.error('CRON_SECRET not configured')
+    if (!hasBearer(request, process.env.CRON_SECRET)) {
         return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
     }
 
@@ -48,27 +37,27 @@ export async function POST(request: NextRequest) {
     try {
         const supabase = createAdminClient()
 
-        let result: any = null
+        let result: unknown = null
 
         switch (type) {
             case 'client_info':
-                result = await queryClientInfo(supabase, params)
+                result = await queryClientInfo(supabase, params as ClientInfoParams)
                 break
 
             case 'client_history':
-                result = await queryClientHistory(supabase, params)
+                result = await queryClientHistory(supabase, params as ClientHistoryParams)
                 break
 
             case 'available_slots':
-                result = await queryAvailableSlots(supabase, params)
+                result = await queryAvailableSlots(supabase, params as AvailableSlotsParams)
                 break
 
             case 'service_pricing':
-                result = await queryServicePricing(supabase, params)
+                result = await queryServicePricing(supabase, params as ServicePricingParams)
                 break
 
             case 'service_areas':
-                result = await queryServiceAreas(supabase, params)
+                result = await queryServiceAreas(supabase, params as ServiceAreasParams)
                 break
 
             case 'business_info':
@@ -92,7 +81,7 @@ export async function POST(request: NextRequest) {
 }
 
 // Buscar informações do cliente
-async function queryClientInfo(supabase: any, params: any) {
+async function queryClientInfo(supabase: SupabaseClient, params: ClientInfoParams) {
     const { phone, email, client_id } = params
 
     let query = supabase.from('clientes').select(`
@@ -107,9 +96,13 @@ async function queryClientInfo(supabase: any, params: any) {
     if (client_id) {
         query = query.eq('id', client_id)
     } else if (phone) {
-        query = query.eq('telefone', phone)
+        // the same phone lookup the chat uses: newest row that is not archived
+        const found = await new CarolServices().findCustomerByPhone(storedPhone(phone))
+        if (!found.client_id) return null
+        query = query.eq('id', found.client_id)
     } else if (email) {
-        query = query.eq('email', email)
+        // lookups skip archived customers; a read by id does not
+        query = query.eq('email', email).is('deleted_at', null)
     } else {
         return null
     }
@@ -121,21 +114,13 @@ async function queryClientInfo(supabase: any, params: any) {
 }
 
 // Buscar histórico do cliente
-async function queryClientHistory(supabase: any, params: any) {
+async function queryClientHistory(supabase: SupabaseClient, params: ClientHistoryParams) {
     const { client_id, phone, limit = 5 } = params
 
     let clientId = client_id
 
-    // Se passou telefone, buscar client_id
-    if (!clientId && phone) {
-        const { data: client } = await supabase
-            .from('clientes')
-            .select('id')
-            .eq('telefone', phone)
-            .single()
-
-        clientId = client?.id
-    }
+    // No client_id: the same phone lookup the chat uses (newest row that is not archived)
+    if (!clientId && phone) clientId = (await new CarolServices().findCustomerByPhone(storedPhone(phone))).client_id
 
     if (!clientId) return { appointments: [], total_spent: 0 }
 
@@ -155,7 +140,7 @@ async function queryClientHistory(supabase: any, params: any) {
         .eq('tipo', 'receita')
         .eq('status', 'pago')
 
-    const totalSpent = financial?.reduce((acc: number, f: any) => acc + f.valor, 0) || 0
+    const totalSpent = financial?.reduce((acc: number, f: { valor: number | null }) => acc + (f.valor ?? 0), 0) || 0
 
     return {
         client_id: clientId,
@@ -167,10 +152,11 @@ async function queryClientHistory(supabase: any, params: any) {
 }
 
 // Buscar slots disponíveis
-async function queryAvailableSlots(supabase: any, params: any) {
+async function queryAvailableSlots(supabase: SupabaseClient, params: AvailableSlotsParams) {
     const { date, duration = 180, days_ahead = 7 } = params
 
-    const slots: any[] = []
+    const slots: { date: string; day_of_week: string; available_times: string[] }[] = []
+    let failedCode: string | undefined
     const startDate = date ? new Date(date) : new Date()
 
     for (let i = 0; i < days_ahead; i++) {
@@ -185,13 +171,16 @@ async function queryAvailableSlots(supabase: any, params: any) {
         // ✅ USAR RPC get_available_slots para precisão total
         const { data, error } = await supabase.rpc('get_available_slots', {
             p_data: dateStr,
-            p_duracao_minutos: duration
+            p_duracao_minutos: duration,
+            p_equipe_id: null
         })
+
+        if (error) failedCode = error.code || 'unknown'
 
         if (!error && data) {
             const availableTimes = data
-                .filter((s: any) => s.disponivel)
-                .map((s: any) => s.slot_inicio.substring(0, 5))
+                .filter((s: { disponivel: boolean }) => s.disponivel)
+                .map((s: { slot_inicio: string }) => s.slot_inicio.substring(0, 5))
 
             if (availableTimes.length > 0) {
                 slots.push({
@@ -203,6 +192,9 @@ async function queryAvailableSlots(supabase: any, params: any) {
         }
     }
 
+    // The answer stays the same; without this line a failed lookup is indistinguishable from "no slots"
+    if (failedCode) logger.error('[Carol Query] get_available_slots failed', { code: failedCode })
+
     return {
         slots,
         duration_requested: duration,
@@ -211,7 +203,7 @@ async function queryAvailableSlots(supabase: any, params: any) {
 }
 
 // Buscar preços dos serviços
-async function queryServicePricing(supabase: any, params: any) {
+async function queryServicePricing(supabase: SupabaseClient, params: ServicePricingParams) {
     const { service_type } = params
 
     // ✅ Corrigido nome da tabela para servicos_tipos
@@ -232,9 +224,9 @@ async function queryServicePricing(supabase: any, params: any) {
 
     // Formatar para a IA
     return {
-        services: data?.map((s: any) => {
+        services: data?.map((s: { nome: string; descricao: string | null; multiplicador_preco: string | number | null; duracao_base_minutos: number | null }) => {
             const baseMin = basePrices?.[0]?.preco_minimo || 120
-            const multiplier = parseFloat(s.multiplicador_preco || 1)
+            const multiplier = parseFloat(String(s.multiplicador_preco || 1))
             return {
                 name: s.nome,
                 description: s.descricao,
@@ -247,7 +239,7 @@ async function queryServicePricing(supabase: any, params: any) {
 }
 
 // Buscar áreas atendidas
-async function queryServiceAreas(supabase: any, params: any) {
+async function queryServiceAreas(supabase: SupabaseClient, params: ServiceAreasParams) {
     const { zip_code } = params
 
     const { data: areas } = await supabase
@@ -270,7 +262,7 @@ async function queryServiceAreas(supabase: any, params: any) {
     }
 
     return {
-        areas: areas?.map((a: any) => ({
+        areas: areas?.map((a: { nome: string; cidade: string | null; estado: string | null; taxa_deslocamento: number | null }) => ({
             name: a.nome,
             city: a.cidade,
             state: a.estado,
@@ -285,23 +277,23 @@ async function queryServiceAreas(supabase: any, params: any) {
 }
 
 // Buscar informações do negócio
-async function queryBusinessInfo(supabase: any) {
+async function queryBusinessInfo(supabase: SupabaseClient) {
     // ✅ Corrigido para buscar da estrutura chave/valor
-    const keys = ['business_name', 'business_phone', 'business_email', 'horario_inicio', 'horario_fim']
+    const keys = ['empresa_nome', 'empresa_telefone', 'empresa_email', 'horario_inicio', 'horario_fim']
     const { data } = await supabase
         .from('configuracoes')
         .select('chave, valor')
         .in('chave', keys)
 
-    const settings: Record<string, any> = {}
-    data?.forEach((item: any) => {
+    const settings: Record<string, unknown> = {}
+    data?.forEach((item: { chave: string; valor: unknown }) => {
         settings[item.chave] = item.valor
     })
 
     return {
-        name: settings.business_name || 'Chesque Premium Cleaning',
-        phone: settings.business_phone || '(551) 389-7394',
-        email: settings.business_email || 'hello@chesquecleaning.com',
+        name: settings.empresa_nome || '',
+        phone: settings.empresa_telefone || '',
+        email: settings.empresa_email || '',
         hours: {
             start: settings.horario_inicio || '08:00',
             end: settings.horario_fim || '18:00',

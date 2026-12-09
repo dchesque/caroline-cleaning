@@ -7,6 +7,8 @@ import { env } from '@/lib/env'
 import { createAdminClient } from '@/lib/supabase/server'
 import { notifyAdmins } from '@/lib/services/evolutionService'
 import { logger } from '@/lib/logger'
+import { normalizePhone } from '@/lib/formatters'
+import { extractPhoneFromText } from '@/lib/ai/state-machine/validators'
 import type { LeadContext } from '@/types/lead-chat'
 import { defaultLeadContext } from '@/types/lead-chat'
 import type { LLMCallRecord } from '@/lib/ai/llm'
@@ -14,6 +16,7 @@ import type { ToolCallRecord } from '@/lib/services/chat-logger'
 import { fireServerConversion, type ServerConversionResult } from '@/lib/tracking/server'
 import type { BrowserContext } from '@/lib/tracking/browser-context'
 import { getServiceAreaCities, formatCoverageForPrompt, type CoverageCities } from '@/lib/ai/coverage'
+import { checkRateLimit, isRateLimited, type RateLimitConfig } from '@/lib/rate-limit'
 
 export type { LeadContext }
 export { defaultLeadContext }
@@ -60,7 +63,8 @@ const SAVE_LEAD_TOOL = {
 
 // ─── ZIP coverage check ───────────────────────────────────────────────────────
 
-async function isZipCovered(zip: string): Promise<boolean> {
+/** true: covered. false: not covered. null: the check itself failed, which says nothing about the ZIP. */
+async function isZipCovered(zip: string): Promise<boolean | null> {
   logger.info('[lead-chat] isZipCovered checking', { zip })
 
   try {
@@ -87,18 +91,20 @@ async function isZipCovered(zip: string): Promise<boolean> {
       const { data: rpcData, error: rpcError } = await supabase
         .rpc('check_zip_code_coverage', { p_zip_code: zip })
 
-      if (!rpcError && rpcData && rpcData.length > 0) {
-        logger.info('[lead-chat] isZipCovered RPC fallback success', { zip, found: rpcData.length })
-        return true
+      // The function always answers one row; `atendido` is false when no active area has the ZIP.
+      if (!rpcError && Array.isArray(rpcData)) {
+        const covered = rpcData[0]?.atendido === true
+        logger.info('[lead-chat] isZipCovered RPC fallback success', { zip, covered })
+        return covered
       }
 
-      // If both fail, fail CLOSED (safer for lead capture - better to ask for another ZIP than to lose a lead)
-      logger.error('[lead-chat] isZipCovered RPC fallback also failed, ZIP will be REJECTED', {
+      // Both failed: no answer. The caller asks to try again; nobody is told "not in our area".
+      logger.error('[lead-chat] isZipCovered RPC fallback also failed, ZIP not checked', {
         rpcError: rpcError?.message,
         rpcCode: rpcError?.code,
         zip,
       })
-      return false
+      return null
     }
 
     const covered = !!(data && data.length > 0)
@@ -115,11 +121,11 @@ async function isZipCovered(zip: string): Promise<boolean> {
 
     return covered
   } catch (err) {
-    logger.error('[lead-chat] isZipCovered exception, ZIP will be REJECTED', {
+    logger.error('[lead-chat] isZipCovered exception, ZIP not checked', {
       error: String(err),
       zip,
     })
-    return false // Fail closed on exception too
+    return null
   }
 }
 
@@ -207,8 +213,8 @@ After 3 off-topic messages in a row, the system will switch you into a "have som
 ${collected.length > 0 ? `Already collected — ${collected.join(', ')}.` : 'No data collected yet.'}
 ${nextField ? `Next field to collect: ${nextField.label}.` : 'All fields collected. Confirm naturally with the customer, then call save_lead.'}
 ${stuckField ? `\n## Heads up\nYou've already asked for ${stuckField} more than once. Apologize briefly and rephrase very simply (e.g., "Sorry, I'm having trouble — could you just type your ${stuckField}?").` : ''}
-${giveUpField ? `\n## Fallback\nYou've asked for ${giveUpField} 5 times without success. Stop trying. Say warmly: "Let me have someone from our team give you a call instead. What's the best phone number to reach you?" If we already have a phone (${context.phone ?? 'not yet collected'}), say goodbye and let them know the team will call soon. The system will save what we have.` : ''}
-${context.offTopicCount >= 3 ? `\n## Off-topic fallback\nThe customer has been off-topic for 3 messages. Stop trying to redirect to fields. Say warmly: "I see you have other questions — let me have someone from our team give you a call to chat directly. What's the best phone number to reach you?" Once you have a phone, save what we have and say goodbye.` : ''}`
+${giveUpField ? `\n## Fallback\nYou've asked for ${giveUpField} 5 times without success. Stop trying. Say warmly: "Let me have someone from our team give you a call instead. What's the best phone number to reach you?" If we already have a phone (${context.phone ?? 'not yet collected'}), only say a short goodbye and let them know the team will call soon. The system saves what we have by itself (this replaces the rule about calling save_lead before a goodbye): do NOT call save_lead on this turn.` : ''}
+${context.offTopicCount >= 3 ? `\n## Off-topic fallback\nThe customer has been off-topic for 3 messages. Stop trying to redirect to fields. Say warmly: "I see you have other questions — let me have someone from our team give you a call to chat directly. What's the best phone number to reach you?" If we already have a phone (${context.phone ?? 'not yet collected'}), only say a short goodbye and let them know the team will call soon. The system saves what we have by itself (this replaces the rule about calling save_lead before a goodbye): do NOT call save_lead on this turn.` : ''}`
 }
 
 // ─── Post-save system prompt ──────────────────────────────────────────────────
@@ -222,80 +228,129 @@ If they say goodbye or thanks, say goodbye warmly by first name (${firstName}) a
 Do NOT ask for any information. Do NOT mention tools or saving. No em-dashes. 1-2 emojis max.`
 }
 
+// ─── Name extraction ─────────────────────────────────────────────────────────
+
+const NOT_NAME_WORDS = new Set([
+  'need', 'want', 'do', 'does', 'can', 'could', 'how', 'what', 'when', 'where', 'why', 'is', 'are',
+  'you', 'your', 'clean', 'cleaning', 'deep', 'house', 'home', 'price', 'cost', 'much', 'quote',
+  'good', 'morning', 'afternoon', 'evening', 'areas', 'serve', 'service', 'windows', 'help', 'book',
+  'schedule', 'please', 'thanks', 'thank', 'yes', 'no', 'ok', 'okay', 'hi', 'hello', 'hey', 'sure',
+  'yep', 'nope', 'bye',
+  // openers and PT/ES greetings (closed list)
+  // 'dia'/'dias'/'tarde'/'noite' stay out: Dias and Dia are real names; bom/boa/buenos/buenas already block the greetings
+  'hola', 'oi', 'olá', 'ola', 'bom', 'boa', 'buenos', 'buenas',
+  'pricing', 'estimate', 'browsing', 'interested',
+])
+const NAME_WORD = /^\p{L}[\p{L}'’-]*$/u
+// strong: "my name is X"; weak: the others (apostrophe may be straight or curly)
+const STRONG_NAME = /(?<![\w'’])my name is\s+([^.,!?;:]*)/i
+const WEAK_NAME = /(?<![\w'’])(?:i['’]?m|i am|this is|it['’]?s)\s+([^.,!?;:]*)/i
+
+function validNameWords(candidate: string, maxWords: number): string[] | null {
+  const words = candidate.trim().split(/\s+/).filter(Boolean)
+  if (words.length < 1 || words.length > maxWords) return null
+  if (!words.every((w) => NAME_WORD.test(w) && !NOT_NAME_WORDS.has(w.toLowerCase()))) return null
+  return words
+}
+
+function extractName(userTexts: string[], existing: LeadContext): string | null {
+  // newest first; index 0 is the current message
+  const texts = [...userTexts].reverse()
+  for (let i = 0; i < texts.length; i++) {
+    const text = texts[i].trim()
+    const isCurrent = i === 0
+    // leading run of name characters only (drops emoji, digits, etc. after the name)
+    const clause = (m: RegExpMatchArray) =>
+      m[1].split(/\s+(?:and|but)\s+/i)[0].match(/^\p{L}[\p{L}'’ -]*/u)?.[0].trim() ?? ''
+
+    const strong = text.match(STRONG_NAME)
+    if (strong) {
+      const words = validNameWords(clause(strong), 4)
+      if (words) return words.join(' ')
+      continue
+    }
+    const weak = text.match(WEAK_NAME)
+    if (weak) {
+      const words = validNameWords(clause(weak), 3)
+      const capitalised = words?.every((w) => w[0] !== w[0].toLowerCase())
+      if (words && (capitalised || (isCurrent && nextFieldKey(existing) === 'name'))) return words.join(' ')
+      continue
+    }
+    if (isCurrent && nextFieldKey(existing) === 'name' && !text.endsWith('?')) {
+      const words = validNameWords(text.replace(/[.!,;:]+$/, ''), 3)
+      if (words) return words.join(' ')
+    }
+  }
+  return null
+}
+
 // ─── Partial context extraction from conversation history ─────────────────────
 
 async function extractPartialContext(
   history: Array<{ role: 'user' | 'assistant'; content: string }>,
   currentMessage: string,
   existing: LeadContext,
-): Promise<{ updates: Partial<LeadContext>; zipRejected: boolean }> {
+): Promise<{ updates: Partial<LeadContext>; zipRejected: boolean; zipCheckFailed: boolean }> {
   const updates: Partial<LeadContext> = {}
   let zipRejected = false
+  let zipCheckFailed = false
   const userTexts = [
     ...history.filter((m) => m.role === 'user').map((m) => m.content),
     currentMessage,
   ]
 
   logger.info('[lead-chat] extractPartialContext starting', {
-    existingPhone: existing.phone,
-    existingName: existing.name,
-    existingZip: existing.zip,
+    hasTel: !!existing.phone,
+    hasName: !!existing.name,
+    hasZip: !!existing.zip,
     zipConfirmed: existing.zipConfirmed,
-    messageCount: userTexts.length,
-    currentMessage: currentMessage.substring(0, 50)
+    userTextCount: userTexts.length,
+    textLength: currentMessage.length,
   })
 
-  // Phone extraction — accept 9-11 digits (supports Brazil 9-digit + 2 DD, or US 10-digit)
+  // Phone: newest message first. A valid phone in the CURRENT message also corrects a
+  // different one already collected, until the lead is saved.
+  // whole-text fallback only for phone-only messages (an address must not become a phone)
+  const phoneOf = (t: string) =>
+    normalizePhone(extractPhoneFromText(t) ?? (/^[\d\s()+.-]+$/.test(t.trim()) ? t : ''))
   if (!existing.phone) {
-    for (const text of userTexts) {
-      const digits = text.replace(/\D/g, '')
-      // Accept 9-11 digits: 9 (BR mobile), 10 (US), 11 (BR with DD)
-      if (digits.length >= 9 && digits.length <= 11) {
-        updates.phone = digits
-        logger.info('[lead-chat] extracted phone', { phone: digits, source: text.substring(0, 30) })
+    for (const text of [...userTexts].reverse()) {
+      const phone = phoneOf(text)
+      if (phone) {
+        updates.phone = phone
         break
       }
     }
+  } else if (!existing.leadSaved) {
+    const phone = phoneOf(currentMessage)
+    if (phone && phone !== existing.phone) updates.phone = phone
   }
 
-  // ZIP — only extract if not already confirmed; validate coverage inline.
+  // ZIP: only the newest message that is exactly 5 digits is evaluated (a correction
+  // replaces an earlier rejected one); older ones are not looked at again.
   if (!existing.zipConfirmed) {
-    for (const text of userTexts) {
-      const trimmed = text.trim()
-      if (/^\d{5}$/.test(trimmed)) {
-        const covered = await isZipCovered(trimmed)
-        if (covered) {
-          updates.zip = trimmed
-          updates.zipConfirmed = true
-        } else {
-          zipRejected = true
-        }
-        break
+    const zipTexts = [...userTexts].reverse().map((t) => t.trim())
+    const idx = zipTexts.findIndex((t) => /^\d{5}$/.test(t))
+    if (idx >= 0) {
+      const covered = await isZipCovered(zipTexts[idx])
+      if (covered) {
+        updates.zip = zipTexts[idx]
+        updates.zipConfirmed = true
+      } else if (idx === 0) {
+        // only the current message rejects; an older rejected ZIP must not count again.
+        // A check that failed is not a rejection.
+        if (covered === null) zipCheckFailed = true
+        else zipRejected = true
       }
     }
   }
 
   if (!existing.name) {
-    // Filler words that, on their own, are not names (full-string match).
-    const SKIP = new Set(['yes', 'no', 'ok', 'hey', 'hi', 'hello', 'bye', 'thanks', 'thank', 'sure', 'yep', 'nope'])
-    // Common sentence-starters — if the FIRST word is one of these, treat
-    // the whole thing as a sentence, not a name (e.g., "my name is John").
-    const FIRST_WORD_SKIP = new Set(['my', 'i', "i'm", 'im', 'the', 'a', 'an', 'please', 'this', 'it', 'its', "it's"])
-    // Accept up to 5 words, with letters / hyphens / apostrophes / accents.
-    const NAME_RE = /^[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ.'-]{1,29}(\s+[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ.'-]{0,29}){0,4}$/
-    for (const text of userTexts) {
-      const trimmed = text.trim()
-      const lower = trimmed.toLowerCase()
-      if (!NAME_RE.test(trimmed)) continue
-      if (SKIP.has(lower)) continue
-      const firstWord = lower.split(/\s+/)[0]
-      if (FIRST_WORD_SKIP.has(firstWord)) continue
-      updates.name = trimmed
-      break
-    }
+    const name = extractName(userTexts, existing)
+    if (name) updates.name = name
   }
 
-  return { updates, zipRejected }
+  return { updates, zipRejected, zipCheckFailed }
 }
 
 // ─── Input sanitization ───────────────────────────────────────────────────────
@@ -371,10 +426,12 @@ const GOODBYE_KEYWORDS = [
   'reach out soon',
 ] as const
 
-function looksLikeFalsePromise(content: string, ctx: LeadContext): boolean {
+// addressTyped: the address only enters the context inside save_lead, so before the save the
+// only sign of it is a street address in what the visitor typed.
+function looksLikeFalsePromise(content: string, ctx: LeadContext, addressTyped = false): boolean {
   if (ctx.leadSaved) return false
   const allFieldsPresent =
-    !!ctx.name && !!ctx.phone && !!ctx.zipConfirmed && !!ctx.address
+    !!ctx.name && !!ctx.phone && !!ctx.zipConfirmed && (!!ctx.address || addressTyped)
   if (!allFieldsPresent) return false
   const lower = content.toLowerCase()
   return GOODBYE_KEYWORDS.some((kw) => lower.includes(kw))
@@ -384,23 +441,27 @@ function reconcileToolArgs(
   args: { name: string; phone: string; zip: string; address: string },
   extracted: Partial<LeadContext>,
   ctx: LeadContext,
+  userTexts: string[] = [],
 ): { name: string; phone: string; zip: string; address: string } {
-  const reconciled = { ...args }
+  // LeadContextSchema caps text at 200: a longer value would make every later request a 400.
+  const reconciled = { ...args, name: args.name?.slice(0, 200), address: args.address?.slice(0, 200) }
 
   const ctxName = ctx.name ?? extracted.name
-  if (ctxName && args.name && ctxName.toLowerCase() !== args.name.toLowerCase()) {
-    logger.warn('[lead-chat] tool name diverges from context', { tool: args.name, ctx: ctxName })
-    reconciled.name = ctxName
+  if (ctxName && args.name && ctxName !== args.name) {
+    logger.warn('[lead-chat] tool name diverges from context')
+    // The context name can be a first message that was not a name ("Pricing"): the model's name
+    // wins when the visitor typed it and it is not just a part or a recasing of the context name.
+    const modelName = args.name.toLowerCase()
+    const typed = userTexts.some((t) => t.toLowerCase().includes(modelName))
+    if (!typed || ctxName.toLowerCase().includes(modelName)) reconciled.name = ctxName
   }
 
-  const ctxPhone = ctx.phone ?? extracted.phone
-  if (ctxPhone) {
-    const argDigits = (args.phone ?? '').replace(/\D/g, '')
-    if (argDigits !== ctxPhone) {
-      logger.warn('[lead-chat] tool phone diverges from context', { tool: argDigits, ctx: ctxPhone })
-      reconciled.phone = ctxPhone
-    }
+  // Context phone wins only if it is valid; otherwise use the model's phone if valid.
+  const phone = normalizePhone(ctx.phone ?? extracted.phone ?? '') ?? normalizePhone(args.phone ?? '')
+  if (phone !== normalizePhone(args.phone ?? '')) {
+    logger.warn('[lead-chat] tool phone diverges from context')
   }
+  reconciled.phone = phone ?? ''
 
   const ctxZip = ctx.zip ?? extracted.zip
   if (ctxZip && args.zip && args.zip !== ctxZip) {
@@ -436,7 +497,7 @@ function incrementAttempts(
   if (!stillMissing) return after.attempts
   return {
     ...before.attempts,
-    [askedField]: before.attempts[askedField] + 1,
+    [askedField]: Math.min(before.attempts[askedField] + 1, 100), // LeadContextSchema caps it at 100
   }
 }
 
@@ -456,7 +517,62 @@ const TECHNICAL_ERROR_MESSAGES = [
   "Something glitched on my side — give me a moment and try again, please. 🙏",
 ] as const
 
+// Said once, when the hourly row ceiling is reached: it must not claim a save nor ask for the data again.
+const LIMIT_REACHED_MESSAGE =
+  "I'm sorry, I'm not able to take your details in this chat right now. Please use the contact form on our website, or come back in about an hour. 🙏"
+
 // ─── Lead persistence ─────────────────────────────────────────────────────────
+
+// The context comes from the browser, so a single POST can add a lead row and message the owners.
+// Two ceilings per hour and IP: 3 WhatsApp alerts (like RATE_LIMITS.booking) and 20 new rows. Between
+// the two a lead is still saved and shows in the leads list, only without an alert of its own: a real
+// visitor behind a shared IP is not lost. Completing the row this conversation already created is
+// not counted, and neither is a write that failed.
+const LEAD_ALERT_LIMIT: RateLimitConfig = { prefix: 'lead-write', limit: 3, windowMs: 60 * 60_000 }
+const LEAD_ROW_LIMIT: RateLimitConfig = { prefix: 'lead-row', limit: 20, windowMs: 60 * 60_000 }
+
+// shortcut: with no client IP (deploy without TRUST_PROXY=1) every visitor shares these two buckets, 10x the per-IP ones; set TRUST_PROXY=1 to get the per-IP limits.
+const LEAD_ALERT_LIMIT_NO_IP: RateLimitConfig = { prefix: 'lead-write-all', limit: 30, windowMs: 60 * 60_000 }
+const LEAD_ROW_LIMIT_NO_IP: RateLimitConfig = { prefix: 'lead-row-all', limit: 200, windowMs: 60 * 60_000 }
+
+/** Where a lead is counted: under the visitor's IP, or in the shared bucket when the IP is not known. */
+const leadBucket = (kind: 'alert' | 'row', ip?: string): [string, RateLimitConfig] => {
+  const known = !!ip && ip !== 'unknown'
+  if (kind === 'alert') return known ? [ip, LEAD_ALERT_LIMIT] : ['unknown', LEAD_ALERT_LIMIT_NO_IP]
+  return known ? [ip, LEAD_ROW_LIMIT] : ['unknown', LEAD_ROW_LIMIT_NO_IP]
+}
+
+/** What a save answers when the row ceiling is reached: nothing was written. */
+const LIMITED = 'limited' as const
+
+/** Looks at the row ceiling and counts nothing: a write that fails must not use it up (see countLeadRow). */
+function leadRowAllowed(ip?: string): boolean {
+  if (!isRateLimited(...leadBucket('row', ip))) return true
+  logger.warn('[lead-chat] lead row limit reached, nothing saved', { knownIp: !!ip && ip !== 'unknown' })
+  return false
+}
+
+/** Called once a new lead row is really on file. */
+function countLeadRow(ip?: string): void {
+  checkRateLimit(...leadBucket('row', ip))
+}
+
+/**
+ * Tells the admins about a lead that is on file, up to the alert ceiling. The last alert of the hour
+ * says so, because the leads that follow from the same network are only in the leads list.
+ */
+function alertAdmins(ip: string | undefined, lead: { name: string | null; phone: string | null; source: string }): void {
+  const bucket = leadBucket('alert', ip)
+  if (!checkRateLimit(...bucket)) {
+    logger.warn('[lead-chat] alert limit reached, lead on file without an alert')
+    return
+  }
+  const last = isRateLimited(...bucket)
+  void notifyAdmins('newLead', {
+    ...lead,
+    source: last ? `${lead.source} · alerts paused for 1h for this network: see the leads list` : lead.source,
+  })
+}
 
 interface SaveLeadResult {
   id: string
@@ -464,14 +580,40 @@ interface SaveLeadResult {
   conversion?: ServerConversionResult
 }
 
-async function saveLead(context: LeadContext, sessionId: string, browserContext?: BrowserContext): Promise<SaveLeadResult | null> {
+// Lead statuses the team has already dealt with.
+const HANDLED_LEAD_STATUSES = ['contatado', 'retorno_futuro', 'descartado']
+
+/**
+ * Someone already on file wrote again. The admins are told (an active client too: they also read
+ * "our team will be in touch"), and a lead the team had already handled goes back among the new
+ * ones, because the alert alone can fail in silence. Clients and former clients keep their status.
+ */
+async function announceReturning(
+  supabase: ReturnType<typeof createAdminClient>,
+  row: { id: string; status: string | null },
+  name: string | null,
+  phone: string,
+  clientIp?: string,
+): Promise<void> {
+  if (HANDLED_LEAD_STATUSES.includes(row.status ?? '')) {
+    const { error } = await supabase.from('clientes').update({ status: 'lead' }).eq('id', row.id)
+    if (error) logger.error('[lead-chat] returning lead not reopened', { error: error.message })
+  }
+  alertAdmins(clientIp, {
+    name,
+    phone,
+    source: row.status === 'ativo' ? 'Chat (active client)' : 'Chat (returning lead)',
+  })
+}
+
+async function saveLead(context: LeadContext, sessionId: string, browserContext?: BrowserContext): Promise<SaveLeadResult | typeof LIMITED | null> {
   try {
     const supabase = createAdminClient()
-    const phone = (context.phone ?? '').replace(/\D/g, '')
+    const phone = normalizePhone(context.phone ?? '')
 
-    // Server-side format validation before touching the database
-    if (phone.length < 10 || phone.length > 11) {
-      logger.warn('[lead-chat] invalid phone length, aborting save', { phone })
+    // Server-side validation before touching the database: the context comes from the browser.
+    if (!phone) {
+      logger.warn('[lead-chat] phone does not normalise, aborting save')
       return null
     }
     if (!context.zip || !/^\d{5}$/.test(context.zip)) {
@@ -479,20 +621,37 @@ async function saveLead(context: LeadContext, sessionId: string, browserContext?
       return null
     }
     if (!context.name || context.name.trim().length < 2) {
-      logger.warn('[lead-chat] invalid name, aborting save', { name: context.name })
+      logger.warn('[lead-chat] invalid name, aborting save', { hasName: !!context.name })
       return null
     }
     if (!context.address || context.address.trim().length < 5) {
-      logger.warn('[lead-chat] invalid address, aborting save', { address: context.address })
+      logger.warn('[lead-chat] invalid address, aborting save', { hasStreet: !!context.address })
+      return null
+    }
+    // zipConfirmed is a browser-supplied flag: ask the service area again.
+    if (!(await isZipCovered(context.zip))) {
+      logger.warn('[lead-chat] zip not covered at save time, aborting save')
       return null
     }
 
     // Duplicate check by phone — and upgrade prior 'lead_incomplete' rows.
-    const { data: existing } = await supabase
+    // Oldest row wins when several share the phone; a failed lookup must not look like "no such lead".
+    const { data: existing, error: lookupError } = await supabase
       .from('clientes')
-      .select('id, status')
+      .select('id, status, endereco_completo')
       .eq('telefone', phone)
+      .is('deleted_at', null) // an archived customer is not "on file": they come back as a new lead
+      .order('created_at', { ascending: true })
+      .limit(1)
       .maybeSingle()
+    if (lookupError) {
+      logger.error('[lead-chat] phone lookup failed, aborting save', { error: lookupError.message })
+      return null
+    }
+
+    // This conversation already put the row on file and told the admins (saveIncompleteLead):
+    // no second alert, and completing it is not a new lead write.
+    const announced = !!existing && context.leadId === (existing as { id: string }).id
 
     if (existing) {
       const existingId = (existing as { id: string; status: string | null }).id
@@ -509,29 +668,23 @@ async function saveLead(context: LeadContext, sessionId: string, browserContext?
           .eq('id', existingId)
         if (updateError) {
           logger.error('[lead-chat] failed to upgrade lead_incomplete', { error: updateError.message })
-          return { id: existingId, isNew: false }
+          return null
         }
         logger.info('[lead-chat] upgraded lead_incomplete → lead', { id: existingId })
 
-        // Notify admins via Evolution API — the upgrade IS when the lead
-        // becomes actionable (full name + address arrived). Same payload as
-        // the insert path so admin operators see a consistent message.
-        void notifyAdmins('newLead', {
-          name: context.name,
-          phone: context.phone,
-          source: 'Lead Chat',
-        })
+        // An incomplete row from an earlier visit becomes actionable now: same alert as the insert path.
+        if (!announced) {
+          alertAdmins(browserContext?.clientIp, { name: context.name, phone: context.phone, source: 'Lead Chat' })
+        }
 
         // The transition lead_incomplete → lead IS the conversion moment;
         // fire Lead CAPI here so it isn't lost (insert path below also fires).
-        // Note: isNew stays false — the row already existed, so downstream
-        // copy ("Welcome back") sees this as a returning user. Only the
-        // conversion + admin notification side-effects fire on this branch.
+        // isNew: the row of this conversation reads "all saved"; one from an earlier visit reads "welcome back".
         const conversion = fireServerConversion({
           eventName: 'Lead',
           userData: {
             phone: context.phone ?? undefined,
-            first_name: context.name ?? undefined,
+            first_name: context.name.trim().split(/\s+/)[0], // Meta matches the first name alone
             zip_code: context.zip ?? undefined,
             country: 'us',
           },
@@ -541,11 +694,30 @@ async function saveLead(context: LeadContext, sessionId: string, browserContext?
           },
           browserContext,
         })
-        return { id: existingId, isNew: false, conversion }
+        return { id: existingId, isNew: announced, conversion }
       }
-      logger.info('[lead-chat] duplicate lead by phone', { phone })
+      // Someone the team already knows came back (lead, client or former client).
+      // A lead on file with no address (it had left only the phone) gets what it gives now, or the
+      // card it reopens shows nothing new. A row with an address, a client and a former client stay as they are.
+      const onFileAddress = (existing as { endereco_completo?: string | null }).endereco_completo
+      if (['lead', ...HANDLED_LEAD_STATUSES].includes(existingStatus ?? '') && !onFileAddress?.trim()) {
+        const { error: fillError } = await supabase
+          .from('clientes')
+          .update({ nome: context.name, zip_code: context.zip, endereco_completo: context.address.trim() })
+          .eq('id', existingId)
+        if (fillError) {
+          logger.error('[lead-chat] returning lead not completed', { error: fillError.message })
+          return null
+        }
+      }
+      if (!announced) {
+        await announceReturning(supabase, { id: existingId, status: existingStatus }, context.name, phone, browserContext?.clientIp)
+      }
+      logger.info('[lead-chat] phone already on file', { id: existingId, status: existingStatus })
       return { id: existingId, isNew: false }
     }
+
+    if (!leadRowAllowed(browserContext?.clientIp)) return LIMITED
 
     const { data, error } = await supabase
       .from('clientes')
@@ -566,20 +738,15 @@ async function saveLead(context: LeadContext, sessionId: string, browserContext?
     }
 
     const leadId = (data as { id: string }).id
-
-    // Fire-and-forget admin notification via Evolution API
-    void notifyAdmins('newLead', {
-      name: context.name,
-      phone: context.phone,
-      source: 'Lead Chat',
-    })
+    countLeadRow(browserContext?.clientIp)
+    alertAdmins(browserContext?.clientIp, { name: context.name, phone: context.phone, source: 'Lead Chat' })
 
     // Fire Lead conversion (Meta CAPI + return eventId for client-side dedup)
     const conversion = fireServerConversion({
       eventName: 'Lead',
       userData: {
         phone: context.phone ?? undefined,
-        first_name: context.name ?? undefined,
+        first_name: context.name.trim().split(/\s+/)[0], // Meta matches the first name alone
         zip_code: context.zip ?? undefined,
         country: 'us',
       },
@@ -598,30 +765,78 @@ async function saveLead(context: LeadContext, sessionId: string, browserContext?
   }
 }
 
+/**
+ * Puts the phone on file as an incomplete lead and tells the admins. `prior` is the row this
+ * conversation already has, with the phone it was saved under, when the visitor corrects the phone.
+ * Answers LIMITED when the row ceiling is reached (nothing written), null when the write failed.
+ */
 async function saveIncompleteLead(
   context: LeadContext,
-): Promise<{ id: string } | null> {
-  if (!context.name || !context.phone) return null
+  clientIp?: string,
+  prior?: { id: string; phone: string },
+): Promise<{ id: string } | typeof LIMITED | null> {
+  if (!context.phone) return null
   try {
     const supabase = createAdminClient()
-    const phone = context.phone.replace(/\D/g, '')
+    const phone = normalizePhone(context.phone)
+    if (!phone) {
+      logger.warn('[lead-chat] phone does not normalise, incomplete lead not saved')
+      return null
+    }
+    // The ZIP comes from the browser too: an uncovered one (or a failed check) is dropped, the lead is kept.
+    const zip = context.zip && (await isZipCovered(context.zip)) ? context.zip : null
 
-    const { data: existing } = await supabase
+    const { data: existing, error: lookupError } = await supabase
       .from('clientes')
-      .select('id')
+      .select('id, status')
       .eq('telefone', phone)
+      .is('deleted_at', null) // an archived customer is not "on file": they come back as a new lead
+      .order('created_at', { ascending: true })
+      .limit(1)
       .maybeSingle()
+    if (lookupError) {
+      logger.error('[lead-chat] phone lookup failed, incomplete lead not saved', { error: lookupError.message })
+      return null
+    }
+
+    // A corrected phone: one lead per conversation, the admins told once. The row this conversation
+    // created moves to the new phone; nothing is inserted, nobody is alerted, the limit is not touched.
+    // The id comes from the browser: old phone, status and origem keep it off any other row.
+    if (!existing && prior) {
+      const { data: moved, error: moveError } = await supabase
+        .from('clientes')
+        .update({
+          telefone: phone,
+          nome: context.name ?? 'Chat visitor',
+          zip_code: zip,
+          endereco_completo: context.address,
+        })
+        .eq('id', prior.id)
+        .eq('telefone', prior.phone)
+        .eq('status', 'lead_incomplete')
+        .eq('origem', 'lead_chat')
+        .select('id')
+      if (moveError) {
+        logger.error('[lead-chat] corrected phone not saved', { error: moveError.message })
+        return null
+      }
+      if (moved?.length) return { id: prior.id }
+      // no such incomplete chat lead (the first phone was already on file): the new phone is saved below
+    }
 
     if (existing) {
+      await announceReturning(supabase, existing as { id: string; status: string | null }, context.name, phone, clientIp)
       return { id: existing.id as string }
     }
+
+    if (!leadRowAllowed(clientIp)) return LIMITED
 
     const { data, error } = await supabase
       .from('clientes')
       .insert({
-        nome: context.name,
+        nome: context.name ?? 'Chat visitor', // clientes.nome is NOT NULL
         telefone: phone,
-        zip_code: context.zip,
+        zip_code: zip,
         endereco_completo: context.address,
         status: 'lead_incomplete',
         origem: 'lead_chat',
@@ -634,11 +849,8 @@ async function saveIncompleteLead(
       return null
     }
 
-    void notifyAdmins('newLead', {
-      name: context.name,
-      phone: context.phone,
-      source: 'Lead Chat (incomplete)',
-    })
+    countLeadRow(clientIp)
+    alertAdmins(clientIp, { name: context.name, phone: context.phone, source: 'Lead Chat (incomplete)' })
 
     return { id: (data as { id: string }).id }
   } catch (err) {
@@ -647,7 +859,47 @@ async function saveIncompleteLead(
   }
 }
 
+/**
+ * A ZIP confirmed after the phone went on file is added to that row, so a visitor who leaves before
+ * the address still shows as inside the area. The id comes from the browser: phone, status and
+ * origem keep it off any other row.
+ */
+async function saveConfirmedZip(leadId: string, phone: string | null, zip: string): Promise<void> {
+  try {
+    const { error } = await createAdminClient()
+      .from('clientes')
+      .update({ zip_code: zip })
+      .eq('id', leadId)
+      .eq('telefone', normalizePhone(phone ?? '') ?? '')
+      .eq('status', 'lead_incomplete')
+      .eq('origem', 'lead_chat')
+    if (error) logger.error('[lead-chat] confirmed zip not saved', { error: error.message })
+  } catch (err) {
+    logger.error('[lead-chat] confirmed zip not saved', { error: String(err) })
+  }
+}
+
 // ─── Main entry point ─────────────────────────────────────────────────────────
+
+const CLOSING_SIGNALS = [
+  'no', 'nope', 'nah', 'nothing', 'none',
+  'no more', "that's all", 'that is all', 'thats all',
+  'nothing else', 'all good', 'all set', 'done',
+  'nao', 'não', // PT
+  'bye', 'goodbye', 'see you', 'have a great', // EN closing signals
+]
+
+/** True when the visitor is really ending the chat (not just a word that ends with "no"). */
+function isClosingSignalText(text: string): boolean {
+  const lower = text.toLowerCase().trim().replace(/’/g, "'").replace(/[\s.!?,;:]+$/, '')
+  return (
+    CLOSING_SIGNALS.some(signal => {
+      // these words often begin an ordinary sentence ("nothing like…", "done by noon"): no space-continuation
+      const seps = ['nothing', 'none', 'done'].includes(signal) ? [',', '.'] : [' ', ',', '.']
+      return lower === signal || seps.some(sep => lower.startsWith(signal + sep))
+    }) || /\b(bye|goodbye)\b/.test(lower)
+  )
+}
 
 export async function processLeadMessage(req: LeadChatRequest): Promise<LeadChatResponse> {
   const timestamp = new Date().toISOString()
@@ -657,14 +909,13 @@ export async function processLeadMessage(req: LeadChatRequest): Promise<LeadChat
   // Debug: Log incoming context to track persistence issues
   logger.info('[lead-chat] processLeadMessage START', {
     sessionId: req.sessionId,
-    messageLength: req.message.length,
-    messagePreview: req.message.substring(0, 60),
+    textLength: req.message.length,
     incomingContext: {
-      name: req.context.name,
-      phone: req.context.phone,
-      zip: req.context.zip,
+      hasName: !!req.context.name,
+      hasTel: !!req.context.phone,
+      hasZip: !!req.context.zip,
       zipConfirmed: req.context.zipConfirmed,
-      address: req.context.address,
+      hasStreet: !!req.context.address,
       leadSaved: req.context.leadSaved,
       zipRejectedCount: req.context.zipRejectedCount,
       offTopicCount: req.context.offTopicCount,
@@ -677,31 +928,13 @@ export async function processLeadMessage(req: LeadChatRequest): Promise<LeadChat
   // Lead already saved — handle closing conversation
   if (req.context.leadSaved) {
     const sanitized = sanitizeInput(req.message)
-    const firstName = (req.context.name ?? '').split(' ')[0] ?? 'there'
+    const firstName = (req.context.name ?? '').split(' ')[0] || 'there'
 
-    // Check if user is saying "no" or similar (they don't have more questions)
-    const closingSignals = [
-      'no', 'nope', 'nah', 'nothing', 'none',
-      'no more', 'that\'s all', 'that is all', 'thats all',
-      'nothing else', 'all good', 'all set', 'done',
-      'nao', 'não', // PT
-      'bye', 'goodbye', 'see you', 'have a great', // EN closing signals
-    ]
-    const isClosingSignal = closingSignals.some(signal => {
-      const lower = sanitized.toLowerCase().trim()
-      return (
-        lower === signal ||
-        lower.startsWith(signal + ' ') ||
-        lower.startsWith(signal + ',') ||
-        lower.startsWith(signal + '.') ||
-        lower.endsWith(signal) // Match "no", "bye" at end of string
-      )
-    })
+    const isClosingSignal = isClosingSignalText(sanitized)
 
     // If user signaled closing, close the chat regardless of state
     if (isClosingSignal) {
       logger.info('[lead-chat] User signaled closing, ending chat', {
-        signal: sanitized,
         askedClosingQuestion: req.context.askedClosingQuestion,
       })
       return {
@@ -714,7 +947,7 @@ export async function processLeadMessage(req: LeadChatRequest): Promise<LeadChat
     }
 
     // Increment interaction counter
-    const interactionCount = (req.context.postSaveInteractionCount ?? 0) + 1
+    const interactionCount = Math.min((req.context.postSaveInteractionCount ?? 0) + 1, 100) // LeadContextSchema caps it at 100
 
     // If we haven't asked the closing question yet, ask it
     if (!req.context.askedClosingQuestion) {
@@ -728,8 +961,8 @@ export async function processLeadMessage(req: LeadChatRequest): Promise<LeadChat
       }
     }
 
-    // If user has interacted 3+ times with questions, offer to close more directly
-    if (interactionCount >= 3) {
+    // On the third message, offer once to close; after that the model answers again
+    if (interactionCount === 3) {
       logger.info('[lead-chat] Multiple interactions, offering to close', {
         interactionCount,
       })
@@ -802,19 +1035,71 @@ export async function processLeadMessage(req: LeadChatRequest): Promise<LeadChat
 
   // Extract any fields the customer just provided. ZIP is validated against
   // our service area inline so we can react before involving the LLM.
-  const { updates: extracted, zipRejected } = await extractPartialContext(
+  const { updates: extracted, zipRejected, zipCheckFailed } = await extractPartialContext(
     recentHistory,
     sanitized,
     updatedContext,
   )
 
   logger.info('[lead-chat] After extractPartialContext', {
-    extracted,
+    extractedFields: Object.keys(extracted),
     zipRejected,
     currentZipRejectedCount: updatedContext.zipRejectedCount,
   })
 
   Object.assign(updatedContext, extracted)
+
+  // The row ceiling was reached: nothing of this visitor is on file. One calm answer that claims no
+  // save and asks for nothing again, and the chat closes. The tool record keeps it in the conversation log.
+  const limitReached = (): LeadChatResponse => {
+    toolCalls.push({
+      tool: 'save_lead',
+      args: { name: updatedContext.name, phone: updatedContext.phone, zip: updatedContext.zip ?? '', address: updatedContext.address ?? '' },
+      result: { saved: false, reason: 'hourly lead limit' },
+      success: false,
+      duration_ms: 0,
+    })
+    return { message: LIMIT_REACHED_MESSAGE, context: { ...updatedContext, shouldCloseChat: true }, timestamp, llmCalls, toolCalls }
+  }
+
+  // The phone goes on file the turn it arrives, so a visitor who leaves after it is still a lead.
+  // Once per conversation: leadId marks it, and save_lead later completes that same row.
+  // A phone corrected later moves that row (see saveIncompleteLead) instead of adding a second one.
+  if (updatedContext.phone && (extracted.phone || !updatedContext.leadId)) {
+    const priorPhone = normalizePhone(req.context.phone ?? '')
+    const prior = req.context.leadId && priorPhone ? { id: req.context.leadId, phone: priorPhone } : undefined
+    // A save that failed keeps the id the conversation already has; the next turn tries again only without one.
+    const saved = await saveIncompleteLead(updatedContext, req.browserContext?.clientIp, prior)
+    if (saved === LIMITED) return limitReached()
+    if (saved) updatedContext.leadId = saved.id
+  } else if (extracted.zip && updatedContext.leadId) {
+    await saveConfirmedZip(updatedContext.leadId, updatedContext.phone, extracted.zip)
+  }
+
+  // The area could not be checked (database error). That is neither "we serve you" nor "we don't",
+  // and no rejection is counted. With the phone on file (leadId) the chat ends here and the team
+  // confirms the area; with nothing on file the visitor is only asked to try again.
+  const zipUnchecked = (zip: string): LeadChatResponse => {
+    if (!updatedContext.leadId) {
+      return { message: pickRandom(TECHNICAL_ERROR_MESSAGES), context: updatedContext, timestamp, llmCalls, toolCalls }
+    }
+    updatedContext.leadSaved = true
+    toolCalls.push({
+      tool: 'save_lead',
+      args: { name: updatedContext.name, phone: updatedContext.phone, zip, address: '', incomplete: true },
+      result: { id: updatedContext.leadId, zipChecked: false },
+      success: true,
+      duration_ms: 0,
+    })
+    return {
+      message: "Thanks! I couldn't check that ZIP on my end just now. I have your phone number, and someone from our team will reach out to confirm whether we serve your area. 😊",
+      context: updatedContext,
+      timestamp,
+      llmCalls,
+      toolCalls,
+    }
+  }
+  if (zipCheckFailed) return zipUnchecked(sanitized)
 
   // Server-side validation: Count ZIP rejections from message history
   // This prevents client stale state from bypassing the 2-rejection limit
@@ -878,33 +1163,40 @@ export async function processLeadMessage(req: LeadChatRequest): Promise<LeadChat
     }
   }
 
-  updatedContext.attempts = incrementAttempts(req.context, updatedContext, askedField)
+  const userTexts = [...recentHistory.filter((m) => m.role === 'user').map((m) => m.content), sanitized]
 
-  // Fallback: 5+ attempts on the same field with at least name+phone collected.
+  // The address only enters the context inside save_lead, so once the visitor has typed one,
+  // further turns (a correction, the "yes") are not failed attempts.
+  const typedAddress = userTexts.some((t) => /\d+\s+\p{L}{2,}/u.test(t))
+  const addressTyped = askedField === 'address' && typedAddress
+  if (!addressTyped) {
+    updatedContext.attempts = incrementAttempts(req.context, updatedContext, askedField)
+  }
+
+  // Fallback: the prompt below tells the model to promise a call (5+ attempts on one field, or 3
+  // off-topic messages). The promise is kept when the phone is on file (saved above): close the lead.
   const maxAttempts = Math.max(
     updatedContext.attempts.name,
     updatedContext.attempts.zip,
     updatedContext.attempts.address,
   )
-  if (maxAttempts >= 5 && updatedContext.phone && updatedContext.name && !updatedContext.leadSaved) {
-    const partial = await saveIncompleteLead(updatedContext)
-    if (partial) {
-      updatedContext.leadSaved = true
-      updatedContext.leadId = partial.id
-      toolCalls.push({
-        tool: 'save_lead',
-        args: {
-          name: updatedContext.name,
-          phone: updatedContext.phone,
-          zip: updatedContext.zip ?? '',
-          address: updatedContext.address ?? '',
-          incomplete: true,
-        },
-        result: { id: partial.id, isNew: true },
-        success: true,
-        duration_ms: 0,
-      })
-    }
+  let fallbackSaved = false
+  if ((maxAttempts >= 5 || updatedContext.offTopicCount >= 3) && updatedContext.phone && updatedContext.leadId && !updatedContext.leadSaved) {
+    fallbackSaved = true
+    updatedContext.leadSaved = true
+    toolCalls.push({
+      tool: 'save_lead',
+      args: {
+        name: updatedContext.name,
+        phone: updatedContext.phone,
+        zip: updatedContext.zip ?? '',
+        address: updatedContext.address ?? '',
+        incomplete: true,
+      },
+      result: { id: updatedContext.leadId, isNew: true },
+      success: true,
+      duration_ms: 0,
+    })
   }
 
   const coverage = await getServiceAreaCities()
@@ -940,6 +1232,19 @@ export async function processLeadMessage(req: LeadChatRequest): Promise<LeadChat
       duration_ms: llmDuration,
     })
 
+    // Fallback turn: the incomplete lead is already saved and the prompt forbids save_lead.
+    // A call made anyway is ignored, so the visitor never reads a save error here.
+    if (fallbackSaved && choice.message.tool_calls?.length) {
+      logger.warn('[lead-chat] save_lead called on a fallback turn, ignored')
+      return {
+        message: 'Thanks! Someone from our team will give you a call soon. 😊',
+        context: updatedContext,
+        timestamp,
+        llmCalls,
+        toolCalls,
+      }
+    }
+
     // Tool call: LLM wants to save the lead
     if (choice.finish_reason === 'tool_calls' && choice.message.tool_calls?.length) {
       const toolCall = choice.message.tool_calls[0]
@@ -953,7 +1258,7 @@ export async function processLeadMessage(req: LeadChatRequest): Promise<LeadChat
           address: string
         }
 
-        const reconciled = reconcileToolArgs(args, extracted, updatedContext)
+        const reconciled = reconcileToolArgs(args, extracted, updatedContext, userTexts)
         updatedContext.name    = reconciled.name    ?? updatedContext.name
         updatedContext.phone   = reconciled.phone   ?? updatedContext.phone
         updatedContext.address = reconciled.address ?? updatedContext.address
@@ -962,6 +1267,7 @@ export async function processLeadMessage(req: LeadChatRequest): Promise<LeadChat
         // (Normal flow already validated ZIP during extraction.)
         if (reconciled.zip && !updatedContext.zip) {
           const covered = await isZipCovered(reconciled.zip)
+          if (covered === null) return zipUnchecked(reconciled.zip)
           if (!covered) {
             toolCalls.push({
               tool: 'save_lead',
@@ -984,6 +1290,7 @@ export async function processLeadMessage(req: LeadChatRequest): Promise<LeadChat
 
         const toolStart = Date.now()
         const result = await saveLead(updatedContext, req.sessionId, req.browserContext)
+        if (result === LIMITED) return limitReached()
         const toolDuration = Date.now() - toolStart
 
         toolCalls.push({
@@ -1023,11 +1330,11 @@ export async function processLeadMessage(req: LeadChatRequest): Promise<LeadChat
           leadId: result.id,
           isNew: result.isNew,
           contextSnapshot: {
-            name: updatedContext.name,
-            phone: updatedContext.phone,
-            zip: updatedContext.zip,
+            hasName: !!updatedContext.name,
+            hasTel: !!updatedContext.phone,
+            hasZip: !!updatedContext.zip,
             zipConfirmed: updatedContext.zipConfirmed,
-            address: updatedContext.address,
+            hasStreet: !!updatedContext.address,
             leadSaved: updatedContext.leadSaved,
           },
         })
@@ -1041,7 +1348,10 @@ export async function processLeadMessage(req: LeadChatRequest): Promise<LeadChat
           conversion: result.conversion,
         }
       } catch (parseErr) {
-        logger.warn('[lead-chat] tool args parse error', { error: String(parseErr) })
+        logger.warn('[lead-chat] tool args parse error', {
+          errorName: parseErr instanceof Error ? parseErr.name : 'unknown',
+          argsLength: (toolCall as { function?: { arguments?: string } }).function?.arguments?.length ?? 0,
+        })
         return {
           message: pickRandom(PARSE_ERROR_MESSAGES),
           context: updatedContext,
@@ -1055,8 +1365,8 @@ export async function processLeadMessage(req: LeadChatRequest): Promise<LeadChat
     // Normal text response — extraction already ran before the LLM call.
     const content = choice.message.content ?? ''
 
-    if (looksLikeFalsePromise(content, updatedContext)) {
-      logger.warn('[lead-chat] false-promise detected, forcing save_lead', { content })
+    if (looksLikeFalsePromise(content, updatedContext, typedAddress)) {
+      logger.warn('[lead-chat] false-promise detected, forcing save_lead', { responseLength: content.length })
       const forceStart = Date.now()
       const forced = await openrouter.chat.completions.create({
         model: env.defaultModel,
@@ -1088,13 +1398,14 @@ export async function processLeadMessage(req: LeadChatRequest): Promise<LeadChat
         try {
           const fn = (forcedChoice.message.tool_calls[0] as { function: { arguments: string } }).function
           const args = JSON.parse(fn.arguments) as { name: string; phone: string; zip: string; address: string }
-          const reconciled = reconcileToolArgs(args, extracted, updatedContext)
+          const reconciled = reconcileToolArgs(args, extracted, updatedContext, userTexts)
           updatedContext.name    = reconciled.name    ?? updatedContext.name
           updatedContext.phone   = reconciled.phone   ?? updatedContext.phone
           updatedContext.address = reconciled.address ?? updatedContext.address
           updatedContext.zip     = reconciled.zip     ?? updatedContext.zip
 
           const result = await saveLead(updatedContext, req.sessionId, req.browserContext)
+          if (result === LIMITED) return limitReached()
           toolCalls.push({
             tool: 'save_lead',
             args: { ...reconciled, forced: true },
@@ -1102,6 +1413,17 @@ export async function processLeadMessage(req: LeadChatRequest): Promise<LeadChat
             success: result !== null,
             duration_ms: 0,
           })
+
+          // Not saved: never let the model's goodbye text stand in for a confirmation.
+          if (!result) {
+            return {
+              message: pickRandom(SAVE_ERROR_MESSAGES),
+              context: updatedContext,
+              timestamp,
+              llmCalls,
+              toolCalls,
+            }
+          }
 
           if (result) {
             updatedContext.leadSaved = true
@@ -1117,15 +1439,21 @@ export async function processLeadMessage(req: LeadChatRequest): Promise<LeadChat
             }
           }
         } catch (err) {
-          logger.error('[lead-chat] forced save_lead parse failed', { error: String(err) })
+          logger.error('[lead-chat] forced save_lead parse failed', {
+            errorName: err instanceof Error ? err.name : 'unknown',
+            argsLength: (forcedChoice.message.tool_calls?.[0] as { function?: { arguments?: string } } | undefined)?.function?.arguments?.length ?? 0,
+          })
         }
       }
-      // If forced call failed, fall through and let the original (premature) content
-      // be returned. The next user message will trigger the normal flow.
+      // The forced call saved nothing. The goodbye may stand only when the phone is already on file
+      // (leadId, set the turn the phone arrived); otherwise the visitor must not read a promise.
+      if (!updatedContext.leadId) {
+        return { message: pickRandom(SAVE_ERROR_MESSAGES), context: updatedContext, timestamp, llmCalls, toolCalls }
+      }
     }
 
     if (isLikelyOffTopic(sanitized, extracted, false)) {
-      updatedContext.offTopicCount = updatedContext.offTopicCount + 1
+      updatedContext.offTopicCount = Math.min(updatedContext.offTopicCount + 1, 100) // LeadContextSchema caps it at 100
     } else {
       updatedContext.offTopicCount = 0
     }
@@ -1134,9 +1462,9 @@ export async function processLeadMessage(req: LeadChatRequest): Promise<LeadChat
     logger.info('[lead-chat] processLeadMessage END (normal response)', {
       sessionId: req.sessionId,
       outgoingContext: {
-        name: updatedContext.name,
-        phone: updatedContext.phone,
-        zip: updatedContext.zip,
+        hasName: !!updatedContext.name,
+        hasTel: !!updatedContext.phone,
+        hasZip: !!updatedContext.zip,
         zipConfirmed: updatedContext.zipConfirmed,
         zipRejectedCount: updatedContext.zipRejectedCount,
         offTopicCount: updatedContext.offTopicCount,
@@ -1173,4 +1501,8 @@ export const extractPartialContextForTest = extractPartialContext
 export const looksLikeFalsePromiseForTest = looksLikeFalsePromise
 export const isLikelyOffTopicForTest = isLikelyOffTopic
 export const incrementAttemptsForTest = incrementAttempts
+export const reconcileToolArgsForTest = reconcileToolArgs
 export const nextFieldKeyForTest = nextFieldKey
+export const isClosingSignalForTest = isClosingSignalText
+export const saveLeadForTest = saveLead
+export const saveIncompleteLeadForTest = saveIncompleteLead

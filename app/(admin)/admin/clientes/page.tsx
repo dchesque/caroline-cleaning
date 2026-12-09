@@ -1,49 +1,74 @@
 'use client'
 
-import { useState, useEffect } from 'react'
-import { ClientsTable } from '@/components/clientes/clients-table'
+import { useState, useEffect, useCallback, useRef } from 'react'
+import { ClientsTable, type Client } from '@/components/clientes/clients-table'
 import { ClientsFilters } from '@/components/clientes/clients-filters'
 import { ClientModal } from '@/components/clientes/client-modal'
 import { Button } from '@/components/ui/button'
 import { Plus } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
+import { clientSearchFilter } from '@/components/clientes/search-filter'
 
 export default function ClientesPage() {
     const { t } = useAdminI18n()
     const clientsT = t('clients')
 
     const [isModalOpen, setIsModalOpen] = useState(false)
-    const [clients, setClients] = useState<any[]>([])
+    const [clients, setClients] = useState<Client[]>([])
     const [isLoading, setIsLoading] = useState(true)
+    const [loadFailed, setLoadFailed] = useState(false)
     const [filters, setFilters] = useState({
         search: '',
         status: 'all',
         sortBy: 'created_at',
         sortOrder: 'desc' as 'asc' | 'desc',
     })
+    // the search box writes on every key; the list reads 300 ms after the last one
+    const [search, setSearch] = useState('')
+    useEffect(() => {
+        const id = setTimeout(() => setSearch(filters.search), 300)
+        return () => clearTimeout(id)
+    }, [filters.search])
+    const latestRequest = useRef(0)
     const supabase = createClient()
 
-    const fetchClients = async () => {
+    const fetchClients = useCallback(async () => {
+        const request = ++latestRequest.current
         setIsLoading(true)
-        let query = supabase.from('clientes').select('*')
+        // Supabase returns at most 1000 rows per request: read page after page, or the customers past the first 1000 vanish from the list.
+        const PAGE = 1000
+        const searchFilter = clientSearchFilter(search)
+        const rows: Client[] = []
+        let failed = false
+        for (let from = 0; ; from += PAGE) {
+            let query = supabase.from('clientes').select('id, nome, telefone, status, frequencia, cidade').is('deleted_at', null)
+            if (searchFilter) query = query.or(searchFilter)
+            if (filters.status !== 'all') query = query.eq('status', filters.status)
 
-        if (filters.search) {
-            query = query.or(`nome.ilike.%${filters.search}%,telefone.ilike.%${filters.search}%`)
+            const { data, error } = await query
+                .order(filters.sortBy, { ascending: filters.sortOrder === 'asc' })
+                .order('id') // a fixed order between pages
+                .range(from, from + PAGE - 1)
+            // a newer read started (another key, filter or refresh): this one must not overwrite it
+            if (request !== latestRequest.current) return
+            if (error) {
+                // A failed read is not "no customers": the admin would register the customer again.
+                console.error('Error loading clients:', error.code)
+                failed = true
+                break
+            }
+            rows.push(...(data ?? []))
+            if (!data || data.length < PAGE) break
         }
-        if (filters.status !== 'all') {
-            query = query.eq('status', filters.status)
-        }
-        query = query.order(filters.sortBy, { ascending: filters.sortOrder === 'asc' })
-
-        const { data } = await query
-        setClients(data || [])
+        setLoadFailed(failed)
+        setClients(rows)
         setIsLoading(false)
-    }
+    }, [supabase, search, filters.status, filters.sortBy, filters.sortOrder])
 
     useEffect(() => {
         fetchClients()
-    }, [filters])
+    }, [fetchClients])
 
     return (
         <div className="space-y-6">
@@ -59,6 +84,11 @@ export default function ClientesPage() {
             </div>
 
             <ClientsFilters filters={filters} onChange={setFilters} />
+            {loadFailed && (
+                <p role="alert" className="rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">
+                    {clientsT.loadFailed}
+                </p>
+            )}
             <ClientsTable
                 clients={clients}
                 isLoading={isLoading}

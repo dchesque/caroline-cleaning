@@ -6,18 +6,17 @@
 // of waiting for the TTL to expire.
 
 import { NextResponse } from 'next/server'
-import { createClient } from '@/lib/supabase/server'
+import { requireAdmin } from '@/lib/supabase/server'
 import { clearMetaSettingsCache } from '@/lib/tracking/meta-capi'
 import { logger } from '@/lib/logger'
 
 export async function POST() {
-    const supabase = await createClient()
-    const { data: { user } } = await supabase.auth.getUser()
-    if (!user) {
+    const session = await requireAdmin()
+    if (!session) {
         return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
     }
 
     clearMetaSettingsCache()
-    logger.info('[tracking] meta settings cache invalidated', { userId: user.id })
+    logger.info('[tracking] meta settings cache invalidated', { userId: session.user.id })
     return NextResponse.json({ success: true })
 }

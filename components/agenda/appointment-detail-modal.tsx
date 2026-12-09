@@ -1,6 +1,6 @@
 'use client'
 
-import { format } from 'date-fns'
+import { format, parseISO } from 'date-fns'
 import { ptBR, enUS } from 'date-fns/locale'
 import { cn } from '@/lib/utils'
 import {
@@ -18,21 +18,20 @@ import {
     User,
     Phone,
     FileText,
-    DollarSign,
     Edit2,
     Trash2,
-    CheckCircle2
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { formatCurrencyUSD } from '@/lib/formatters'
+import { formatCurrencyUSD, formatPhoneUS } from '@/lib/formatters'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
+import type { AgendaAppointment, AgendaClient, AgendaAddon } from './types'
 
 interface AppointmentDetailModalProps {
-    appointment: any | null
+    appointment: AgendaAppointment | null
     open: boolean
     onOpenChange: (open: boolean) => void
-    onEdit?: (appointment: any) => void
-    onDelete?: (appointment: any) => void
+    onEdit?: (appointment: AgendaAppointment) => void
+    onDelete?: (appointment: AgendaAppointment) => void
 }
 
 export function AppointmentDetailModal({
@@ -60,9 +59,9 @@ export function AppointmentDetailModal({
         return agendaT.status?.[status as keyof typeof agendaT.status] || status
     }
 
-    const formatTime = (time: string) => time?.substring(0, 5)
+    const formatTime = (time?: string | null) => time?.substring(0, 5)
 
-    const getFullAddress = (client: any) => {
+    const getFullAddress = (client: AgendaClient | null | undefined) => {
         if (!client) return agendaT.detail?.addressNotProvided;
         const parts = [];
         if (client.endereco_completo) parts.push(client.endereco_completo);
@@ -123,7 +122,7 @@ export function AppointmentDetailModal({
                             </p>
                             <div className="flex items-center gap-1.5 text-sm text-[#BE9982] mt-0.5 font-medium">
                                 <Phone className="w-3.5 h-3.5" />
-                                <span>{appointment.cliente?.telefone || 'N/A'}</span>
+                                <span>{formatPhoneUS(appointment.cliente?.telefone) || 'N/A'}</span>
                             </div>
                         </div>
                     </div>
@@ -137,7 +136,7 @@ export function AppointmentDetailModal({
                             <div>
                                 <p className="text-[10px] uppercase font-bold text-[#BE9982] tracking-wider">{agendaT.detail?.date}</p>
                                 <p className="font-bold text-[#5D5D5D] whitespace-nowrap">
-                                    {format(new Date(appointment.data), locale === 'pt-BR' ? 'dd/MM/yyyy' : 'MM/dd/yyyy', { locale: dateLocale })}
+                                    {format(parseISO(appointment.data), locale === 'pt-BR' ? 'dd/MM/yyyy' : 'MM/dd/yyyy', { locale: dateLocale })}
                                 </p>
                             </div>
                         </div>
@@ -179,10 +178,13 @@ export function AppointmentDetailModal({
 
                         {appointment.addons && Array.isArray(appointment.addons) && appointment.addons.length > 0 && (
                             <div className="pl-4 space-y-1">
-                                {appointment.addons.map((addon: any, idx: number) => (
+                                {appointment.addons.map((addon: AgendaAddon, idx: number) => (
                                     <div key={idx} className="flex justify-between text-xs text-muted-foreground">
-                                        <span>• {addon.nome} x{addon.quantidade}</span>
-                                        <span>+{formatCurrencyUSD(addon.preco * addon.quantidade)}</span>
+                                        <span>• {addon.nome} x{addon.quantidade || 1}</span>
+                                        {/* no price: an add-on of a recurring plan, already inside the visit value */}
+                                        {(addon.preco || addon.preco_unitario || 0) > 0 && (
+                                            <span>+{formatCurrencyUSD((addon.preco || addon.preco_unitario || 0) * (addon.quantidade || 1))}</span>
+                                        )}
                                     </div>
                                 ))}
                             </div>
@@ -196,7 +198,7 @@ export function AppointmentDetailModal({
                                 <FileText className="w-4 h-4 text-muted-foreground mt-0.5" />
                                 <div className="text-sm">
                                     <p className="text-xs text-muted-foreground">{agendaT.detail?.notes}</p>
-                                    <p className="text-gray-600 italic">"{appointment.notas}"</p>
+                                    <p className="text-gray-600 italic">&quot;{appointment.notas}&quot;</p>
                                 </div>
                             </div>
                         </>

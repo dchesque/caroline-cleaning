@@ -6,7 +6,7 @@
  * - Extracted data (structured PII from conversations)
  * - Context snapshots (session state including collected user data)
  *
- * Data retention: 30 days (enforced by cron/cleanup-logs)
+ * Data retention: 90 days (enforced by cron/cleanup-logs)
  * Access: Admin-only via /api/admin/chat-logs endpoints
  *
  * TODO: Consider implementing PII masking for stored messages
@@ -15,6 +15,8 @@
 // lib/services/chat-logger.ts
 import { createAdminClient } from '@/lib/supabase/server'
 import { logger } from '@/lib/logger'
+import { fetchAll } from '@/lib/supabase/fetch-all'
+import { escapeCSV } from '@/lib/export-utils'
 import type { LLMCallRecord } from '@/lib/ai/llm'
 
 // Re-export so existing consumers that import from chat-logger still work
@@ -35,8 +37,8 @@ export interface ErrorRecord {
 
 export interface ToolCallRecord {
   tool: string
-  args: Record<string, any>
-  result: Record<string, any> | null
+  args: Record<string, unknown>
+  result: Record<string, unknown> | null
   success: boolean
   duration_ms: number
 }
@@ -51,8 +53,8 @@ export interface LogInteractionParams {
   llmCalls: LLMCallRecord[]
   toolCalls: ToolCallRecord[]
   handlersExecuted: HandlerRecord[]
-  extractedData: Record<string, any>
-  contextSnapshot: Record<string, any>
+  extractedData: Record<string, unknown>
+  contextSnapshot: Record<string, unknown>
   errors: ErrorRecord[]
   responseTimeMs: number
 }
@@ -65,7 +67,7 @@ export interface SessionSummary {
   first_message_at: string
   last_message_at: string
   final_state: string
-  has_errors: boolean
+  has_errors?: boolean | null
   total_response_time_ms: number
 }
 
@@ -80,8 +82,8 @@ export interface LogEntry {
   llm_calls: LLMCallRecord[]
   tool_calls: ToolCallRecord[]
   handlers_executed: HandlerRecord[]
-  extracted_data: Record<string, any>
-  context_snapshot: Record<string, any>
+  extracted_data: Record<string, unknown>
+  context_snapshot: Record<string, unknown>
   errors: ErrorRecord[]
   response_time_ms: number
   created_at: string
@@ -99,20 +101,6 @@ export interface LogQueryParams {
 
 // ═══ HELPERS ═══
 
-/**
- * Escape a value for safe CSV output.
- * - Doubles internal quotes
- * - Prefixes formula-injection triggers (=, +, -, @, tab, CR) with a single quote
- * - Wraps in double quotes
- */
-function escapeCSV(val: string): string {
-  let escaped = val.replace(/"/g, '""')
-  // Prevent formula injection in Excel
-  if (/^[=+\-@\t\r]/.test(escaped)) {
-    escaped = "'" + escaped
-  }
-  return `"${escaped}"`
-}
 
 // ═══ SERVICE ═══
 
@@ -128,23 +116,27 @@ class ChatLoggerService {
     try {
       const supabase = this.getClient()
 
-      const { error } = await supabase
-        .from('chat_logs')
-        .insert({
-          session_id: params.sessionId,
-          cliente_id: params.clienteId || null,
-          direction: params.direction,
-          message_content: params.messageContent,
-          state_before: params.stateBefore || null,
-          state_after: params.stateAfter || null,
-          llm_calls: params.llmCalls,
-          tool_calls: params.toolCalls,
-          handlers_executed: params.handlersExecuted,
-          extracted_data: params.extractedData,
-          context_snapshot: params.contextSnapshot,
-          errors: params.errors,
-          response_time_ms: params.responseTimeMs,
-        })
+      const row = {
+        session_id: params.sessionId,
+        cliente_id: params.clienteId || null,
+        direction: params.direction,
+        message_content: params.messageContent,
+        state_before: params.stateBefore || null,
+        state_after: params.stateAfter || null,
+        llm_calls: params.llmCalls,
+        tool_calls: params.toolCalls,
+        handlers_executed: params.handlersExecuted,
+        extracted_data: params.extractedData,
+        context_snapshot: params.contextSnapshot,
+        errors: params.errors,
+        response_time_ms: params.responseTimeMs,
+      }
+
+      let { error } = await supabase.from('chat_logs').insert(row)
+      // 23503: cliente_id (the table's only foreign key) is in no row of clientes. Keep the conversation, without the link.
+      if (error?.code === '23503' && row.cliente_id) {
+        ({ error } = await supabase.from('chat_logs').insert({ ...row, cliente_id: null }))
+      }
 
       if (error) {
         logger.error('ChatLogger.logInteraction error', { error, sessionId: params.sessionId })
@@ -166,34 +158,44 @@ class ChatLoggerService {
     const pageSize = Math.min(params.page_size || 20, 100)
     const offset = (page - 1) * pageSize
 
-    // Build query for session aggregation
-    let query = supabase
-      .from('chat_logs')
-      .select('session_id, cliente_id, state_after, errors, response_time_ms, created_at', { count: 'exact' })
+    // Build query for session aggregation (rebuilt per page: fetchAll asks for ranges)
+    const buildQuery = () => {
+      let query = supabase
+        .from('chat_logs')
+        .select('session_id, cliente_id, state_after, errors, response_time_ms, created_at')
 
-    if (params.from) {
-      query = query.gte('created_at', params.from)
-    }
-    if (params.to) {
-      query = query.lte('created_at', params.to)
-    }
-    if (params.cliente_id) {
-      query = query.eq('cliente_id', params.cliente_id)
-    }
-    if (params.has_errors) {
-      query = query.not('errors', 'eq', '[]')
+      if (params.from) {
+        query = query.gte('created_at', params.from)
+      }
+      if (params.to) {
+        query = query.lte('created_at', params.to)
+      }
+      if (params.cliente_id) {
+        query = query.eq('cliente_id', params.cliente_id)
+      }
+      if (params.has_errors) {
+        query = query.not('errors', 'eq', '[]')
+      }
+      return query
     }
 
-    // TODO: Move to DB-level aggregation (Supabase RPC or view) when row counts grow.
-    // Current approach fetches up to 5000 rows and aggregates in JS, which won't scale
-    // beyond a few hundred sessions.
-    const { data: logs, count: totalLogCount, error } = await query
-      .order('created_at', { ascending: false })
-      .limit(5000)
-
-    if (error) {
-      logger.error('ChatLogger.getSessions error', { error, totalLogCount })
-      return { sessions: [], pagination: { page, page_size: pageSize, total_count: 0, total_pages: 0 } }
+    type LogRow = {
+      session_id: string
+      created_at: string
+      cliente_id?: string
+      errors?: unknown[] | null
+      response_time_ms?: number | null
+      state_after?: string | null
+    }
+    let logs: LogRow[]
+    try {
+      logs = await fetchAll<LogRow>((a, b) =>
+        buildQuery().order('created_at', { ascending: false }).order('id').range(a, b)
+      )
+    } catch (error) {
+      // Rethrow: the route answers 500 and the page shows its error, instead of an empty list.
+      logger.error('ChatLogger.getSessions error', { error })
+      throw error
     }
 
     // Aggregate by session.
@@ -206,11 +208,11 @@ class ChatLoggerService {
       first_message_at: string
       last_message_at: string
       final_state: string
-      has_errors: boolean
+      has_errors?: boolean | null
       total_response_time_ms: number
     }>()
 
-    for (const log of logs || []) {
+    for (const log of logs) {
       const existing = sessionMap.get(log.session_id)
       if (existing) {
         existing.message_count++

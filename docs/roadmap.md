@@ -5,7 +5,7 @@ Este documento detalha o estado atual do módulo Admin e as funcionalidades plan
 ## 🚀 Em Progresso / Próximas Etapas
 
 ### 1. Gestão de Equipe & Permissões
-- **Configurações de Equipe (`/admin/configuracoes/equipe`)**:
+- **Configurações de Equipe (`/admin/equipe`)**:
     - [ ] Interface para definição de níveis de acesso (Admin, Supervisor, Cleaner).
     - [ ] Gestão de escalas de trabalho e dias de folga.
     - [ ] Atribuição de cores de identificação para o calendário.

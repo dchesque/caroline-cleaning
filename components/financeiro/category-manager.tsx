@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -30,15 +30,16 @@ import {
 import { toast } from 'sonner'
 import { Loader2, Plus, Pencil, Trash2 } from 'lucide-react'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
+import type { FinanceCategory } from './types'
 
 export function CategoryManager() {
     const { t } = useAdminI18n()
     const categoriesT = t('finance_categories')
 
-    const [categories, setCategories] = useState<any[]>([])
+    const [categories, setCategories] = useState<FinanceCategory[]>([])
     const [loading, setLoading] = useState(true)
     const [isDialogOpen, setIsDialogOpen] = useState(false)
-    const [editingCategory, setEditingCategory] = useState<any>(null)
+    const [editingCategory, setEditingCategory] = useState<FinanceCategory | null>(null)
     const [formLoading, setFormLoading] = useState(false)
     const [formData, setFormData] = useState({
         nome: '',
@@ -49,7 +50,7 @@ export function CategoryManager() {
 
     const supabase = createClient()
 
-    const fetchCategories = async () => {
+    const fetchCategories = useCallback(async () => {
         setLoading(true)
         try {
             const { data, error } = await supabase
@@ -67,13 +68,14 @@ export function CategoryManager() {
         } finally {
             setLoading(false)
         }
-    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- loads on mount only: a language switch must not refetch (it would discard unsaved edits / reset the view)
+    }, [supabase])
 
     useEffect(() => {
         fetchCategories()
-    }, [])
+    }, [fetchCategories])
 
-    const handleOpenDialog = (category: any = null) => {
+    const handleOpenDialog = (category: FinanceCategory | null = null) => {
         if (category) {
             setEditingCategory(category)
             setFormData({
@@ -105,6 +107,15 @@ export function CategoryManager() {
                     .update(formData)
                     .eq('id', editingCategory.id)
                 if (error) throw error
+                // `financeiro.categoria` holds the name as text: carry a rename to the old rows of the same type
+                if (formData.nome !== editingCategory.nome) {
+                    const { error: renameError } = await supabase
+                        .from('financeiro')
+                        .update({ categoria: formData.nome })
+                        .eq('categoria', editingCategory.nome)
+                        .eq('tipo', editingCategory.tipo)
+                    if (renameError) throw renameError
+                }
                 toast.success(categoriesT.toast.updated)
             } else {
                 const { error } = await supabase

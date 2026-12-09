@@ -26,7 +26,6 @@ export interface ChatResponse {
 export interface ChatHookReturn {
     messages: ChatMessage[]
     isLoading: boolean
-    isProcessing: boolean
     sessionId: string
     sendMessage: (content: string) => Promise<void>
     clearMessages: () => void

@@ -1,216 +1,50 @@
-# Project Rules and Guidelines
+# Chesque Premium Cleaning
 
-> Auto-generated from .context/docs on 2026-04-09T12:40:38.298Z
+Website and admin app of a residential cleaning company (package `chesque-cleaning`). Public site with an AI chat that answers visitors and books or captures leads; a private admin (`/admin`) for schedule, clients, leads, contracts, finance, team, tracking and chat logs.
 
-## README
+## Stack
 
-# Carolinas Premium
+- Next.js 15 (App Router) with React 18, strict TypeScript, Tailwind CSS 4, shadcn/ui (Radix).
+- Supabase: Postgres, Auth, RLS. Migrations in `supabase/migrations/`.
+- OpenRouter for the LLM (`lib/ai/openrouter.ts`, `lib/ai/llm.ts`).
+- Twilio for SMS to customers (`lib/twilio.ts`: visit reminders, contract link). Every alert to the owners, the 1-hour visit reminder included, goes by WhatsApp through Evolution `notifyAdmins` (`lib/services/evolutionService.ts`); without `EVOLUTION_*` it does nothing, silently.
+- n8n webhooks, signed with `N8N_WEBHOOK_SECRET` (checked in `app/api/webhook/n8n/route.ts`).
+- One Docker container (`Dockerfile`, Next.js standalone output) deployed on Easypanel. `easypanel.yml` is a template of the settings, not the live config. `NEXT_PUBLIC_*` values are baked in at build, so `docker build` needs `--build-arg` for the Supabase URL and anon key (the Dockerfile stops without them).
 
-[![Next.js](https://img.shields.io/badge/Next.js-14%2B-black.svg?logo=next.js)](https://nextjs.org/)
-[![TypeScript](https://img.shields.io/badge/TypeScript-strict-blue.svg)](https://www.typescriptlang.org/)
-[![Tailwind CSS](https://img.shields.io/badge/Tailwind-CSS-38bdf8.svg?logo=tailwindcss)](https://tailwindcss.com/)
-[![Supabase](https://img.shields.io/badge/Supabase-DB%20%2B%20Auth-f03c15.svg?logo=supabase)](https://supabase.com/)
-[![Shadcn/UI](https://img.shields.io/badge/shadcn/ui-000000.svg?logo=shadcn)](https://ui.shadcn.com/)
+## Commands
 
-**Carolinas Premium** is a production-ready, full-stack Next.js 14 (App Router) application for managing premium salon/spa services. It features an admin dashboard for clients (`Cliente`), appointments (`Agendamento`), finances (`Financeiro`), analytics, contracts (`Contrato`), chat logs, and configurations. Includes customer-facing landing pages, AI-powered `ChatWidget` via `CarolAgent`, Supabase for auth/DB, n8n webhooks for notifications/SMS, tracking pixels, and export tools.
+- `npm run dev` - dev server.
+- `npm test` - Jest (node env, files in `**/__tests__/**/*.test.ts`). The config ignores `.worktrees`, so from inside a worktree add `--testPathIgnorePatterns=node_modules`.
+- `npm run type-check` - `tsc --noEmit`.
+- `npm run build` - production build. `npm run lint` - ESLint (errors fail the build).
+- `npm run db:generate` - regenerate `types/supabase.ts` (needs the Supabase CLI).
 
-**Codebase Stats** (183 files analyzed):
-- **Components**: 152+ exports (e.g., `CalendarView`, `ChatWidget`)
-- **API Routes**: 44 (e.g., `/api/carol/query`, `/api/webhook/n8n`)
-- **Utils/Services**: 55+ symbols (e.g., `cn`, `CarolStateMachine`)
-- **Types/Interfaces**: 50+ (e.g., `Cliente`, `WebhookPayload`)
-- **Hooks**: 12+ (e.g., `useChat`, `useNotifyAppointmentCreated`)
-- **Languages**: .tsx (137), .ts (44)
-- **Deployment**: Vercel-optimized, Docker, Turbopack
+## Chat mode
 
-**Top Dependencies**:
-- `components/agenda/appointment-modal.tsx` (imported by 8 files)
-- `lib/ai/state-machine/handlers/index.ts` (10 importers)
-- `components/agenda/calendar-view.tsx` (5 importers)
+`CHAT_MODE` (`lead` | `full`, default `full`) is read at request time by `resolveChatMode` in `lib/env.ts`, called from `app/(public)/layout.tsx` (legacy fallback `NEXT_PUBLIC_CHAT_MODE`); the public layout is `force-dynamic` for that reason. Case and spaces are ignored; any other value logs a warning and means `full`. Changing it needs a restart, not a rebuild.
+- `lead`: short lead-capture chat. `/api/lead-chat`, `lib/ai/lead-chat-agent.ts`.
+- `full`: Carol, the full assistant with booking. `/api/chat`, `/api/carol/*`, `lib/ai/carol-agent.ts` and `lib/ai/state-machine/`.
 
-## 🏗️ Architecture Overview
+## Layout
 
-```
-Config (lib/config) → Utils (lib/utils, lib/ai) → Services (lib/services)
-    ↓
-Controllers (app/api/*, lib/ai/state-machine/handlers)
-    ↓
-Components (components/*, app/(admin)/(public))
-```
+- `app/(public)` site and chat; `app/(auth)` login; `app/(admin)/admin` admin; `app/api` route handlers.
+- `components/` UI by area; `hooks/`; `types/`.
+- `lib/` helpers: `ai/`, `services/`, `supabase/`, `tracking/`, `security/`, `auth/`, `actions/` (server actions).
+- `middleware.ts` handles auth and rate limiting (`lib/rate-limit.ts`; `TRUST_PROXY=1` behind Easypanel).
+- `docs/` project docs, indexed in `docs/README.md`. `scripts/` holds one-off tsx/shell tools, not part of the app or the Docker image.
 
-- **Config**: Business settings (`BusinessSettings`), webhooks (`getWebhookUrl`).
-- **Utils**: Formatters (`formatCurrencyUSD`), tracking (`generateEventId`), AI (`CarolLLM`).
-- **Services**: `WebhookService`, `ChatLoggerService`.
-- **Controllers**: API routes (e.g., `/api/carol/actions`), state handlers (`customer.ts`, `booking.ts`).
-- **Components**: UI layers with Shadcn/Tailwind.
+## Environment
 
-**Key Classes**:
-- `CarolAgent` ([lib/ai/carol-agent.ts](lib/ai/carol-agent.ts)): Orchestrates AI chat via `CarolStateMachine`.
-- `CarolStateMachine` ([lib/ai/state-machine/engine.ts](lib/ai/state-machine/engine.ts)): Handles intents (`UserIntent`) like booking/cancellation.
-- `CarolLLM` ([lib/ai/llm.ts](lib/ai/llm.ts)): OpenAI wrapper with `LLMCallRecord`.
-- `WebhookService` ([lib/services/webhookService.ts](lib/services/webhookService.ts)): n8n integration.
-- `ChatLoggerService` ([lib/services/chat-logger.ts](lib/services/chat-logger.ts)): Logs sessions (`LogInteractionParams`).
+Variables are set in the host, never committed. Names the code reads: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` and `SUPABASE_SECRET_KEY` (legacy fallbacks `NEXT_PUBLIC_SUPABASE_ANON_KEY` and `SUPABASE_SERVICE_ROLE_KEY`, read in `lib/supabase/keys.ts`), `OPENROUTER_API_KEY`, `CAROL_DEFAULT_MODEL`, `CHAT_MODE` (legacy fallback `NEXT_PUBLIC_CHAT_MODE`), `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_PHONE_NUMBER`, `EVOLUTION_API_URL`, `EVOLUTION_API_KEY`, `EVOLUTION_INSTANCE_NAME`, `EVOLUTION_ADMIN_PHONE`, `N8N_WEBHOOK_SECRET`, `CRON_SECRET`, `NEXT_PUBLIC_APP_URL`, `TRUST_PROXY` (1 behind Easypanel; unset, every visitor shares one rate-limit counter), `TRUST_CLOUDFLARE` (1 only with Cloudflare in front: trusts `cf-connecting-ip`). Never print, log or commit values; do not open `.env*` files.
 
-## 🚀 Quick Start
+## Conventions
 
-### 1. Clone & Install
-```bash
-git clone <repository-url> carolinas-premium
-cd carolinas-premium
-npm install
-```
-
-### 2. Environment Variables
-Copy `.env.example` to `.env.local`:
-```env
-# Supabase (required)
-NEXT_PUBLIC_SUPABASE_URL=https://your-project.supabase.co
-NEXT_PUBLIC_SUPABASE_ANON_KEY=your-anon-key
-SUPABASE_SERVICE_ROLE_KEY=your-service-role-key
-
-# n8n (notifications/SMS)
-N8N_WEBHOOK_URL=https://your-n8n.app/webhook/carolinas
-N8N_WEBHOOK_SECRET=your-hmac-secret
-
-# AI Chat
-OPENAI_API_KEY=sk-...
-
-# Business
-BUSINESS_NAME="Carolinas Premium"
-BUSINESS_CURRENCY="USD"
-```
-Run `npm run validate-env`.
-
-### 3. Database
-```bash
-npm run db:generate  # Regenerates types/supabase.ts
-```
-Tables: `Cliente`, `Agendamento`, `Financeiro`, `MensagemChat`, `Configuracao`.
-
-### 4. Run Dev Server
-```bash
-npm run dev  # localhost:3000 (Turbopack)
-```
-- Landing: `/`
-- Admin: `/admin` (Supabase login)
-- Chat: `/chat` or embed `ChatWidget`
-
-### 5. Scripts
-| Command | Description |
-|---------|-------------|
-| `npm run dev` | Dev server |
-| `npm run build` | Prod build |
-| `npm run lint:fix` | ESLint/Prettier |
-| `npm run db:generate` | Supabase types |
-| `docker compose up` | App + Supabase stack |
-
-## 📁 Project Structure
-
-```
-.
-├── app/                    # Pages + API (44 routes)
-│   ├── (admin)/admin/      # AgendaPage, ClientesPage, Analytics
-│   ├── (auth)/login/       # AuthLayout
-│   ├── (public)/           # Landing, Chat, Terms
-│   └── api/                # /carol/query, /webhook/n8n, /tracking/event
-├── components/             # 152 exports
-│   ├── agenda/             # CalendarView, AppointmentForm
-│   ├── chat/               # ChatWidget, ChatWindow, ChatInput
-│   ├── admin/              # Sidebar, Header
-│   └── ui/                 # Shadcn primitives
-├── lib/                    # 55+ utils
-│   ├── ai/                 # CarolAgent, state-machine/handlers
-│   ├── supabase/           # server/client.ts
-│   ├── tracking/           # types.ts (TrackingEventName)
-│   └── services/           # WebhookService, ChatLoggerService
-├── hooks/                  # useChat, use-webhook.ts
-├── types/                  # index.ts (Cliente), webhook.ts (15 payloads)
-├── docs/                   # architecture.md
-├── middleware.ts           # Rate limits (checkRateLimit)
-└── next.config.ts
-```
-
-## ✨ Core Features
-
-### Domain Models ([types/index.ts](types/index.ts))
-```ts
-export interface Cliente { id: string; nome: string; email?: string; telefone?: string; }
-export interface Agendamento {
-  id: string;
-  cliente_id: string;
-  data: string;
-  servico_tipo: ServicoTipo;
-  addons?: Addon[];
-}
-export type ServicoTipo = 'corte' | 'coloracao' | ...;
-```
-
-### Utilities ([lib/utils.ts](lib/utils.ts))
-```ts
-import { cn, formatCurrency } from '@/lib/utils';
-import { formatPhoneUS, isValidPhoneUS } from '@/lib/formatters';
-cn('p-4', { 'bg-primary': true });  // "p-4 bg-primary"
-formatCurrency(1234.56, 'USD');     // "$1,234.56"
-```
-
-**AI Core**:
-- `buildCarolPrompt` ([lib/ai/prompts.ts](lib/ai/prompts.ts))
-- States: `CarolState` ([lib/ai/state-machine/types.ts](lib/ai/state-machine/types.ts))
-- Handlers: `booking.ts`, `customer.ts`, `phone.ts`
-
-### Hooks
-```ts
-// Chat
-const { messages, append } = useChat();  // hooks/use-chat.ts
-
-// Webhooks (12+)
-const notifyAppointmentCreated = useNotifyAppointmentCreated();
-notifyAppointmentCreated({ agendamento, cliente });
-```
-
-### Key Components
-| Component | Path | Importers |
-|-----------|------|-----------|
-| `CalendarView` | `components/agenda/calendar-view.tsx` | 5 |
-| `ChatWidget` | `components/chat/chat-widget.tsx` | 3+ |
-| `ClientsFilters` | `components/clientes/clients-filters.tsx` | Table |
-| `AppointmentForm` | `components/agenda/appointment-form` | Modal |
-
-### API Endpoints
-| Endpoint | Payload | Purpose |
-|----------|---------|---------|
-| `POST /api/carol/query` | `{ query: string }` | AI state query |
-| `POST /api/webhook/n8n` | `WebhookPayload` | n8n events (15 types) |
-| `POST /api/chat` | `ChatMessage[]` | OpenAI proxy |
-| `POST /api/tracking/event` | `TrackingEventData` | Analytics |
-
-**Webhook Payloads** ([types/webhook.ts](types/webhook.ts)):
-```ts
-interface AppointmentCreatedPayload {
-  event: 'APPOINTMENT_CREATED';
-  agendamento: Agendamento;
-  cliente: Cliente;
-}
-```
-
-## 🔗 Integrations
-- **Supabase**: Auth, DB (RLS), types auto-generated.
-- **n8n**: Webhooks (`WebhookEventType`), SMS via Twilio (`sendSMS`).
-- **OpenAI**: `CarolLLM` for chat.
-- **Tracking**: UTM, events (`TrackingEventName.LEAD_CREATED`).
-
-## 🤝 Contributing
-1. Branch: `feat/your-feature`
-2. Lint: `npm run lint:fix`
-3. Test: `/admin/agenda`, ChatWidget, webhooks.
-4. PR: Update types, reference exports (e.g., `CarolStateMachine`).
-
-**Conventions**: English code/exports; Portuguese domain (e.g., `Agendamento`); Strict TS.
-
-## 🔒 Production
-- **Security**: Rate limits (`middleware.ts`), HMAC webhooks, RLS.
-- **Monitoring**: `Logger`, chat logs (`/admin/chat-logs`), analytics.
-- **Deploy**: Vercel (env vars), Docker.
-
-**Symbol Search**: 284+ exports (e.g., `useCarolChatReturn`). See [Symbol Index](docs/symbols.md) for full list.
-
+- Code, identifiers and exports in English; domain words in Portuguese (`agendamentos`, `clientes`, `financeiro`).
+- Text shown to customers is English.
+- Migrations: `supabase/migrations/NN_name.sql`, next free number, inside `BEGIN ... COMMIT`, ending with a `DO $$ ... ASSERT ... $$` block. Write them; applying to production is done by the owner.
+- Tests mock Supabase, Twilio, OpenRouter, Evolution and n8n. Never call them for real from tests or scripts you run.
+- No new dependency for a few lines. Smallest change that does the job; reuse existing helpers.
+- "Today" and "now" are New York time: `todayNY()` in `lib/utils.ts`, `minutesNowNY()` in `components/agenda/now-ny.ts`. Never the browser or UTC clock.
+- Money totals on every finance screen come from `components/financeiro/totals.ts` (cents; revenue = paid + pending, expenses = paid). Do not sum in a component.
+- Admin texts live in `lib/admin-i18n/translations.ts`, both `pt-BR` and `en-US`; no inline `locale === ...` strings.
+- Commits follow Conventional Commits (`feat:`, `fix:`, `chore:`).

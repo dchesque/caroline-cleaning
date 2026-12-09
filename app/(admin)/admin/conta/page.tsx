@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef, useCallback } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
 import { Button } from '@/components/ui/button'
@@ -30,7 +30,6 @@ import {
     EyeOff,
     Globe,
     Bell,
-    Mail,
     MessageSquare,
     Check,
     Camera,
@@ -52,7 +51,6 @@ export default function ContaPage() {
     const accountT = t('account')
     const commonT = t('common')
     const dateLocale = locale === 'pt-BR' ? ptBR : enUS
-
     const [profile, setProfile] = useState<UserProfile | null>(null)
     const [loading, setLoading] = useState(true)
     const [saving, setSaving] = useState(false)
@@ -67,9 +65,7 @@ export default function ContaPage() {
 
     const adminInputStyles = "bg-white border-gray-200 shadow-sm focus:border-brandy-rose-400 focus:ring-brandy-rose-400"
 
-    useEffect(() => { fetchProfile() }, [])
-
-    async function fetchProfile() {
+    const fetchProfile = useCallback(async () => {
         try {
             setLoading(true)
             const response = await fetch('/api/profile')
@@ -82,7 +78,10 @@ export default function ContaPage() {
         } finally {
             setLoading(false)
         }
-    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- loads on mount only: a language switch must not refetch (it would discard unsaved edits / reset the view)
+    }, [])
+
+    useEffect(() => { fetchProfile() }, [fetchProfile])
 
     async function handleUpdateProfile() {
         if (!profile) return
@@ -389,7 +388,7 @@ export default function ContaPage() {
                                         </button>
                                     </div>
                                     <p className="text-[10px] text-muted-foreground uppercase tracking-wider font-semibold">
-                                        Mínimo 12 caracteres · maiúscula · minúscula · número · caractere especial
+                                        Mínimo 12 caracteres · maiúscula · minúscula · número · caractere especial · sem 4 caracteres iguais seguidos
                                     </p>
                                 </div>
 
@@ -459,27 +458,6 @@ export default function ContaPage() {
                                         </SelectContent>
                                     </Select>
                                 </div>
-
-                                <div className="space-y-3">
-                                    <div className="flex items-center gap-2">
-                                        <Settings className="h-5 w-5 text-brandy-rose-500" />
-                                        <Label className="text-base font-semibold">{accountT.preferences.theme}</Label>
-                                    </div>
-                                    <p className="text-sm text-muted-foreground">{accountT.preferences.themeDescription}</p>
-                                    <Select
-                                        value={profile.theme}
-                                        onValueChange={(v: any) => setProfile({ ...profile, theme: v })}
-                                    >
-                                        <SelectTrigger className={adminInputStyles}>
-                                            <SelectValue />
-                                        </SelectTrigger>
-                                        <SelectContent>
-                                            <SelectItem value="light">{accountT.preferences.themes.light}</SelectItem>
-                                            <SelectItem value="dark">{accountT.preferences.themes.dark}</SelectItem>
-                                            <SelectItem value="system">{accountT.preferences.themes.system}</SelectItem>
-                                        </SelectContent>
-                                    </Select>
-                                </div>
                             </div>
 
                             <Separator className="bg-[#F7F2ED]" />
@@ -490,32 +468,13 @@ export default function ContaPage() {
                                     <Label className="text-base font-semibold">{accountT.preferences.notifications}</Label>
                                 </div>
                                 <p className="text-sm text-muted-foreground">{accountT.preferences.notificationsDescription}</p>
+                                <p className="text-sm text-muted-foreground">{accountT.preferences.alertsNote}</p>
 
                                 <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
                                     <div className="flex items-center justify-between p-4 rounded-lg border border-[#F7F2ED] bg-[#FDF8F6]/10">
                                         <div className="flex items-center gap-3">
-                                            <Mail className="h-5 w-5 text-gray-400" />
-                                            <span className="text-sm font-medium">{accountT.preferences.emailNotifications}</span>
-                                        </div>
-                                        <Switch
-                                            checked={profile.email_notifications}
-                                            onCheckedChange={(v) => setProfile({ ...profile, email_notifications: v })}
-                                        />
-                                    </div>
-                                    <div className="flex items-center justify-between p-4 rounded-lg border border-[#F7F2ED] bg-[#FDF8F6]/10">
-                                        <div className="flex items-center gap-3">
-                                            <Bell className="h-5 w-5 text-gray-400" />
-                                            <span className="text-sm font-medium">{accountT.preferences.pushNotifications}</span>
-                                        </div>
-                                        <Switch
-                                            checked={profile.push_notifications}
-                                            onCheckedChange={(v) => setProfile({ ...profile, push_notifications: v })}
-                                        />
-                                    </div>
-                                    <div className="flex items-center justify-between p-4 rounded-lg border border-[#F7F2ED] bg-[#FDF8F6]/10">
-                                        <div className="flex items-center gap-3">
                                             <MessageSquare className="h-5 w-5 text-gray-400" />
-                                            <span className="text-sm font-medium">{accountT.preferences.smsNotifications}</span>
+                                            <span className="text-sm font-medium">{accountT.preferences.whatsappAlerts}</span>
                                         </div>
                                         <Switch
                                             checked={profile.sms_notifications}
@@ -530,10 +489,11 @@ export default function ContaPage() {
                                     {accountT.preferences.notificationTypes.title}
                                 </Label>
                                 <div className="grid grid-cols-1 md:grid-cols-2 gap-x-12 gap-y-4">
-                                    {Object.entries(profile.notification_types).map(([key, value]) => (
+                                    {/* appointmentReminder is stored on old profiles and read by no code: a switch that does nothing is not shown */}
+                                    {Object.entries(profile.notification_types).filter(([key]) => key !== 'appointmentReminder').map(([key, value]) => (
                                         <div key={key} className="flex items-center justify-between">
                                             <span className="text-sm text-gray-700">
-                                                {(accountT.preferences.notificationTypes as any)[key]}
+                                                {(accountT.preferences.notificationTypes as Record<string, string>)[key]}
                                             </span>
                                             <Switch
                                                 checked={value}

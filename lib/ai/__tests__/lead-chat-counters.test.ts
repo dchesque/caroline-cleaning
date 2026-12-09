@@ -15,7 +15,25 @@ jest.mock('@/lib/supabase/server', () => ({
   }),
 }))
 
+jest.mock('@/lib/ai/openrouter', () => ({
+  openrouter: {
+    chat: {
+      completions: {
+        create: jest.fn(async () => ({
+          choices: [{ finish_reason: 'stop', message: { content: 'We clean kitchens too.' } }],
+          usage: { total_tokens: 1, prompt_tokens: 1, completion_tokens: 1 },
+        })),
+      },
+    },
+  },
+}))
+jest.mock('@/lib/env', () => ({ env: { defaultModel: 'mock-model' } }))
+jest.mock('@/lib/services/evolutionService', () => ({ notifyAdmins: jest.fn() }))
+jest.mock('@/lib/tracking/server', () => ({ fireServerConversion: jest.fn() }))
+
 import {
+  processLeadMessage,
+  isClosingSignalForTest,
   looksLikeFalsePromiseForTest,
   isLikelyOffTopicForTest,
   incrementAttemptsForTest,
@@ -42,6 +60,10 @@ describe('looksLikeFalsePromise', () => {
 
   it('does not flag if a field is missing', () => {
     expect(looksLikeFalsePromiseForTest("Talk soon!", { ...fullCtx, address: null })).toBe(false)
+  })
+
+  it('flags when the address is not in the context yet but the visitor typed one', () => {
+    expect(looksLikeFalsePromiseForTest("Talk soon!", { ...fullCtx, address: null }, true)).toBe(true)
   })
 
   it('does not flag if zipConfirmed is false even if zip is set', () => {
@@ -147,11 +169,82 @@ describe('incrementAttempts', () => {
     expect(result).toEqual({ name: 3, phone: 0, zip: 0, address: 0 })
   })
 
+  it('stops at the schema cap of 100', () => {
+    const before = { ...baseCtx, attempts: { name: 100, phone: 0, zip: 0, address: 0 } }
+    expect(incrementAttemptsForTest(before, before, 'name').name).toBe(100)
+  })
+
   it('uses zipConfirmed (not zip) to decide if zip is still missing', () => {
     // Customer typed 99999, extraction set zip=null but zipRejected handled it elsewhere.
     // For this test: zip stays unconfirmed, counter should bump.
     const after = { ...baseCtx, zip: null, zipConfirmed: false }
     const result = incrementAttemptsForTest(baseCtx, after, 'zip')
     expect(result).toEqual({ name: 0, phone: 0, zip: 1, address: 0 })
+  })
+})
+
+describe('isClosingSignal', () => {
+  it('detects real closing signals', () => {
+    for (const s of ['no', 'No.', 'nope', 'no, thanks', "that's all", 'all set', 'ok bye', 'Goodbye!', 'nothing', 'Nothing, thanks', 'nothing else thanks', 'that’s all']) {
+      expect(isClosingSignalForTest(s)).toBe(true)
+    }
+  })
+
+  it('ignores messages that merely contain or end with a signal', () => {
+    for (const s of [
+      'Reno',
+      'I live in Reno',
+      'Do you clean casinos',
+      'I have a piano',
+      'nothing like a clean home, right?',
+      'Is Monday done by noon',
+      'none of the bedrooms have carpet',
+      'done by noon?',
+    ]) {
+      expect(isClosingSignalForTest(s)).toBe(false)
+    }
+  })
+})
+
+describe('post-save flow', () => {
+  const saved = {
+    ...defaultLeadContext(),
+    name: 'John Smith',
+    phone: '7045551234',
+    zip: '28202',
+    zipConfirmed: true,
+    address: '123 Main St',
+    leadSaved: true,
+  }
+  const send = (message: string, context: typeof saved) =>
+    processLeadMessage({ message, sessionId: 's1', history: [], context })
+
+  it('asks the closing question once, then lets the model answer, then closes on "no"', async () => {
+    const r1 = await send('Do you clean casinos', saved)
+    expect(r1.message).toContain('One more thing')
+    expect(r1.context.askedClosingQuestion).toBe(true)
+
+    const r2 = await send('What about ovens?', r1.context)
+    expect(r2.message).toBe('We clean kitchens too.')
+    expect(r2.message).not.toContain('One more thing')
+    expect(r2.context.shouldCloseChat).toBeFalsy()
+
+    const r3 = await send('no', r2.context)
+    expect(r3.context.shouldCloseChat).toBe(true)
+  })
+
+  it('offers to close once, on the third message, then the model answers again', async () => {
+    const r3 = await send('And windows?', { ...saved, askedClosingQuestion: true, postSaveInteractionCount: 2 })
+    expect(r3.message).toContain('are we all set for now')
+    expect(r3.llmCalls).toHaveLength(0)
+
+    const r4 = await send("yes, we're all set", r3.context)
+    expect(r4.message).toBe('We clean kitchens too.')
+    expect(r4.llmCalls).toHaveLength(1)
+  })
+
+  it('keeps postSaveInteractionCount within the schema cap of 100', async () => {
+    const r = await send('hmm', { ...saved, askedClosingQuestion: true, postSaveInteractionCount: 100 })
+    expect(r.context.postSaveInteractionCount).toBe(100)
   })
 })

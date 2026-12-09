@@ -9,7 +9,6 @@ import { useAdminI18n } from '@/lib/admin-i18n/context'
 export default function CategoriasPage() {
     const { t } = useAdminI18n()
     const categoriesT = t('finance_categories')
-    const common = t('common')
 
     return (
         <div className="space-y-6">

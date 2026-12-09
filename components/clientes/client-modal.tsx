@@ -1,6 +1,7 @@
 'use client'
 
 import { useState, useEffect } from 'react'
+import { useRouter } from 'next/navigation'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -8,18 +9,22 @@ import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
 import { Checkbox } from '@/components/ui/checkbox'
-import { Badge } from '@/components/ui/badge'
 import { createClient } from '@/lib/supabase/client'
 import { toast } from 'sonner'
 import { Loader2, ChevronLeft, ChevronRight, Plus, X } from 'lucide-react'
 import {
     formatPhoneUS,
     isValidPhoneUS,
+    normalizePhone,
     isValidEmail,
     formatZipCode,
     US_STATES
 } from '@/lib/formatters'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
+import { formatCurrencyInput } from '@/lib/formatters'
+import { HORARIOS } from '@/components/agenda/appointment-form/constants'
+import { isServiceTypeRefused, recurrenceChange, recurrenceInputError } from '@/lib/recurrence-form'
+import { runRecurrencesNow } from '@/lib/actions/recurrences'
 
 interface ClientModalProps {
     open: boolean
@@ -32,6 +37,7 @@ interface ServicoTipo {
     codigo: string
     nome: string
     ativo: boolean
+    duracao_base_minutos: number | null
 }
 
 interface Addon {
@@ -40,6 +46,7 @@ interface Addon {
     nome: string
     preco: number
     ativo: boolean
+    minutos_adicionais: number | null
 }
 
 interface DiaServico {
@@ -97,6 +104,9 @@ export function ClientModal({ open, onOpenChange, onSuccess }: ClientModalProps)
     const supabase = createClient()
     const [step, setStep] = useState(1)
     const [isLoading, setIsLoading] = useState(false)
+    // The phone the admin was already warned about: a second Save with the same phone goes through.
+    const [confirmedDuplicatePhone, setConfirmedDuplicatePhone] = useState<string | null>(null)
+    const router = useRouter()
     const [servicosDisponiveis, setServicosDisponiveis] = useState<ServicoTipo[]>([])
     const [addonsDisponiveis, setAddonsDisponiveis] = useState<Addon[]>([])
 
@@ -117,6 +127,8 @@ export function ClientModal({ open, onOpenChange, onSuccess }: ClientModalProps)
         square_feet: '',
         // Step 4
         frequencia: 'biweekly',
+        horario: '',
+        valor: '',
         diasServicos: [] as DiaServico[],
         addonsSelecionados: [] as string[],
         // Step 5
@@ -135,8 +147,8 @@ export function ClientModal({ open, onOpenChange, onSuccess }: ClientModalProps)
 
             try {
                 const [servicosRes, addonsRes] = await Promise.all([
-                    supabase.from('servicos_tipos').select('id, codigo, nome, ativo').eq('ativo', true).order('ordem'),
-                    supabase.from('addons').select('id, codigo, nome, preco, ativo').eq('ativo', true).order('ordem')
+                    supabase.from('servicos_tipos').select('id, codigo, nome, ativo, duracao_base_minutos').eq('ativo', true).order('ordem'),
+                    supabase.from('addons').select('id, codigo, nome, preco, ativo, minutos_adicionais').eq('ativo', true).order('ordem')
                 ])
 
                 if (servicosRes.data) setServicosDisponiveis(servicosRes.data)
@@ -171,7 +183,7 @@ export function ClientModal({ open, onOpenChange, onSuccess }: ClientModalProps)
         }
     }
 
-    const handleChange = (key: string, value: any) => {
+    const handleChange = (key: string, value: unknown) => {
         setFormData(prev => ({ ...prev, [key]: value }))
     }
 
@@ -262,10 +274,45 @@ export function ClientModal({ open, onOpenChange, onSuccess }: ClientModalProps)
     }
 
     const handleSubmit = async () => {
+        const telefone = normalizePhone(formData.telefone)
+        if (!telefone) {
+            toast.error(clientsT.modal.validation.phoneInvalid)
+            return
+        }
+        {
+            const inputError = recurrenceInputError(null, formData)
+            if (inputError) {
+                setStep(4)
+                toast.error(inputError === 'days' ? clientsT.modal.validation.recurrenceDaysInvalid : inputError === 'time' ? clientsT.modal.validation.recurrenceTimeInvalid : clientsT.modal.validation.recurrenceValueInvalid)
+                return
+            }
+        }
         setIsLoading(true)
         try {
+            // The same phone twice splits the customer's history, and the chat then talks to the newest row.
+            // `like %digits` also finds rows stored as 1XXXXXXXXXX or +1XXXXXXXXXX. A failed read stops the save.
+            if (confirmedDuplicatePhone !== telefone) {
+                const { data: existing, error: existingError } = await supabase
+                    .from('clientes')
+                    .select('id, nome')
+                    .like('telefone', `%${telefone}`)
+                    .is('deleted_at', null)
+                    .order('created_at', { ascending: false })
+                    .limit(1)
+                if (existingError) throw existingError
+                if (existing?.[0]) {
+                    const { id, nome } = existing[0]
+                    setConfirmedDuplicatePhone(telefone)
+                    toast.warning(clientsT.modal.duplicatePhone(nome), {
+                        duration: Infinity,
+                        closeButton: true,
+                        action: { label: clientsT.modal.duplicateOpen, onClick: () => router.push(`/admin/clientes/${id}`) },
+                    })
+                    return
+                }
+            }
+
             // Preparar dados
-            const diasSelecionados = formData.diasServicos.map(ds => ds.dia)
             const servicoPrincipal = formData.diasServicos[0]?.servico || 'regular'
             const diaPrincipal = formData.diasServicos[0]?.dia || 'monday'
 
@@ -274,7 +321,7 @@ export function ClientModal({ open, onOpenChange, onSuccess }: ClientModalProps)
                 .from('clientes')
                 .insert([{
                     nome: formData.nome.trim(),
-                    telefone: formData.telefone.trim(),
+                    telefone,
                     email: formData.email.trim() || null,
                     endereco_completo: formData.endereco_completo.trim(),
                     cidade: formData.cidade.trim() || null,
@@ -288,7 +335,8 @@ export function ClientModal({ open, onOpenChange, onSuccess }: ClientModalProps)
                     tipo_servico_padrao: servicoPrincipal,
                     frequencia: formData.frequencia,
                     dia_preferido: diaPrincipal,
-                    status: 'lead',
+                    // a recurring customer is already a customer (after migration 42 nothing else promotes a lead)
+                    status: formData.frequencia !== 'one_time' ? 'ativo' : 'lead',
                     // Acesso
                     acesso_tipo: formData.acesso_tipo,
                     acesso_codigo: formData.acesso_codigo.trim() || null,
@@ -308,34 +356,37 @@ export function ClientModal({ open, onOpenChange, onSuccess }: ClientModalProps)
             // Se for One Time, talvez não precise de reccorencia, mas o sistema pode depender dela.
             // Vamos seguir a lógica: se One Time, não cria recorrência ativa.
 
-            if (formData.frequencia !== 'one_time') {
-                const recurrenceData = {
-                    cliente_id: newClient.id,
-                    frequencia: formData.frequencia,
-                    dia_preferido: diaPrincipal,
-                    tipo_servico: servicoPrincipal,
-                    dias_semana: diasSelecionados,
-                    servicos_por_dia: formData.diasServicos,
-                    addons_selecionados: formData.addonsSelecionados,
-                    ativo: true,
-                    horario: '08:00:00', // Default value to satisfy not-null constraint
-                    valor: 0 // Default value to satisfy not-null constraint
-                }
-
+            // null for a one-time customer; the duration is the chosen service's (Services screen) plus the add-ons' minutes
+            const recurrence = recurrenceChange(null, formData, undefined, Object.fromEntries(servicosDisponiveis.map((s) => [s.codigo, s.duracao_base_minutos ?? 0])), Object.fromEntries(addonsDisponiveis.map((a) => [a.codigo, a.minutos_adicionais ?? 0])))
+            if (recurrence) {
                 const { error: recurrenceError } = await supabase
                     .from('recorrencias')
-                    .insert([recurrenceData])
+                    .insert([{ cliente_id: newClient.id, ...recurrence }])
 
-                if (recurrenceError) throw recurrenceError
+                if (recurrenceError) {
+                    // The customer exists: staying open for a retry would insert it twice. Say what is missing and close as on success.
+                    console.error('Error saving recurrence:', recurrenceError.code)
+                    toast.error(isServiceTypeRefused(recurrenceError) ? `${clientsT.modal.recurrenceNotSaved} ${clientsT.modal.serviceTypeRefused}` : clientsT.modal.recurrenceNotSaved)
+                    onOpenChange(false)
+                    onSuccess?.()
+                    resetForm()
+                    return
+                }
+
+                // The customer and recurrence are saved: a failure here only delays the visits to the nightly job.
+                // The call itself can reject (network drop, tab older than the last deploy): the catch below would then say
+                // "not saved" and keep the modal open, and a second Save would insert the customer again.
+                const generated = await runRecurrencesNow().catch(() => ({ error: 'unreachable' }))
+                if ('error' in generated) toast.warning(clientsT.modal.visitsDeferred)
             }
 
             toast.success(clientsT.modal.success)
             onOpenChange(false)
             onSuccess?.()
             resetForm()
-        } catch (error: any) {
-            console.error('Error saving client:', error)
-            toast.error(clientsT.modal.error)
+        } catch (error) {
+            console.error('Error saving client:', (error as { code?: string })?.code)
+            toast.error(isServiceTypeRefused(error as { code?: string; message?: string }) ? `${clientsT.modal.error}. ${clientsT.modal.serviceTypeRefused}` : clientsT.modal.error)
         } finally {
             setIsLoading(false)
         }
@@ -343,6 +394,7 @@ export function ClientModal({ open, onOpenChange, onSuccess }: ClientModalProps)
 
     const resetForm = () => {
         setStep(1)
+        setConfirmedDuplicatePhone(null)
         setFormData({
             nome: '',
             telefone: '',
@@ -356,6 +408,8 @@ export function ClientModal({ open, onOpenChange, onSuccess }: ClientModalProps)
             bathrooms: '2',
             square_feet: '',
             frequencia: 'biweekly',
+            horario: '',
+            valor: '',
             diasServicos: [],
             addonsSelecionados: [],
             acesso_tipo: 'client_home',
@@ -553,6 +607,34 @@ export function ClientModal({ open, onOpenChange, onSuccess }: ClientModalProps)
                                 </Select>
                             </div>
 
+                            {formData.frequencia !== 'one_time' && (
+                                <div className="grid grid-cols-2 gap-4">
+                                    <div className="space-y-2">
+                                        <Label>{t('agenda').form?.startTime} *</Label>
+                                        <Select value={formData.horario} onValueChange={v => handleChange('horario', v)}>
+                                            <SelectTrigger className="bg-white border-gray-200 shadow-sm"><SelectValue /></SelectTrigger>
+                                            <SelectContent>
+                                                {HORARIOS.map(h => (
+                                                    <SelectItem key={h} value={h}>{h}</SelectItem>
+                                                ))}
+                                            </SelectContent>
+                                        </Select>
+                                    </div>
+                                    <div className="space-y-2">
+                                        <Label>{clientsT.modal.fields.visitValue} *</Label>
+                                        <div className="relative">
+                                            <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground">$</span>
+                                            <Input
+                                                value={formData.valor}
+                                                onChange={e => handleChange('valor', formatCurrencyInput(e.target.value))}
+                                                placeholder="0.00"
+                                                className="pl-7 bg-white border-gray-200 shadow-sm"
+                                            />
+                                        </div>
+                                    </div>
+                                </div>
+                            )}
+
                             <div className="space-y-2">
                                 <div className="flex items-center justify-between">
                                     <Label>{clientsT.modal.fields.daysAndServices}</Label>
@@ -605,6 +687,7 @@ export function ClientModal({ open, onOpenChange, onSuccess }: ClientModalProps)
 
                             <div className="space-y-2">
                                 <Label>{clientsT.modal.fields.addons}</Label>
+                                <p className="text-xs text-muted-foreground">{clientsT.modal.fields.addonsNote}</p>
                                 <div className="grid grid-cols-2 gap-2">
                                     {addonsDisponiveis.map(addon => (
                                         <div
@@ -613,7 +696,7 @@ export function ClientModal({ open, onOpenChange, onSuccess }: ClientModalProps)
                                             className={`p-2 border rounded cursor-pointer flex items-center gap-2 ${formData.addonsSelecionados.includes(addon.codigo) ? 'bg-[#FDF8F6] border-[#C48B7F]' : 'hover:bg-gray-50'}`}
                                         >
                                             <Checkbox checked={formData.addonsSelecionados.includes(addon.codigo)} />
-                                            <span className="text-sm">{addon.nome} (+${addon.preco})</span>
+                                            <span className="text-sm">{addon.nome}</span>
                                         </div>
                                     ))}
                                 </div>

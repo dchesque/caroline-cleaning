@@ -10,13 +10,16 @@ import {
     Mail,
     User,
     Clock,
-    DollarSign,
     PawPrint,
     Building,
     Sparkles
 } from 'lucide-react'
 import { format } from 'date-fns'
 import { ptBR } from 'date-fns/locale'
+import { formatPhoneUS } from '@/lib/formatters'
+import { todayNY } from '@/lib/utils'
+import { formatDate } from '@/lib/format-date'
+import { recurrenceFormFromRow } from '@/lib/recurrence-form'
 
 const FREQUENCIA_LABELS: Record<string, string> = {
     weekly: 'Semanal',
@@ -61,37 +64,66 @@ const STATUS_LABELS: Record<string, { label: string; color: string }> = {
 }
 
 interface TabInfoProps {
-    client: any
+    client: {
+        id: string
+        status: string
+        created_at: string
+        telefone?: string | null
+        email?: string | null
+        endereco_completo?: string | null
+        endereco_linha?: string | null
+        endereco_linha2?: string | null
+        cidade?: string | null
+        estado?: string | null
+        zip_code?: string | null
+        origem?: string | null
+        data_aniversario?: string | null
+        tipo_residencia?: string | null
+        square_feet?: number | string | null
+        bedrooms?: number | string | null
+        bathrooms?: number | string | null
+        tem_pets?: boolean | null
+        pets_detalhes?: string | null
+        acesso_tipo?: string | null
+        acesso_codigo?: string | null
+        acesso_instrucoes?: string | null
+        tipo_servico_padrao?: string | null
+        frequencia?: string | null
+        dia_preferido?: string | null
+    }
 }
 
 export async function TabInfo({ client }: TabInfoProps) {
     const supabase = await createClient()
 
-    // Buscar recorrência do cliente
-    const { data: recorrencia } = await supabase
-        .from('recorrencias')
-        .select('*')
-        .eq('cliente_id', client.id)
-        .eq('ativo', true)
-        .single()
-
-    // Buscar tipos de serviço para labels
-    const { data: servicosTipos } = await supabase
-        .from('servicos_tipos')
-        .select('codigo, nome')
+    const [{ data: recorrencia }, { data: servicosTipos }, { data: addonsData }] = await Promise.all([
+        // The active plan (the newest, as the edit-client form reads it). `.single()` would show "none" for two active rows.
+        supabase
+            .from('recorrencias')
+            .select('*')
+            .eq('cliente_id', client.id)
+            .eq('ativo', true)
+            .order('created_at', { ascending: false })
+            .limit(1)
+            .maybeSingle(),
+        // Buscar tipos de serviço para labels
+        supabase
+            .from('servicos_tipos')
+            .select('codigo, nome'),
+        // Buscar addons para labels
+        supabase
+            .from('addons')
+            .select('codigo, nome'),
+    ])
 
     const servicosMap = servicosTipos?.reduce((acc, s) => ({ ...acc, [s.codigo]: s.nome }), {} as Record<string, string>) || {}
 
-    // Buscar addons para labels
-    const { data: addonsData } = await supabase
-        .from('addons')
-        .select('codigo, nome')
-
     const addonsMap = addonsData?.reduce((acc, a) => ({ ...acc, [a.codigo]: a.nome }), {} as Record<string, string>) || {}
 
-    // Parse dados da recorrência
-    const servicosPorDia = recorrencia?.servicos_por_dia || []
-    const addonsSelecionados = recorrencia?.addons_selecionados || []
+    // What the plan really is, read from its own row: a plan made in the Agenda or by a contract has no
+    // `servicos_por_dia`, and the customer's default day and service are not the plan's.
+    const plan = recorrencia ? recurrenceFormFromRow(recorrencia) : null
+    const addonsSelecionados: string[] = plan?.addonsSelecionados ?? []
 
     const status = STATUS_LABELS[client.status] || STATUS_LABELS.lead
 
@@ -116,7 +148,7 @@ export async function TabInfo({ client }: TabInfoProps) {
                             <span className="text-sm text-muted-foreground">Telefone</span>
                             <span className="text-sm font-medium flex items-center gap-1">
                                 <Phone className="w-3 h-3" />
-                                {client.telefone}
+                                {formatPhoneUS(client.telefone)}
                             </span>
                         </div>
                         {client.email && (
@@ -139,7 +171,8 @@ export async function TabInfo({ client }: TabInfoProps) {
                         <div className="flex items-center justify-between">
                             <span className="text-sm text-muted-foreground">Cliente desde</span>
                             <span className="text-sm font-medium">
-                                {format(new Date(client.created_at), "dd/MM/yyyy")}
+                                {/* server-rendered: the day on the company's clock, not the container's */}
+                                {formatDate(todayNY(new Date(client.created_at)))}
                             </span>
                         </div>
                         {client.origem && (
@@ -204,7 +237,7 @@ export async function TabInfo({ client }: TabInfoProps) {
                                 <Building className="w-5 h-5 mx-auto text-[#C48B7F] mb-1" />
                                 <p className="text-xs text-muted-foreground">Tipo</p>
                                 <p className="font-semibold text-sm">
-                                    {TIPO_RESIDENCIA_LABELS[client.tipo_residencia] || '-'}
+                                    {TIPO_RESIDENCIA_LABELS[client.tipo_residencia ?? ''] || '-'}
                                 </p>
                             </div>
                             <div className="text-center p-3 bg-gray-50 rounded-lg">
@@ -241,7 +274,7 @@ export async function TabInfo({ client }: TabInfoProps) {
                             <div className="flex items-center justify-between">
                                 <span className="text-sm text-muted-foreground">Tipo de Acesso</span>
                                 <Badge variant="outline">
-                                    {ACESSO_LABELS[client.acesso_tipo] || 'Não informado'}
+                                    {ACESSO_LABELS[client.acesso_tipo ?? ''] || 'Não informado'}
                                 </Badge>
                             </div>
                             {client.acesso_codigo && (
@@ -288,12 +321,12 @@ export async function TabInfo({ client }: TabInfoProps) {
                     </CardTitle>
                 </CardHeader>
                 <CardContent>
-                    {!recorrencia && servicosPorDia.length === 0 ? (
+                    {!recorrencia || !plan ? (
                         <div className="text-center py-6 text-muted-foreground">
                             <Calendar className="w-8 h-8 mx-auto mb-2 opacity-50" />
                             <p>Nenhuma recorrência configurada</p>
                             <p className="text-xs mt-1">
-                                Serviço padrão: {servicosMap[client.tipo_servico_padrao] || client.tipo_servico_padrao || '-'}
+                                Serviço padrão: {servicosMap[client.tipo_servico_padrao ?? ''] || client.tipo_servico_padrao || '-'}
                             </p>
                         </div>
                     ) : (
@@ -303,16 +336,17 @@ export async function TabInfo({ client }: TabInfoProps) {
                                 <Clock className="w-5 h-5 text-[#C48B7F]" />
                                 <div>
                                     <p className="text-sm font-medium">
-                                        {FREQUENCIA_LABELS[recorrencia?.frequencia || client.frequencia] || 'Não definida'}
+                                        {FREQUENCIA_LABELS[plan.frequencia] || 'Não definida'}{plan.horario ? ` · ${plan.horario}` : ''}
                                     </p>
-                                    <p className="text-xs text-muted-foreground">Frequência de atendimento</p>
+                                    <p className="text-xs text-muted-foreground">Frequência e horário de atendimento</p>
                                 </div>
-                                {recorrencia?.valor && (
+                                {/* recorrencias.valor is the final price of each visit: discount and add-ons are inside it */}
+                                {Number(recorrencia.valor) > 0 && (
                                     <div className="ml-auto text-right">
                                         <p className="text-sm font-bold text-[#C48B7F]">
                                             ${Number(recorrencia.valor).toFixed(2)}
                                         </p>
-                                        <p className="text-xs text-muted-foreground">por visita</p>
+                                        <p className="text-xs text-muted-foreground">por visita (valor final)</p>
                                     </div>
                                 )}
                             </div>
@@ -321,49 +355,39 @@ export async function TabInfo({ client }: TabInfoProps) {
                             <div>
                                 <p className="text-sm font-medium mb-2">Dias de atendimento:</p>
                                 <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                                    {servicosPorDia.length > 0 ? (
-                                        servicosPorDia.map((item: any, index: number) => (
-                                            <div
-                                                key={index}
-                                                className="flex items-center gap-3 p-3 border rounded-lg"
-                                            >
-                                                <div className="w-2 h-2 rounded-full bg-[#C48B7F]" />
-                                                <div>
-                                                    <p className="font-medium text-sm">
-                                                        {DIA_LABELS[item.dia] || item.dia}
-                                                    </p>
-                                                    <p className="text-xs text-muted-foreground">
-                                                        {servicosMap[item.servico] || item.servico}
-                                                    </p>
-                                                </div>
-                                            </div>
-                                        ))
-                                    ) : (
-                                        <div className="flex items-center gap-3 p-3 border rounded-lg">
+                                    {plan.diasServicos.map((item, index) => (
+                                        <div
+                                            key={index}
+                                            className="flex items-center gap-3 p-3 border rounded-lg"
+                                        >
                                             <div className="w-2 h-2 rounded-full bg-[#C48B7F]" />
                                             <div>
                                                 <p className="font-medium text-sm">
-                                                    {DIA_LABELS[client.dia_preferido] || client.dia_preferido || 'Não definido'}
+                                                    {DIA_LABELS[item.dia] || item.dia}
                                                 </p>
                                                 <p className="text-xs text-muted-foreground">
-                                                    {servicosMap[client.tipo_servico_padrao] || client.tipo_servico_padrao}
+                                                    {servicosMap[item.servico] || item.servico}
                                                 </p>
                                             </div>
                                         </div>
-                                    )}
+                                    ))}
                                 </div>
                             </div>
 
                             {/* Addons */}
                             {addonsSelecionados.length > 0 && (
                                 <div className="mt-4">
-                                    <p className="text-sm font-medium mb-2">Serviços Adicionais:</p>
+                                    <p className="text-sm font-medium mb-2">Serviços Adicionais (em cada visita, já incluídos no valor):</p>
                                     <div className="flex flex-wrap gap-2">
-                                        {addonsSelecionados.map((codigo: string) => (
-                                            <Badge key={codigo} className="bg-[#C48B7F]">
-                                                {addonsMap[codigo] || codigo}
-                                            </Badge>
-                                        ))}
+                                        {/* a quantity of 2 is stored as the same code twice: one badge with its count */}
+                                        {[...new Set<string>(addonsSelecionados)].map((codigo) => {
+                                            const quantity = addonsSelecionados.filter((c: string) => c === codigo).length
+                                            return (
+                                                <Badge key={codigo} className="bg-[#C48B7F]">
+                                                    {addonsMap[codigo] || codigo}{quantity > 1 ? ` ×${quantity}` : ''}
+                                                </Badge>
+                                            )
+                                        })}
                                     </div>
                                 </div>
                             )}

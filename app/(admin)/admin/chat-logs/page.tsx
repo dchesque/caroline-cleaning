@@ -1,7 +1,7 @@
 // app/(admin)/admin/chat-logs/page.tsx
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { useRouter } from 'next/navigation'
 import { Card, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
@@ -18,8 +18,16 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { RefreshCw, Trash2 } from 'lucide-react'
+import { toast } from 'sonner'
+import { toTimestampBounds } from '@/lib/date-range'
 import { SessionList } from './components/SessionList'
 import { SessionSummary } from '@/lib/services/chat-logger'
+
+// Calendar day in the company timezone, N days back (YYYY-MM-DD).
+function dayInNY(daysAgo: number) {
+  const d = new Date(Date.now() - daysAgo * 86_400_000)
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(d)
+}
 
 export default function ChatLogsPage() {
   const router = useRouter()
@@ -37,18 +45,25 @@ export default function ChatLogsPage() {
   const [hasErrors, setHasErrors] = useState(false)
   const [dateRange, setDateRange] = useState('7')
 
-  const fetchSessions = async (page = 1) => {
+  // The same interval feeds the list and the delete, so the count shown is what gets deleted.
+  // The range counts today: "Hoje" (1) starts today, "7 dias" starts 6 days back.
+  const periodFrom = dayInNY(parseInt(dateRange) - 1)
+  const periodTo = dayInNY(0)
+  // Business days in New York. The list filters with lte, the delete with lt: 1 ms before the exclusive end is the same set.
+  const bounds = toTimestampBounds({ start: periodFrom, end: periodTo })
+  const listFrom = bounds.from
+  const listTo = new Date(Date.parse(bounds.to) - 1).toISOString()
+
+  const fetchSessions = useCallback(async (page = 1) => {
     setIsLoading(true)
     setError(null)
 
     try {
-      const from = new Date()
-      from.setDate(from.getDate() - parseInt(dateRange))
-
       const params = new URLSearchParams({
         page: String(page),
         page_size: '20',
-        from: from.toISOString(),
+        from: listFrom,
+        to: listTo,
         has_errors: String(hasErrors),
       })
 
@@ -69,11 +84,11 @@ export default function ChatLogsPage() {
     } finally {
       setIsLoading(false)
     }
-  }
+  }, [listFrom, listTo, hasErrors])
 
   useEffect(() => {
     fetchSessions(1)
-  }, [hasErrors, dateRange])
+  }, [fetchSessions])
 
   const handleSelect = (id: string) => {
     setSelectedId(id)
@@ -85,21 +100,22 @@ export default function ChatLogsPage() {
     setError(null)
 
     try {
-      const res = await fetch('/api/admin/chat-logs/delete-all', {
+      const qs = new URLSearchParams({ from: periodFrom, to: periodTo })
+      const res = await fetch(`/api/admin/chat-logs/delete-all?${qs}`, {
         method: 'DELETE',
       })
 
       if (!res.ok) {
-        const data = await res.json()
+        const data = await res.json().catch(() => ({}))
         throw new Error(data.error || 'Failed to delete logs')
       }
 
-      const data = await res.json()
-
+      const data = await res.json().catch(() => ({}))
+      toast.success(`${data.deleted ?? 0} logs excluidos`)
       setShowDeleteDialog(false)
       fetchSessions(1)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erro ao excluir logs')
+      toast.error(err instanceof Error ? err.message : 'Erro ao excluir logs')
     } finally {
       setIsDeleting(false)
     }
@@ -119,10 +135,11 @@ export default function ChatLogsPage() {
             variant="destructive"
             size="sm"
             onClick={() => setShowDeleteDialog(true)}
-            disabled={isLoading || pagination.total_count === 0}
+            disabled={isLoading || hasErrors || pagination.total_count === 0}
+            title={hasErrors ? 'Desmarque "Apenas com erros" para excluir o periodo' : undefined}
           >
             <Trash2 className="w-4 h-4 mr-2" />
-            Excluir Todos
+            Excluir periodo
           </Button>
           <Button variant="outline" onClick={() => fetchSessions(pagination.page)}>
             <RefreshCw className="w-4 h-4 mr-2" />
@@ -218,19 +235,22 @@ export default function ChatLogsPage() {
       <AlertDialog open={showDeleteDialog} onOpenChange={setShowDeleteDialog}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Excluir todos os logs?</AlertDialogTitle>
+            <AlertDialogTitle>Excluir os logs do periodo?</AlertDialogTitle>
             <AlertDialogDescription>
-              Esta ação não pode ser desfeita. Isso irá excluir permanentemente todos os {pagination.total_count} logs de conversa.
+              Esta ação não pode ser desfeita. Isso irá excluir permanentemente os logs de {pagination.total_count} sessões de {periodFrom} a {periodTo}. Logs fora desse período não são afetados.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel disabled={isDeleting}>Cancelar</AlertDialogCancel>
             <AlertDialogAction
-              onClick={handleDeleteAll}
+              onClick={(e) => {
+                e.preventDefault() // keep the dialog open until the request succeeds
+                handleDeleteAll()
+              }}
               disabled={isDeleting}
               className="bg-red-600 hover:bg-red-700 focus:ring-red-600"
             >
-              {isDeleting ? 'Excluindo...' : 'Excluir Todos'}
+              {isDeleting ? 'Excluindo...' : 'Excluir periodo'}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

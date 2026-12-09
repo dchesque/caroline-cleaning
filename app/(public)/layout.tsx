@@ -1,26 +1,54 @@
+import type { Metadata } from 'next'
+
+import { ChatOffFallback } from '@/components/chat/chat-off-fallback'
 import { ChatWidget } from '@/components/chat/chat-widget'
 import { AnnouncementBar } from '@/components/landing/announcement-bar'
+import { ChatAvailabilityProvider } from '@/components/landing/chat-availability'
 import { Header } from '@/components/landing/header'
 import { TrackingProvider } from '@/components/tracking/tracking-provider'
-import { Suspense } from 'react'
 
+import { DEFAULT_SETTINGS } from '@/lib/business-config'
+import { resolveChatMode } from '@/lib/env'
 import { getBusinessSettingsServer } from '@/lib/business-config-server'
 import { BusinessSettingsProvider } from '@/lib/context/business-settings-context'
+import { getSiteUrl } from '@/lib/site-url'
 import type { TrackingConfig } from '@/lib/tracking/types'
+
+// shortcut: every public page is dynamic because CHAT_MODE is a runtime env; switch to ISR if traffic grows.
+// Without this /privacy and /terms are prerendered at build, with no CHAT_MODE, so they would open the full chat.
+export const dynamic = 'force-dynamic'
+
+export async function generateMetadata(): Promise<Metadata> {
+    const s = await getBusinessSettingsServer()
+    const base = getSiteUrl()
+    const title = s.seo_title || undefined
+    const description = s.seo_description || undefined
+    const image = s.seo_og_image || s.business_logo || undefined
+    return {
+        metadataBase: new URL(base),
+        title,
+        description,
+        alternates: { canonical: './' },
+        openGraph: { title, description, url: './', images: image ? [image] : undefined },
+        twitter: { card: 'summary_large_image', title, description, images: image ? [image] : undefined },
+    }
+}
 
 export default async function PublicLayout({
     children,
 }: {
     children: React.ReactNode
 }) {
-    const settings = await getBusinessSettingsServer()
+    const stored = await getBusinessSettingsServer()
+    // A blanked assistant name falls back here, once, for the whole site. The phone is not changed here:
+    // every public place reads it through resolvePublicPhone, so text and links come from one number.
+    const settings = { ...stored, ai_name: stored.ai_name || DEFAULT_SETTINGS.ai_name }
 
     // Resolve chat mode server-side from env (no NEXT_PUBLIC_ prefix so it's
     // not baked into the client bundle — changing the env var + restarting the
     // server is enough to flip between flows, no rebuild required).
     // Falls back to the legacy NEXT_PUBLIC_CHAT_MODE for backwards compatibility.
-    const rawMode = process.env.CHAT_MODE ?? process.env.NEXT_PUBLIC_CHAT_MODE ?? 'full'
-    const chatMode = rawMode === 'lead' ? 'lead' : 'full'
+    const chatMode = resolveChatMode()
 
     // Derive tracking config server-side so pixel scripts mount on first
     // render (avoids client fetch roundtrip delay for Pixel Helper detection).
@@ -35,7 +63,7 @@ export default async function PublicLayout({
         meta_pixel_id: asStr(settings.tracking_meta_pixel_id),
         meta_access_token: '',
         meta_capi_enabled: !!settings.tracking_meta_capi_enabled,
-        meta_test_event_code: asStr(settings.tracking_meta_test_event_code),
+        meta_test_event_code: '', // server-side only (CAPI); no client code reads it
         google_ads_enabled: !!settings.tracking_google_ads_enabled,
         google_ads_id: asStr(settings.tracking_google_ads_id),
         google_ads_label: asStr(settings.tracking_google_ads_label),
@@ -51,19 +79,21 @@ export default async function PublicLayout({
         custom_body_scripts: asStr(settings.tracking_custom_body_scripts),
     }
 
+    const chatOn = settings.chat_enabled !== false
+
     return (
-        <Suspense fallback={null}>
-            <TrackingProvider initialConfig={initialTrackingConfig}>
-                <BusinessSettingsProvider initialSettings={settings}>
+        <TrackingProvider initialConfig={initialTrackingConfig}>
+            <BusinessSettingsProvider initialSettings={settings}>
+                <ChatAvailabilityProvider value={chatOn ? chatMode : 'off'}>
                     <div className="min-h-screen bg-desert-storm">
                         <AnnouncementBar />
                         <Header />
                         {children}
-                        <ChatWidget mode={chatMode} />
+                        {chatOn ? <ChatWidget mode={chatMode} /> : <ChatOffFallback />}
                     </div>
-                </BusinessSettingsProvider>
-            </TrackingProvider>
-        </Suspense>
+                </ChatAvailabilityProvider>
+            </BusinessSettingsProvider>
+        </TrackingProvider>
     )
 }
 

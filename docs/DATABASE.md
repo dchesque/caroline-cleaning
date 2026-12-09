@@ -4,6 +4,8 @@
 **Data:** Dezembro 2024  
 **Referência:** PRD v5.0
 
+> Snapshot of the December 2024 design (text in Portuguese). Where it differs, `supabase/schema.sql` and `supabase/migrations/` are right. The RLS rules (section 6) change with migrations 34, 35 and 36, which are not applied yet.
+
 ---
 
 ## ÍNDICE
@@ -1401,64 +1403,7 @@ INSERT INTO public.precos_base (bedrooms, bathrooms, preco_minimo, preco_maximo,
 
 ## 11. MIGRAÇÕES
 
-### Ordem de execução
-
-Execute os scripts na seguinte ordem:
-
-1. **01_extensions.sql** - Extensões necessárias
-2. **02_types.sql** - Enums e tipos customizados
-3. **03_tables.sql** - Criação das tabelas
-4. **04_indexes.sql** - Índices
-5. **05_functions.sql** - Funções
-6. **06_triggers.sql** - Triggers
-7. **07_views.sql** - Views
-8. **08_rls.sql** - Row Level Security
-9. **09_seeds.sql** - Dados iniciais
-
-### Script completo de migração
-
-```sql
--- ================================================
--- Chesque PREMIUM CLEANING - SCHEMA COMPLETO
--- Execute este script no SQL Editor do Supabase
--- ================================================
-
--- 1. EXTENSÕES
-CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
-CREATE EXTENSION IF NOT EXISTS "pgcrypto";
-
--- 2. FUNÇÃO UPDATED_AT
-CREATE OR REPLACE FUNCTION public.handle_updated_at()
-RETURNS TRIGGER AS $$
-BEGIN
-  NEW.updated_at = NOW();
-  RETURN NEW;
-END;
-$$ LANGUAGE plpgsql;
-
--- 3. TABELAS
--- (incluir todas as CREATE TABLE definidas acima)
-
--- 4. ÍNDICES
--- (incluir todos os CREATE INDEX definidos acima)
-
--- 5. TRIGGERS
--- (incluir todos os CREATE TRIGGER definidos acima)
-
--- 6. FUNÇÕES
--- (incluir todas as funções definidas acima)
-
--- 7. VIEWS
--- (incluir todas as views definidas acima)
-
--- 8. RLS
--- (incluir todas as políticas de RLS definidas acima)
-
--- 9. SEEDS
--- (incluir todos os INSERTs de dados iniciais)
-
--- FIM
-```
+The real files are in `supabase/migrations/` (numbered 00 to 46; there is no 45). The current schema is `supabase/schema.sql`. The files `01_extensions.sql` ... `09_seeds.sql` that this document used to list do not exist. Files 33 to 46 are written and **not applied**; the order to apply them is in [DEPLOYMENT.md](DEPLOYMENT.md#5-migrations-order).
 
 ---
 

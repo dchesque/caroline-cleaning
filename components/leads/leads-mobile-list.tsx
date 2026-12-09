@@ -4,7 +4,7 @@ import { UnifiedLead } from '@/types/leads'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Eye, MapPin, Clock, MessageSquare, MessageSquareOff } from 'lucide-react'
+import { Eye, MapPin, Clock, MessageSquare } from 'lucide-react'
 import { formatDistanceToNow } from 'date-fns'
 import { ptBR, enUS } from 'date-fns/locale'
 

@@ -7,6 +7,9 @@ import { CarolLLM } from '../llm'
 // Re-export SessionContext so consumers can import from one place
 export type { SessionContext, SlotInfo }
 
+/** Tries on the same collection step before Carol offers a call back. */
+export const MAX_COLLECTION_RETRIES = 3
+
 // ═══════════════════════════════════════════
 // STATES
 // ═══════════════════════════════════════════
@@ -18,6 +21,8 @@ export type CarolState =
   | 'COLLECT_PHONE'
   | 'CONFIRM_PHONE'
   | 'LOOKUP_CUSTOMER'
+  // An existing account: the code texted to its phone must be typed before anything of it is read
+  | 'VERIFY_PHONE'
   // New customer
   | 'NEW_CUSTOMER_NAME'
   | 'EXPLAIN_FIRST_VISIT'
@@ -40,8 +45,8 @@ export type CarolState =
   | 'COLLECT_TIME'
   | 'CREATE_BOOKING'
   | 'CONFIRM_SUMMARY'
+  // No longer asked: kept for sessions the old "SMS or WhatsApp?" question left there
   | 'COLLECT_PREFERENCE'
-  | 'UPDATE_PREFERENCE'
   // Cancel flow
   | 'SHOW_APPOINTMENTS'
   | 'SELECT_APPOINTMENT'

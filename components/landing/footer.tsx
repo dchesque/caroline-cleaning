@@ -1,30 +1,18 @@
 import Link from 'next/link'
-import { Facebook, Instagram, Twitter, MapPin, Phone, Mail, Clock, MessageCircle } from 'lucide-react'
-import { createClient } from '@/lib/supabase/server'
-
-import { getBusinessSettingsServer } from '@/lib/business-config-server'
-import { Button } from '@/components/ui/button'
+import { Facebook, Instagram, Twitter, MapPin, Mail } from 'lucide-react'
+import { getBusinessSettingsServer, getPublicServiceAreas } from '@/lib/business-config-server'
 import { FooterContactLinks } from '@/components/landing/footer-contact-links'
+import { resolvePublicPhone } from '@/lib/business-config'
+import { serviceAreaText } from '@/lib/formatters'
 
 async function getFooterData() {
-    const supabase = await createClient()
-
-    const settings = await getBusinessSettingsServer()
-
-    const { data: areas } = await supabase
-        .from('areas_atendidas')
-        .select('nome, cidade, estado')
-        .eq('ativo', true)
-        .order('nome')
-
-    return {
-        config: settings,
-        areas: areas || []
-    }
+    const [config, areas] = await Promise.all([getBusinessSettingsServer(), getPublicServiceAreas()])
+    return { config, areas }
 }
 
 export async function Footer() {
     const { config, areas } = await getFooterData()
+    const address = config.business_address || serviceAreaText(areas)
 
     return (
         <footer className="bg-foreground text-brandy-rose-100 py-12 md:py-16">
@@ -37,22 +25,22 @@ export async function Footer() {
                                 {config.business_name || 'Chesque'}
                             </span>
                         </Link>
-                        <p className="text-sm text-brandy-rose-200/80 mb-6">
-                            {config.business_description || 'Serving Fort Mill, SC, Charlotte, NC, and nearby cities with premium cleaning services tailored to your lifestyle.'}
-                        </p>
+                        {config.business_description && (
+                            <p className="text-sm text-brandy-rose-200/80 mb-6">{config.business_description}</p>
+                        )}
                         <div className="flex gap-4">
                             {config.social_facebook && (
-                                <a href={config.social_facebook} className="hover:text-white transition-colors" target="_blank" rel="noopener noreferrer">
+                                <a href={config.social_facebook} aria-label="Facebook" className="hover:text-white transition-colors" target="_blank" rel="noopener noreferrer">
                                     <Facebook className="w-5 h-5" />
                                 </a>
                             )}
                             {config.social_instagram && (
-                                <a href={config.social_instagram} className="hover:text-white transition-colors" target="_blank" rel="noopener noreferrer">
+                                <a href={config.social_instagram} aria-label="Instagram" className="hover:text-white transition-colors" target="_blank" rel="noopener noreferrer">
                                     <Instagram className="w-5 h-5" />
                                 </a>
                             )}
                             {config.social_twitter && (
-                                <a href={config.social_twitter} className="hover:text-white transition-colors" target="_blank" rel="noopener noreferrer">
+                                <a href={config.social_twitter} aria-label="Twitter" className="hover:text-white transition-colors" target="_blank" rel="noopener noreferrer">
                                     <Twitter className="w-5 h-5" />
                                 </a>
                             )}
@@ -64,43 +52,40 @@ export async function Footer() {
                         <h3 className="text-white font-semibold mb-6">Company</h3>
                         <ul className="space-y-4 text-sm">
                             <li><Link href="/" className="hover:text-white transition-colors">Home</Link></li>
-                            <li><Link href="#services" className="hover:text-white transition-colors">Services</Link></li>
-                            <li><Link href="#about" className="hover:text-white transition-colors">About Us</Link></li>
+                            <li><Link href="/#services" className="hover:text-white transition-colors">Services</Link></li>
+                            <li><Link href="/#about" className="hover:text-white transition-colors">About Us</Link></li>
                         </ul>
                     </div>
 
                     {/* Service Areas */}
-                    <div className="col-span-1">
-                        <h3 className="text-white font-semibold mb-6">Service Areas</h3>
-                        <p className="text-sm text-brandy-rose-200/80 leading-relaxed">
-                            {areas.length > 0 ? (
-                                areas.map(area => {
+                    {areas.length > 0 && (
+                        <div className="col-span-1">
+                            <h3 className="text-white font-semibold mb-6">Service Areas</h3>
+                            <p className="text-sm text-brandy-rose-200/80 leading-relaxed">
+                                {areas.map(area => {
                                     const areaName = area.nome;
                                     const suffix = area.nome !== area.cidade ? `, ${area.cidade}` : (area.estado ? `, ${area.estado}` : '');
                                     return `${areaName}${suffix}`;
-                                }).join(' • ')
-                            ) : (
-                                'Fort Mill, SC • Charlotte, NC • Matthews, NC • Pineville, NC'
-                            )}
-                        </p>
-                    </div>
+                                }).join(' • ')}
+                            </p>
+                        </div>
+                    )}
 
                     {/* Contact */}
-                    <div className="col-span-1">
+                    <div id="footer-contact" className="col-span-1">
                         <h3 className="text-white font-semibold mb-6">Contact</h3>
                         <ul className="space-y-4 text-sm">
-                            <FooterContactLinks
-                                phone={config.business_phone || '+18037921351'}
-                                phoneDisplay={config.business_phone_display || '(803) 792-1351'}
-                            />
+                            <FooterContactLinks phone={resolvePublicPhone(config)} />
                             <li className="flex gap-3">
                                 <Mail className="w-5 h-5 text-brandy-rose-500 shrink-0" />
                                 <span>{config.business_email || 'hello@chesquecleaning.com'}</span>
                             </li>
-                            <li className="flex gap-3">
-                                <MapPin className="w-5 h-5 text-brandy-rose-500 shrink-0" />
-                                <span>{config.business_address || 'Fort Mill, SC • Charlotte, NC'}</span>
-                            </li>
+                            {address && (
+                                <li className="flex gap-3">
+                                    <MapPin className="w-5 h-5 text-brandy-rose-500 shrink-0" />
+                                    <span>{address}</span>
+                                </li>
+                            )}
                         </ul>
                     </div>
                 </div>

@@ -1,14 +1,13 @@
 'use client'
 import { Button } from '@/components/ui/button'
-import { X, Minimize2, MessageCircle } from 'lucide-react'
+import { X, MessageCircle } from 'lucide-react'
 import { useBusinessSettings } from '@/lib/context/business-settings-context'
 
 interface ChatHeaderProps {
     onClose: () => void
-    onMinimize?: () => void
 }
 
-export function ChatHeader({ onClose, onMinimize }: ChatHeaderProps) {
+export function ChatHeader({ onClose }: ChatHeaderProps) {
     const settings = useBusinessSettings()
 
     return (
@@ -26,12 +25,7 @@ export function ChatHeader({ onClose, onMinimize }: ChatHeaderProps) {
                 </div>
             </div>
             <div className="flex items-center gap-1">
-                {onMinimize && (
-                    <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground" onClick={onMinimize}>
-                        <Minimize2 className="w-4 h-4" />
-                    </Button>
-                )}
-                <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground" onClick={onClose}>
+                <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground" onClick={onClose} aria-label="Close chat">
                     <X className="w-4 h-4" />
                 </Button>
             </div>

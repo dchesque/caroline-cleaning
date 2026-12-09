@@ -1,7 +1,11 @@
 // lib/ai/state-machine/handlers/guardrail.ts
 
-import type { StateHandler, CarolState, HandlerResult } from '../types'
+import type { StateHandler, HandlerResult } from '../types'
+import { MAX_COLLECTION_RETRIES } from '../types'
+import { extractZipFromAddress } from '../validators'
+import { askAgain } from './ask-again'
 import type { SessionContext } from '@/lib/services/carol-services'
+import { getServiceAreaCities } from '../../coverage'
 
 /**
  * Route to the appropriate state based on a classified intent.
@@ -13,6 +17,12 @@ export function routeByIntent(
   context: SessionContext,
   message: string,
 ): HandlerResult | null {
+  const routed = routeTo(intent, context, message)
+  // A new request starts here: a reschedule left unfinished must not cancel anything in what comes next
+  return routed && { ...routed, contextUpdates: { ...routed.contextUpdates, reschedule_from_id: null } }
+}
+
+function routeTo(intent: string, context: SessionContext, message: string): HandlerResult | null {
   switch (intent) {
     case 'schedule': {
       if (context.is_returning && context.cliente_endereco) {
@@ -113,16 +123,14 @@ export function routeByIntent(
  * Returns to previousState or DETECT_INTENT.
  */
 export const handleGuardrail: StateHandler = async (_message, context, _services, llm) => {
-  const response = await llm.generate('guardrail', {
-    name: context.cliente_nome,
-  })
+  const response = await llm.generate('guardrail', {})
 
-  let returnState = context.previousState ?? 'DETECT_INTENT'
+  const returnState = context.previousState ?? 'DETECT_INTENT'
 
   // Prevent self-loop and ping-pong
   if (returnState === 'GUARDRAIL' || returnState === 'DETECT_INTENT') {
     const guardrailRetries = (context._guardrail_retries || 0) + 1
-    if (guardrailRetries >= 3) {
+    if (guardrailRetries >= MAX_COLLECTION_RETRIES) {
       return {
         nextState: 'ASK_CALLBACK_TIME',
         response,
@@ -156,28 +164,55 @@ export const handleUpdateClientInfo: StateHandler = async (message, context, ser
     }
   }
 
-  // Use LLM to extract what field(s) to update
-  const extracted = await llm.extract('correction', updateRequest, {
-    current_name: context.cliente_nome,
-    current_address: context.cliente_endereco,
-    current_email: context.cliente_email,
-    current_zip: context.cliente_zip,
-  })
+  // The `client_update` prompt answers {"updates": {name, phone, address, email}}; the schema checked it
+  const extracted = await llm.extract('client_update', updateRequest)
+  const found = extracted?.updates ?? {}
 
-  const updates: Record<string, any> = {}
+  const updates: Record<string, string> = {}
 
-  if (extracted?.name) updates.nome = extracted.name
-  if (extracted?.address) updates.endereco_completo = extracted.address
-  if (extracted?.email) updates.email = extracted.email
-  if (extracted?.zip_code || extracted?.zip) updates.zip_code = extracted.zip_code ?? extracted.zip
-  if (extracted?.phone) updates.telefone = extracted.phone
-  if (extracted?.city) updates.cidade = extracted.city
-  if (extracted?.state) updates.estado = extracted.state
+  if (found.name) updates.nome = found.name
+  if (found.email) updates.email = found.email
+  if (found.address) {
+    // A new address must carry its ZIP, or the old ZIP would stay on the new address. Nothing is saved without it.
+    const zip = extractZipFromAddress(found.address)
+    if (!zip) {
+      // update_request is cleared so the NEXT message is read fresh, not the old request again
+      const again = askAgain(context, 'UPDATE_CLIENT_INFO', await llm.generate('need_zip_update', {}))
+      return { ...again, contextUpdates: { ...again.contextUpdates, update_request: null } }
+    }
+    // The same area check a first address gets, BEFORE anything is saved: a visit is booked on the address on file.
+    // Not covered (or the check failed): nothing of this request is saved and the session's address stays as it was.
+    let covered
+    try {
+      covered = (await services.checkZipCoverage(zip)).covered
+    } catch {
+      return {
+        nextState: 'DETECT_INTENT',
+        response: await llm.generate('update_failed', {}),
+        // The reply ends with "...or have someone call you back?": the next message answers it
+        contextUpdates: { update_request: null, callback_offered: true },
+      }
+    }
+    if (!covered) {
+      const cities = await getServiceAreaCities()
+      return {
+        nextState: 'DETECT_INTENT',
+        response: await llm.generate('zip_not_covered', {
+          name: context.cliente_nome,
+          cities: [...cities.nc.map(c => `${c} NC`), ...cities.sc.map(c => `${c} SC`)],
+        }),
+        contextUpdates: { update_request: null },
+      }
+    }
+    updates.endereco_completo = found.address
+    updates.zip_code = zip
+  }
+  // A phone change is an identity change: not done in chat
 
   if (Object.keys(updates).length === 0) {
     const retries = (context.retry_count || 0) + 1
 
-    if (retries >= 3) {
+    if (retries >= MAX_COLLECTION_RETRIES) {
       return {
         nextState: 'DETECT_INTENT',
         response: await llm.generate('ask_intent', { name: context.cliente_nome }),
@@ -185,9 +220,7 @@ export const handleUpdateClientInfo: StateHandler = async (message, context, ser
       }
     }
 
-    const response = await llm.generate('ask_update_details', {
-      name: context.cliente_nome,
-    })
+    const response = await llm.generate('ask_update_details', {})
     return {
       nextState: 'UPDATE_CLIENT_INFO',
       response,
@@ -195,19 +228,34 @@ export const handleUpdateClientInfo: StateHandler = async (message, context, ser
     }
   }
 
-  const result = await services.updateLead(context.cliente_id, updates)
+  let result
+  try {
+    result = await services.updateLead(context.cliente_id, updates)
+  } catch {
+    result = null
+  }
+
+  // Only what was really written is confirmed, named in English (never a column name)
+  const labels: Record<string, string> = { nome: 'name', endereco_completo: 'address', email: 'email' }
+  const written = result?.status === 'updated' ? result.updated_fields.filter(f => f in labels) : []
+  if (written.length === 0) {
+    return {
+      nextState: 'DETECT_INTENT',
+      response: await llm.generate('update_failed', {}),
+      contextUpdates: { update_request: null, callback_offered: true },
+    }
+  }
 
   // Reflect changes in context
-  const contextUpdates: Record<string, any> = { update_request: null }
-  if (updates.nome) contextUpdates.cliente_nome = updates.nome
-  if (updates.endereco_completo) contextUpdates.cliente_endereco = updates.endereco_completo
-  if (updates.email) contextUpdates.cliente_email = updates.email
-  if (updates.zip_code) contextUpdates.cliente_zip = updates.zip_code
+  const contextUpdates: Partial<SessionContext> = { update_request: null }
+  if (written.includes('nome')) contextUpdates.cliente_nome = updates.nome
+  if (written.includes('endereco_completo')) {
+    contextUpdates.cliente_endereco = updates.endereco_completo
+    contextUpdates.cliente_zip = updates.zip_code
+  }
+  if (written.includes('email')) contextUpdates.cliente_email = updates.email
 
-  const response = await llm.generate('info_updated', {
-    name: contextUpdates.cliente_nome ?? context.cliente_nome,
-    fields: result.updated_fields.join(', '),
-  })
+  const response = await llm.generate('info_updated', { saved: written.map(f => ({ label: labels[f], value: String(updates[f]) })) })
 
   return {
     nextState: 'DETECT_INTENT',

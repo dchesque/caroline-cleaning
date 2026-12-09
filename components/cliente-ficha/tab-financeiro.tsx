@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
@@ -35,9 +35,12 @@ import {
     Trash2,
     Edit
 } from 'lucide-react'
-import { format, startOfMonth, endOfMonth } from 'date-fns'
+import { format, startOfMonth, endOfMonth, parseISO } from 'date-fns'
 import { toast } from 'sonner'
-import { TransactionForm } from '@/components/financeiro/transaction-form'
+import { todayNY } from '@/lib/utils'
+import { TransactionForm, notifyPaymentReceived } from '@/components/financeiro/transaction-form'
+import type { FinanceTransaction } from '@/components/financeiro/types'
+import { alertsPaymentReceived } from './payment-alert'
 
 const STATUS_COLORS: Record<string, string> = {
     pendente: 'bg-yellow-100 text-yellow-700',
@@ -51,9 +54,9 @@ interface TabFinanceiroProps {
 }
 
 export function TabFinanceiro({ clientId }: TabFinanceiroProps) {
-    const [transactions, setTransactions] = useState<any[]>([])
+    const [transactions, setTransactions] = useState<FinanceTransaction[]>([])
     const [isLoading, setIsLoading] = useState(true)
-    const [editingTransaction, setEditingTransaction] = useState<any>(null)
+    const [editingTransaction, setEditingTransaction] = useState<FinanceTransaction | null>(null)
     const [showEditModal, setShowEditModal] = useState(false)
     const supabase = createClient()
 
@@ -70,15 +73,14 @@ export function TabFinanceiro({ clientId }: TabFinanceiroProps) {
 
     const monthTransactions = transactions.filter(t => t.data >= monthStart && t.data <= monthEnd)
     const monthPaid = monthTransactions.filter(t => t.status === 'pago').reduce((acc, t) => acc + Number(t.valor), 0)
-    const monthPending = monthTransactions.filter(t => t.status === 'pendente').reduce((acc, t) => acc + Number(t.valor), 0)
 
     const lastPayment = paidTransactions[0]
 
-    const fetchTransactions = async () => {
+    const fetchTransactions = useCallback(async () => {
         setIsLoading(true)
         const { data, error } = await supabase
             .from('financeiro')
-            .select('*')
+            .select('*, clientes(nome)')
             .eq('cliente_id', clientId)
             .order('data', { ascending: false })
 
@@ -86,30 +88,40 @@ export function TabFinanceiro({ clientId }: TabFinanceiroProps) {
             setTransactions(data)
         }
         setIsLoading(false)
-    }
+    }, [supabase, clientId])
 
     useEffect(() => {
         fetchTransactions()
-    }, [clientId])
+    }, [fetchTransactions])
 
     const handleUpdateStatus = async (id: string, newStatus: string) => {
-        const updates: any = { status: newStatus }
+        const updates: { status: string; data_pagamento?: string | null } = { status: newStatus }
 
         // Se for pago, define a data de pagamento
         if (newStatus === 'pago') {
-            updates.data_pagamento = format(new Date(), 'yyyy-MM-dd')
+            updates.data_pagamento = todayNY()
         }
         // Se for revertido de pago para outra coisa, limpa a data
         else {
             updates.data_pagamento = null
         }
 
-        const { error } = await supabase
-            .from('financeiro')
-            .update(updates)
-            .eq('id', id)
+        // To 'pago': only a row that is not paid yet is written, so `data` tells whether this click is what paid it.
+        const write = supabase.from('financeiro').update(updates).eq('id', id)
+        const { data, error } = await (newStatus === 'pago' ? write.neq('status', 'pago') : write).select('id')
 
         if (!error) {
+            const paid = transactions.find((t) => t.id === id)
+            if (alertsPaymentReceived(newStatus, data?.length ?? 0, paid?.tipo)) {
+                // WhatsApp alert to the owners, the same one the Receitas screen sends (income only). Fire-and-forget: it never fails the save.
+                notifyPaymentReceived({
+                    name: paid?.clientes?.nome,
+                    amount: Number(paid?.valor),
+                    method: paid?.forma_pagamento,
+                    description: paid?.descricao,
+                    date: paid?.data,
+                })
+            }
             toast.success(`Fatura atualizada para ${newStatus}!`)
             fetchTransactions()
         } else {
@@ -133,7 +145,7 @@ export function TabFinanceiro({ clientId }: TabFinanceiroProps) {
         }
     }
 
-    const handleEdit = (transaction: any) => {
+    const handleEdit = (transaction: FinanceTransaction) => {
         setEditingTransaction(transaction)
         setShowEditModal(true)
     }
@@ -204,7 +216,7 @@ export function TabFinanceiro({ clientId }: TabFinanceiroProps) {
                             {lastPayment ? `$${Number(lastPayment.valor).toFixed(0)}` : '-'}
                         </p>
                         <p className="text-xs text-muted-foreground">
-                            {lastPayment ? format(new Date(lastPayment.data), 'dd/MM/yyyy') : '-'}
+                            {lastPayment ? format(parseISO(lastPayment.data), 'dd/MM/yyyy') : '-'}
                         </p>
                     </CardContent>
                 </Card>
@@ -235,7 +247,7 @@ export function TabFinanceiro({ clientId }: TabFinanceiroProps) {
                             <TableBody>
                                 {pendingTransactions.map((t) => (
                                     <TableRow key={t.id}>
-                                        <TableCell>{format(new Date(t.data), 'dd/MM/yyyy')}</TableCell>
+                                        <TableCell>{format(parseISO(t.data), 'dd/MM/yyyy')}</TableCell>
                                         <TableCell>{t.descricao || t.categoria || 'Serviço'}</TableCell>
                                         <TableCell className="font-bold">${Number(t.valor).toFixed(2)}</TableCell>
                                         <TableCell>
@@ -307,7 +319,7 @@ export function TabFinanceiro({ clientId }: TabFinanceiroProps) {
                                 <TableBody>
                                     {transactions.map((t) => (
                                         <TableRow key={t.id}>
-                                            <TableCell>{format(new Date(t.data), 'dd/MM/yyyy')}</TableCell>
+                                            <TableCell>{format(parseISO(t.data), 'dd/MM/yyyy')}</TableCell>
                                             <TableCell>{t.descricao || t.categoria || '-'}</TableCell>
                                             <TableCell>
                                                 <Badge variant="outline" className="capitalize">

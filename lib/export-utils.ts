@@ -1,7 +1,32 @@
 // lib/export-utils.ts
 
+export function escapeHtml(value: unknown): string {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+}
+
+// Formula guard applies to strings only, so numeric fields (e.g. -12.5) stay numeric.
+export function escapeCSV(value: unknown): string {
+  if (value === null || value === undefined) return ''
+  let s = String(value)
+  let quote = false
+  if (typeof value === 'string' && /^[=+\-@\t\r]/.test(s)) {
+    s = "'" + s
+    quote = true
+  }
+  if (/["\n\r,]/.test(s)) {
+    s = s.replace(/"/g, '""')
+    quote = true
+  }
+  return quote ? `"${s}"` : s
+}
+
 // Export to Excel (CSV format)
-export function exportToExcel(data: any[], filename: string) {
+export function exportToExcel(data: Record<string, unknown>[], filename: string) {
   if (!data || data.length === 0) return
 
   // Get headers from first object
@@ -9,19 +34,11 @@ export function exportToExcel(data: any[], filename: string) {
 
   // Create CSV content
   const csvContent = [
-    headers.join(','),
+    headers.map(escapeCSV).join(','),
     ...data.map(row =>
       headers.map(header => {
         const value = row[header]
-        // Handle nested objects
-        if (typeof value === 'object' && value !== null) {
-          return `"${JSON.stringify(value).replace(/"/g, '""')}"`
-        }
-        // Handle strings with commas
-        if (typeof value === 'string' && value.includes(',')) {
-          return `"${value}"`
-        }
-        return value ?? ''
+        return escapeCSV(typeof value === 'object' && value !== null ? JSON.stringify(value) : value)
       }).join(',')
     )
   ].join('\n')
@@ -44,8 +61,8 @@ export function exportToExcel(data: any[], filename: string) {
 export function exportToPDF(options: {
   title: string
   period?: string
-  summary?: any
-  data?: any[]
+  summary?: { total?: number; average?: number; count?: number }
+  data?: Record<string, unknown>[]
 }) {
   const { title, period, summary, data } = options
 
@@ -54,7 +71,7 @@ export function exportToPDF(options: {
     <!DOCTYPE html>
     <html>
     <head>
-      <title>${title}</title>
+      <title>${escapeHtml(title)}</title>
       <style>
         body { 
           font-family: Arial, sans-serif; 
@@ -116,25 +133,25 @@ export function exportToPDF(options: {
       </style>
     </head>
     <body>
-      <h1>${title}</h1>
+      <h1>${escapeHtml(title)}</h1>
       <p class="meta">
         Gerado em: ${new Date().toLocaleDateString('pt-BR')}
-        ${period ? ` | Período: ${period}` : ''}
+        ${period ? ` | Período: ${escapeHtml(period)}` : ''}
       </p>
       
       ${summary ? `
         <div class="summary">
           <div class="summary-card">
             <label>Total</label>
-            <value>$${summary.total?.toFixed(2) || 0}</value>
+            <value>$${escapeHtml(summary.total?.toFixed(2) || 0)}</value>
           </div>
           <div class="summary-card">
             <label>Média</label>
-            <value>$${summary.average?.toFixed(2) || 0}</value>
+            <value>$${escapeHtml(summary.average?.toFixed(2) || 0)}</value>
           </div>
           <div class="summary-card">
             <label>Transações</label>
-            <value>${summary.count || 0}</value>
+            <value>${escapeHtml(summary.count || 0)}</value>
           </div>
         </div>
       ` : ''}
@@ -143,7 +160,7 @@ export function exportToPDF(options: {
         <table>
           <thead>
             <tr>
-              ${Object.keys(data[0]).map(key => `<th>${key}</th>`).join('')}
+              ${Object.keys(data[0]).map(key => `<th>${escapeHtml(key)}</th>`).join('')}
             </tr>
           </thead>
           <tbody>
@@ -151,9 +168,9 @@ export function exportToPDF(options: {
               <tr>
                 ${Object.values(row).map(val => {
     if (typeof val === 'object' && val !== null) {
-      return `<td>${(val as any).nome || JSON.stringify(val)}</td>`
+      return `<td>${escapeHtml((val as { nome?: string }).nome || JSON.stringify(val))}</td>`
     }
-    return `<td>${val ?? '-'}</td>`
+    return `<td>${escapeHtml(val ?? '-')}</td>`
   }).join('')}
               </tr>
             `).join('')}
@@ -180,72 +197,4 @@ export function exportToPDF(options: {
       printWindow.close()
     }, 250)
   }
-}
-
-// Export to Markdown
-export function exportToMarkdown(messages: any[], leadInfo: any, filename: string) {
-  if (!messages || messages.length === 0) return
-
-  const dateStr = new Date().toLocaleDateString('pt-BR')
-
-  let content = `# Relatório de Conversa - ${leadInfo?.nome || 'Visitante'}\n\n`
-  content += `**Data do Relatório:** ${dateStr}\n`
-  content += `**ID da Sessão:** ${messages[0]?.session_id || '-'}\n\n`
-
-  content += `## Informações do Lead/Cliente\n`
-  content += `- **Nome:** ${leadInfo?.nome || '-'}\n`
-  content += `- **Telefone:** ${leadInfo?.telefone || '-'}\n`
-  content += `- **E-mail:** ${leadInfo?.email || '-'}\n`
-  if (leadInfo?.zip_code) content += `- **ZIP Code:** ${leadInfo.zip_code}\n`
-  if (leadInfo?.servico_interesse) content += `- **Serviço de Interesse:** ${leadInfo.servico_interesse}\n`
-  content += `\n---\n\n## Histórico da Conversa\n\n`
-
-  messages.forEach(msg => {
-    const role = msg.role === 'user' ? '**Usuário**' : '**Carol IA**'
-    const time = new Date(msg.created_at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
-    content += `### [${time}] ${role}\n${msg.content}\n\n`
-  })
-
-  // Create blob and download
-  const blob = new Blob([content], { type: 'text/markdown;charset=utf-8;' })
-  const link = document.createElement('a')
-  const url = URL.createObjectURL(blob)
-
-  link.setAttribute('href', url)
-  link.setAttribute('download', `${filename}-${new Date().toISOString().split('T')[0]}.md`)
-  link.style.visibility = 'hidden'
-
-  document.body.appendChild(link)
-  link.click()
-  document.body.removeChild(link)
-}
-/**
- * Exporta logs técnicos da execução da IA para um arquivo .txt
- */
-export function exportLogs(messages: any[], filename: string) {
-  let content = `LOGS DE EXECUÇÃO TÉCNICA - CAROL IA\n`
-  content += `==========================================\n\n`
-
-  const messagesWithLogs = messages.filter(m => m.role === 'assistant' && m.execution_logs)
-
-  if (messagesWithLogs.length === 0) {
-    content += `Nenhum log técnico encontrado para esta conversa.`
-  } else {
-    messagesWithLogs.forEach((msg, index) => {
-      const date = msg.created_at ? new Date(msg.created_at).toLocaleString('pt-BR') : 'Data n/a'
-      content += `--- TURN ${index + 1} (${date}) ---\n`
-      content += msg.execution_logs
-      content += `\n\n`
-    })
-  }
-
-  const blob = new Blob([content], { type: 'text/plain;charset=utf-8' })
-  const url = URL.createObjectURL(blob)
-  const link = document.createElement('a')
-  link.href = url
-  link.download = `${filename}-logs.txt`
-  document.body.appendChild(link)
-  link.click()
-  document.body.removeChild(link)
-  URL.revokeObjectURL(url)
 }

@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import Link from 'next/link'
 import { createClient } from '@/lib/supabase/client'
 import { Button } from '@/components/ui/button'
@@ -27,6 +27,7 @@ import {
     Navigation
 } from 'lucide-react'
 import { toast } from 'sonner'
+import { revalidateLandingPage } from '@/lib/actions/revalidate'
 
 // Interfaces
 interface AreaType {
@@ -41,30 +42,35 @@ interface AreaType {
     ordem: number
 }
 
-// Componente Interno de Input de CEPs
+// The one ZIP check, for Enter and for Save: the new list, or the message to show
+function addZip(list: string[], raw: string): { zips: string[] } | { error: string } {
+    const zip = raw.trim()
+    if (!/^\d{5}$/.test(zip)) return { error: 'CEP deve ter 5 dígitos (ex: 33139)' }
+    if (list.includes(zip)) return { error: 'CEP já adicionado' }
+    return { zips: [...list, zip] }
+}
+
+// Componente Interno de Input de CEPs (o texto digitado vive na página: o Salvar também o lê)
 function ZipCodeInput({
     value,
-    onChange
+    onChange,
+    inputValue,
+    setInputValue,
 }: {
     value: string[],
     onChange: (zips: string[]) => void
+    inputValue: string
+    setInputValue: (v: string) => void
 }) {
-    const [inputValue, setInputValue] = useState('')
-
     const handleKeyDown = (e: React.KeyboardEvent) => {
         if (e.key === 'Enter' && inputValue.trim()) {
             e.preventDefault()
-            const zip = inputValue.trim()
-            // Basic 5-digit validation, can be adjusted
-            if (/^\d{5}$/.test(zip)) {
-                if (!value.includes(zip)) {
-                    onChange([...value, zip])
-                    setInputValue('')
-                } else {
-                    toast.error('CEP já adicionado')
-                }
+            const r = addZip(value, inputValue)
+            if ('error' in r) {
+                toast.error(r.error)
             } else {
-                toast.error('CEP deve ter 5 dígitos (ex: 33139)')
+                onChange(r.zips)
+                setInputValue('')
             }
         }
     }
@@ -108,14 +114,11 @@ export default function AreasPage() {
     const [isModalOpen, setIsModalOpen] = useState(false)
     const [isSaving, setIsSaving] = useState(false)
     const [editingItem, setEditingItem] = useState<AreaType | null>(null)
+    const [zipInput, setZipInput] = useState('')
 
     const supabase = createClient()
 
-    useEffect(() => {
-        fetchAreas()
-    }, [])
-
-    const fetchAreas = async () => {
+    const fetchAreas = useCallback(async () => {
         setIsLoading(true)
         const { data, error } = await supabase
             .from('areas_atendidas')
@@ -129,25 +132,31 @@ export default function AreasPage() {
             setAreas(data || [])
         }
         setIsLoading(false)
-    }
+    }, [supabase])
+
+    useEffect(() => {
+        fetchAreas()
+    }, [fetchAreas])
 
     const handleCreate = () => {
         setEditingItem({
             id: '',
             nome: '',
-            cidade: 'Miami',
-            estado: 'FL',
+            cidade: '',
+            estado: 'NC',
             zip_codes: [],
             taxa_deslocamento: 0,
             tempo_deslocamento_minutos: 0,
             ativo: true,
             ordem: areas.length + 1
         })
+        setZipInput('')
         setIsModalOpen(true)
     }
 
     const handleEdit = (item: AreaType) => {
         setEditingItem({ ...item })
+        setZipInput('')
         setIsModalOpen(true)
     }
 
@@ -159,9 +168,20 @@ export default function AreasPage() {
             return
         }
 
+        // A ZIP typed but not confirmed with Enter is part of what is saved, or the save is refused with the reason
+        let zips = editingItem.zip_codes
+        if (zipInput.trim() && !zips.includes(zipInput.trim())) { // already in the list: nothing to add
+            const r = addZip(zips, zipInput)
+            if ('error' in r) {
+                toast.error(r.error)
+                return
+            }
+            zips = r.zips
+        }
+
         setIsSaving(true)
         try {
-            const { id, ...dataToSave } = editingItem
+            const { id, ...dataToSave } = { ...editingItem, zip_codes: zips }
 
             if (id) {
                 // Update
@@ -184,6 +204,7 @@ export default function AreasPage() {
 
             setIsModalOpen(false)
             fetchAreas()
+            revalidateLandingPage().catch((e) => console.error('Landing revalidation failed:', e))
         } catch (error) {
             console.error('Error saving area:', error)
             toast.error('Erro ao salvar área')
@@ -204,6 +225,7 @@ export default function AreasPage() {
             if (error) throw error
             toast.success('Área excluída!')
             fetchAreas()
+            revalidateLandingPage().catch((e) => console.error('Landing revalidation failed:', e))
         } catch (error) {
             console.error('Error deleting area:', error)
             toast.error('Erro ao excluir área')
@@ -220,6 +242,7 @@ export default function AreasPage() {
             if (error) throw error
             toast.success(`Área ${!item.ativo ? 'ativada' : 'desativada'}!`)
             fetchAreas()
+            revalidateLandingPage().catch((e) => console.error('Landing revalidation failed:', e))
         } catch (error) {
             console.error('Error toggling area status:', error)
             toast.error('Erro ao atualizar status')
@@ -365,7 +388,7 @@ export default function AreasPage() {
                                         <Input
                                             value={editingItem.nome}
                                             onChange={e => setEditingItem({ ...editingItem, nome: e.target.value })}
-                                            placeholder="Ex: Miami Beach"
+                                            placeholder="Ex: Fort Mill"
                                         />
                                     </div>
                                     <div className="grid grid-cols-2 gap-4">
@@ -392,9 +415,11 @@ export default function AreasPage() {
                                     <ZipCodeInput
                                         value={editingItem.zip_codes}
                                         onChange={zips => setEditingItem({ ...editingItem, zip_codes: zips })}
+                                        inputValue={zipInput}
+                                        setInputValue={setZipInput}
                                     />
                                     <p className="text-xs text-muted-foreground">
-                                        Digite o CEP e pressione Enter para adicionar
+                                        Digite o CEP e pressione Enter para adicionar (o que estiver digitado ao salvar também é salvo)
                                     </p>
                                 </div>
 

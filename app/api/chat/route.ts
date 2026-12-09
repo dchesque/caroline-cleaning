@@ -4,7 +4,7 @@ import { logger } from '@/lib/logger'
 import { chatLogger } from '@/lib/services/chat-logger'
 import { createAdminClient } from '@/lib/supabase/server'
 import { nanoid } from 'nanoid'
-import { checkRateLimit, getClientIp, RATE_LIMITS } from '@/lib/rate-limit'
+import { getClientIp } from '@/lib/rate-limit'
 import { ChatRequestSchema, parseJson } from '@/lib/validation/schemas'
 import type { ChatResponse } from '@/lib/ai/carol-agent'
 import type { BrowserContext } from '@/lib/tracking/browser-context'
@@ -46,13 +46,8 @@ async function checkSessionMessageLimit(sessionId: string): Promise<boolean> {
 }
 
 export async function POST(req: NextRequest) {
+    // Rate limiting is handled by middleware (RATE_LIMITS.chat bucket); counting here too halved the limit.
     const ip = getClientIp(req);
-    if (!checkRateLimit(ip, RATE_LIMITS.chat)) {
-        return NextResponse.json(
-            { error: 'Too many requests. Please try again later.' },
-            { status: 429 }
-        );
-    }
 
     const parsed = await parseJson(req, ChatRequestSchema)
     if (!parsed.ok) {
@@ -76,7 +71,7 @@ export async function POST(req: NextRequest) {
         if (!withinLimit) {
             logger.warn('Session message limit exceeded', { sessionId: currentSessionId, limit: SESSION_MESSAGE_LIMIT })
             return NextResponse.json(
-                { error: 'Limite de mensagens por sessão excedido. Por favor, inicie uma nova conversa.' },
+                { error: 'Message limit reached for this conversation. Please start a new chat.' },
                 { status: 429 }
             )
         }
@@ -117,7 +112,7 @@ export async function POST(req: NextRequest) {
             messageContent: message,
             stateBefore: response.state_before,
             stateAfter: response.state,
-            llmCalls: response.metrics?.llmCalls || [],
+            llmCalls: [], // the model calls belong to the assistant row
             toolCalls: [],
             handlersExecuted: response.metrics?.handlersExecuted || [],
             extractedData: response.metrics?.extractedData || {},
@@ -149,15 +144,21 @@ export async function POST(req: NextRequest) {
             state: response.state
         })
 
+        // Only what the chat widget reads. The turn's metrics, the client id and the state before stay on the server
+        // (they went to the chat log above).
         return NextResponse.json({
-            success: true,
-            ...response
+            message: response.message,
+            session_id: response.session_id,
+            state: response.state,
+            timestamp: response.timestamp,
+            conversion: response.conversion,
         }, { status: 200 })
 
     } catch (error) {
         // Issue 15: Log detailed error server-side, return generic message to client
+        // The error class only: its message can quote a row (a name, a phone, an address)
         logger.error('Chat processing failed', {
-            error: error instanceof Error ? error.message : error,
+            error: error instanceof Error ? error.constructor.name : 'unknown',
             timestamp: new Date().toISOString()
         })
 
@@ -169,7 +170,7 @@ export async function POST(req: NextRequest) {
         }
 
         return NextResponse.json(
-            { error: 'Ocorreu um erro ao processar sua mensagem. Tente novamente.' },
+            { error: 'Something went wrong while processing your message. Please try again.' },
             { status: 500 }
         )
     }

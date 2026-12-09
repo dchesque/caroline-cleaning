@@ -14,18 +14,24 @@ import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
 import { Checkbox } from '@/components/ui/checkbox'
-import { Badge } from '@/components/ui/badge'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { createClient } from '@/lib/supabase/client'
 import { toast } from 'sonner'
 import { Plus, X, Loader2 } from 'lucide-react'
 import {
     formatPhoneUS,
-    isValidPhoneUS,
-    isValidEmail,
+    normalizePhone,
     formatZipCode,
     US_STATES
 } from '@/lib/formatters'
+import { useAdminI18n } from '@/lib/admin-i18n/context'
+import { formatCurrencyInput } from '@/lib/formatters'
+import { HORARIOS } from '@/components/agenda/appointment-form/constants'
+import { isServiceTypeRefused, readInactiveRecurrences, recurrenceActivation, recurrenceChange, recurrenceFormFromRow, recurrenceInputError, toggleAddonCode, type RecurrenceForm, type RecurrenceWrite } from '@/lib/recurrence-form'
+import { runRecurrencesNow } from '@/lib/actions/recurrences'
+import { confirmPlanForStoppedClient } from '@/lib/archive-client'
+import { todayNY } from '@/lib/utils'
+import { editedClientColumns } from './client-columns'
 
 interface EditClientModalProps {
     open: boolean
@@ -39,6 +45,7 @@ interface ServicoTipo {
     codigo: string
     nome: string
     ativo: boolean
+    duracao_base_minutos: number | null
 }
 
 interface Addon {
@@ -47,6 +54,7 @@ interface Addon {
     nome: string
     preco: number
     ativo: boolean
+    minutos_adicionais: number | null
 }
 
 interface DiaServico {
@@ -87,41 +95,53 @@ const TIPOS_ACESSO = [
     { value: 'other', label: 'Outro' },
 ]
 
+const EMPTY_FORM = {
+    // Info
+    nome: '',
+    telefone: '',
+    email: '',
+    // Endereço
+    endereco_completo: '',
+    cidade: '',
+    estado: 'FL',
+    zip_code: '',
+    // Casa
+    tipo_residencia: 'house',
+    bedrooms: '3',
+    bathrooms: '2',
+    square_feet: '',
+    // Serviços
+    frequencia: 'biweekly',
+    horario: '',
+    valor: '',
+    diasServicos: [] as DiaServico[],
+    addonsSelecionados: [] as string[],
+    // Acesso
+    acesso_tipo: 'client_home',
+    acesso_codigo: '',
+    acesso_instrucoes: '',
+    tem_pets: false,
+    pets_detalhes: '',
+    notas_internas: ''
+}
+
 export function EditClientModal({ open, onOpenChange, clientId, onSuccess }: EditClientModalProps) {
+    const { t } = useAdminI18n()
+    const clientsT = t('clients')
     const supabase = createClient()
     const [isLoading, setIsLoading] = useState(false)
     const [isSaving, setIsSaving] = useState(false)
     const [servicosDisponiveis, setServicosDisponiveis] = useState<ServicoTipo[]>([])
     const [addonsDisponiveis, setAddonsDisponiveis] = useState<Addon[]>([])
     const [activeTab, setActiveTab] = useState('info')
+    // The active recurrence as loaded (newest, if there are several); null when the customer has none.
+    const [loadedRecurrence, setLoadedRecurrence] = useState<{ id: string; form: RecurrenceForm } | null>(null)
+    // The five recurrence fields as the form opened, recurrence or not: tells whether the admin touched them.
+    const [initialRecurrence, setInitialRecurrence] = useState<RecurrenceForm | null>(null)
 
-    const [formData, setFormData] = useState({
-        // Info
-        nome: '',
-        telefone: '',
-        email: '',
-        // Endereço
-        endereco_completo: '',
-        cidade: '',
-        estado: 'FL',
-        zip_code: '',
-        // Casa
-        tipo_residencia: 'house',
-        bedrooms: '3',
-        bathrooms: '2',
-        square_feet: '',
-        // Serviços
-        frequencia: 'biweekly',
-        diasServicos: [] as DiaServico[],
-        addonsSelecionados: [] as string[],
-        // Acesso
-        acesso_tipo: 'client_home',
-        acesso_codigo: '',
-        acesso_instrucoes: '',
-        tem_pets: false,
-        pets_detalhes: '',
-        notas_internas: ''
-    })
+    const [formData, setFormData] = useState(EMPTY_FORM)
+    // A failed load leaves nothing to save: the form is emptied and Save is blocked until a load succeeds.
+    const [loadFailed, setLoadFailed] = useState(false)
 
     // Fetch Data
     useEffect(() => {
@@ -129,11 +149,12 @@ export function EditClientModal({ open, onOpenChange, clientId, onSuccess }: Edi
             if (!open || !clientId) return
 
             setIsLoading(true)
+            setLoadFailed(false)
             try {
                 // 1. Load Metadata
                 const [servicosRes, addonsRes] = await Promise.all([
-                    supabase.from('servicos_tipos').select('id, codigo, nome, ativo').eq('ativo', true).order('ordem'),
-                    supabase.from('addons').select('id, codigo, nome, preco, ativo').eq('ativo', true).order('ordem')
+                    supabase.from('servicos_tipos').select('id, codigo, nome, ativo, duracao_base_minutos').eq('ativo', true).order('ordem'),
+                    supabase.from('addons').select('id, codigo, nome, preco, ativo, minutos_adicionais').eq('ativo', true).order('ordem')
                 ])
 
                 if (servicosRes.data) setServicosDisponiveis(servicosRes.data)
@@ -148,31 +169,45 @@ export function EditClientModal({ open, onOpenChange, clientId, onSuccess }: Edi
 
                 if (clientError) throw clientError
 
-                // 3. Load Recurrence
-                const { data: recurrence } = await supabase
+                // 3. Load Recurrence (the newest active one)
+                const { data: recurrences, error: recurrenceReadError } = await supabase
                     .from('recorrencias')
                     .select('*')
                     .eq('cliente_id', clientId)
                     .eq('ativo', true)
-                    .single()
+                    .order('created_at', { ascending: false })
+                    .limit(1)
+                if (recurrenceReadError) throw recurrenceReadError
+
+                const recurrence = recurrences?.[0]
+                const loaded = recurrence ? recurrenceFormFromRow(recurrence) : null
+                setLoadedRecurrence(recurrence && loaded ? { id: recurrence.id, form: loaded } : null)
 
                 if (client) {
+                    // What is empty in the database opens empty: a default shown here would be saved as if the customer had said it.
+                    // With a recurrence these come from it, not from the customer row or defaults.
+                    const recurrenceFields: RecurrenceForm = loaded ?? {
+                        frequencia: client.frequencia || 'biweekly',
+                        horario: '',
+                        valor: '',
+                        diasServicos: client.tipo_servico_padrao ? [{ dia: client.dia_preferido || 'monday', servico: client.tipo_servico_padrao }] : [],
+                        addonsSelecionados: [],
+                    }
+                    setInitialRecurrence(recurrenceFields)
                     setFormData({
                         nome: client.nome || '',
                         telefone: client.telefone || '',
                         email: client.email || '',
                         endereco_completo: client.endereco_completo || '',
                         cidade: client.cidade || '',
-                        estado: client.estado || 'FL',
+                        estado: client.estado || '',
                         zip_code: client.zip_code || '',
-                        tipo_residencia: client.tipo_residencia || 'house',
-                        bedrooms: client.bedrooms?.toString() || '3',
-                        bathrooms: client.bathrooms?.toString() || '2',
+                        tipo_residencia: client.tipo_residencia || '',
+                        bedrooms: client.bedrooms?.toString() || '',
+                        bathrooms: client.bathrooms?.toString() || '',
                         square_feet: client.square_feet?.toString() || '',
-                        frequencia: client.frequencia || 'biweekly',
-                        diasServicos: recurrence?.servicos_por_dia || (client.tipo_servico_padrao ? [{ dia: client.dia_preferido || 'monday', servico: client.tipo_servico_padrao }] : []),
-                        addonsSelecionados: recurrence?.addons_selecionados || [],
-                        acesso_tipo: client.acesso_tipo || 'client_home',
+                        ...recurrenceFields,
+                        acesso_tipo: client.acesso_tipo || '',
                         acesso_codigo: client.acesso_codigo || '',
                         acesso_instrucoes: client.acesso_instrucoes || '',
                         tem_pets: client.tem_pets || false,
@@ -183,13 +218,18 @@ export function EditClientModal({ open, onOpenChange, clientId, onSuccess }: Edi
             } catch (error) {
                 console.error('Error fetching client data:', error)
                 toast.error('Erro ao carregar dados do cliente')
+                // What is in state belongs to the customer opened before: saving it would write it onto this clientId.
+                setFormData(EMPTY_FORM)
+                setLoadedRecurrence(null)
+                setInitialRecurrence(null)
+                setLoadFailed(true)
             } finally {
                 setIsLoading(false)
             }
         }
 
         fetchInitialData()
-    }, [open, clientId])
+    }, [open, clientId, supabase])
 
     // Utility Functions (Shared with ClientModal, could be extracted)
     const fetchAddressByZip = async (zipCode: string) => {
@@ -212,7 +252,7 @@ export function EditClientModal({ open, onOpenChange, clientId, onSuccess }: Edi
         }
     }
 
-    const handleChange = (key: string, value: any) => {
+    const handleChange = (key: string, value: unknown) => {
         setFormData(prev => ({ ...prev, [key]: value }))
     }
 
@@ -245,9 +285,7 @@ export function EditClientModal({ open, onOpenChange, clientId, onSuccess }: Edi
     const toggleAddon = (codigo: string) => {
         setFormData(prev => ({
             ...prev,
-            addonsSelecionados: prev.addonsSelecionados.includes(codigo)
-                ? prev.addonsSelecionados.filter(c => c !== codigo)
-                : [...prev.addonsSelecionados, codigo]
+            addonsSelecionados: toggleAddonCode(prev.addonsSelecionados, codigo, loadedRecurrence?.form.addonsSelecionados)
         }))
     }
 
@@ -256,34 +294,56 @@ export function EditClientModal({ open, onOpenChange, clientId, onSuccess }: Edi
     }
 
     const handleSubmit = async () => {
+        if (isLoading || loadFailed) return
+        const telefone = normalizePhone(formData.telefone)
+        if (!telefone) {
+            toast.error(clientsT.modal.validation.phoneInvalid)
+            return
+        }
+        // No recurrence and the recurrence fields left as they opened (a customer made by Carol or a lead form, whose
+        // frequency is not one-time): nothing to validate or write there, so the rest of the customer can be edited.
+        const untouched = !loadedRecurrence && !!initialRecurrence && recurrenceChange(initialRecurrence, formData) === null
+        if (!untouched) {
+            const inputError = recurrenceInputError(loadedRecurrence?.form ?? null, formData)
+            if (inputError) {
+                setActiveTab('service')
+                toast.error(inputError === 'days' ? clientsT.modal.validation.recurrenceDaysInvalid : inputError === 'time' ? clientsT.modal.validation.recurrenceTimeInvalid : clientsT.modal.validation.recurrenceValueInvalid)
+                return
+            }
+        }
+        // The recurrence write: only what changed; null means no write; one-time deactivates the stored row.
+        const change = untouched ? null : recurrenceChange(loadedRecurrence?.form ?? null, formData, undefined, Object.fromEntries(servicosDisponiveis.map((s) => [s.codigo, s.duracao_base_minutos ?? 0])), Object.fromEntries(addonsDisponiveis.map((a) => [a.codigo, a.minutos_adicionais ?? 0])))
         setIsSaving(true)
         try {
-            const diasSelecionados = formData.diasServicos.map(ds => ds.dia)
-            const servicoPrincipal = formData.diasServicos[0]?.servico || 'regular'
-            const diaPrincipal = formData.diasServicos[0]?.dia || 'monday'
-
-            const clientData = {
-                nome: formData.nome.trim(),
-                telefone: formData.telefone.trim(),
-                email: formData.email.trim() || null,
-                endereco_completo: formData.endereco_completo.trim(),
-                cidade: formData.cidade.trim() || null,
-                estado: formData.estado,
-                zip_code: formData.zip_code.trim() || null,
-                tipo_residencia: formData.tipo_residencia,
-                bedrooms: parseInt(formData.bedrooms) || null,
-                bathrooms: parseFloat(formData.bathrooms) || null,
-                square_feet: parseInt(formData.square_feet) || null,
-                tipo_servico_padrao: servicoPrincipal,
-                frequencia: formData.frequencia,
-                dia_preferido: diaPrincipal,
-                acesso_tipo: formData.acesso_tipo,
-                acesso_codigo: formData.acesso_codigo.trim() || null,
-                acesso_instrucoes: formData.acesso_instrucoes.trim() || null,
-                tem_pets: formData.tem_pets,
-                pets_detalhes: formData.pets_detalhes.trim() || null,
-                notas_internas: formData.notas_internas.trim() || null,
+            // Read first: a failed read or a recurrence that changed since the modal opened stops everything, so no second active row is made.
+            const { data: current, error: currentError } = await supabase
+                .from('recorrencias')
+                .select('id')
+                .eq('cliente_id', clientId)
+                .eq('ativo', true)
+                .order('created_at', { ascending: false })
+                .limit(1)
+            if (currentError) throw currentError
+            if ((current?.[0]?.id ?? null) !== (loadedRecurrence?.id ?? null)) {
+                toast.error('A recorrência deste cliente mudou. Feche e abra o cliente de novo.')
+                return
             }
+
+            // A new recurrence for a customer with no active one: a new row, or an old row turned back on when it still
+            // has live visits ahead (recurrenceActivation: the rule shared with the contract page and the Agenda form).
+            let activation: RecurrenceWrite | null = null
+            if (change && !loadedRecurrence && formData.frequencia !== 'one_time') {
+                const read = await readInactiveRecurrences(supabase, clientId)
+                if (read.error) throw read.error
+                activation = recurrenceActivation(read.inactive, read.liveAhead, change)
+            }
+
+            // The plan would be ON for a customer the generator skips (paused or cancelled): "saved" would be a plan with
+            // no visits. The same question as the Agenda form, before anything is written.
+            if (change && formData.frequencia !== 'one_time' && !(await confirmPlanForStoppedClient(supabase, clientId, t))) return
+
+            // Empty fields go as NULL; the service columns only when the service section was used (editedClientColumns).
+            const clientData = editedClientColumns(formData, telefone, !untouched)
 
             // 1. Update Client
             const { error: updateError } = await supabase
@@ -293,51 +353,65 @@ export function EditClientModal({ open, onOpenChange, clientId, onSuccess }: Edi
 
             if (updateError) throw updateError
 
-            // 2. Update/Create Recurrence
-            if (formData.frequencia !== 'one_time') {
-                const { data: existingRecurrence } = await supabase
-                    .from('recorrencias')
-                    .select('id')
-                    .eq('cliente_id', clientId)
-                    .eq('ativo', true)
-                    .single()
-
-                const recurrenceData = {
-                    cliente_id: clientId,
-                    frequencia: formData.frequencia,
-                    dia_preferido: diaPrincipal,
-                    tipo_servico: servicoPrincipal,
-                    dias_semana: diasSelecionados,
-                    servicos_por_dia: formData.diasServicos,
-                    addons_selecionados: formData.addonsSelecionados,
-                    ativo: true,
-                    horario: '08:00:00', // Default value to satisfy not-null constraint
-                    valor: 0 // Default value to satisfy not-null constraint
+            // 2. Recurrence
+            if (change) {
+                // Switching to one-time turns off EVERY active row of the customer, not only the one loaded.
+                const { error: recurrenceError } = formData.frequencia === 'one_time'
+                    ? await supabase.from('recorrencias').update(change).eq('cliente_id', clientId).eq('ativo', true)
+                    : loadedRecurrence
+                        ? await supabase.from('recorrencias').update(change).eq('id', loadedRecurrence.id)
+                        : activation?.kind === 'reuse'
+                            ? await supabase.from('recorrencias').update(activation.columns).eq('id', activation.row.id)
+                            : await supabase.from('recorrencias').insert([{ cliente_id: clientId, ...change }])
+                if (recurrenceError) {
+                    // The customer is already saved: say so, refresh the page behind and keep the modal open to retry.
+                    console.error('Error saving recurrence:', recurrenceError.code)
+                    toast.error(isServiceTypeRefused(recurrenceError) ? `${clientsT.modal.recurrenceNotSaved} ${clientsT.modal.serviceTypeRefused}` : clientsT.modal.recurrenceNotSaved)
+                    onSuccess?.()
+                    return
                 }
 
-                if (existingRecurrence) {
-                    const { error: recurrenceError } = await supabase
-                        .from('recorrencias')
-                        .update(recurrenceData)
-                        .eq('id', existingRecurrence.id)
-                    if (recurrenceError) throw recurrenceError
-                } else {
-                    const { error: recurrenceError } = await supabase
-                        .from('recorrencias')
-                        .insert([recurrenceData])
-                    if (recurrenceError) throw recurrenceError
+                // Visits already generated are never rewritten: they keep the old weekday, time and price (or stay
+                // booked after a switch to one-time). Count them and say so, or "saved" reads as "the Agenda changed".
+                // Add-ons too: the generator lists them on each visit, so a visit already generated keeps the old ones.
+                const oneTime = formData.frequencia === 'one_time'
+                if (loadedRecurrence) {
+                    const live = supabase
+                        .from('agendamentos')
+                        .select('id', { count: 'exact', head: true })
+                        .gte('data', todayNY())
+                        .not('status', 'in', '(cancelado,reagendado,concluido,no_show)')
+                    // One-time turned off every active row of the customer; otherwise only the edited recurrence counts.
+                    const { count, error: countError } = oneTime
+                        ? await live.eq('cliente_id', clientId).not('recorrencia_id', 'is', null)
+                        : await live.eq('recorrencia_id', loadedRecurrence.id)
+                    const kept = countError ? null : count ?? 0
+                    if (kept !== 0) {
+                        toast.warning(
+                            oneTime ? clientsT.modal.oneTimeVisitsKept(kept) : clientsT.modal.recurrenceVisitsKept(kept),
+                            { duration: Infinity, closeButton: true }, // stays until dismissed: it is work left for the admin
+                        )
+                    }
                 }
-                
-                // Gatilho para gerar agendamentos futuros imediatamente
-                fetch('/api/cron/recurrences').catch(console.error)
+
+                if (formData.frequencia !== 'one_time') {
+                    // An old row was turned back on: its visits stay, so the new day/time/price start after them.
+                    if (activation?.kind === 'reuse') toast.warning(clientsT.modal.recurrenceReused)
+                    // The customer and recurrence are saved: a failure here only delays the visits to the nightly job.
+                    // The call itself can reject (network drop, tab older than the last deploy): same warning, never "not saved".
+                    const generated = await runRecurrencesNow().catch(() => ({ error: 'unreachable' }))
+                    if ('error' in generated) toast.warning(clientsT.modal.visitsDeferred)
+                }
             }
 
             toast.success('Cliente atualizado com sucesso!')
             onSuccess?.()
             onOpenChange(false)
-        } catch (error: any) {
-            console.error('Error updating client:', error)
-            toast.error(`Erro ao atualizar cliente: ${error.message}`)
+        } catch (error) {
+            console.error('Error updating client:', (error as { code?: string })?.code)
+            toast.error(isServiceTypeRefused(error as { code?: string; message?: string })
+                ? `${clientsT.modal.error}. ${clientsT.modal.serviceTypeRefused}`
+                : `Erro ao atualizar cliente: ${(error as { message?: string })?.message}`)
         } finally {
             setIsSaving(false)
         }
@@ -358,6 +432,15 @@ export function EditClientModal({ open, onOpenChange, clientId, onSuccess }: Edi
                 {isLoading ? (
                     <div className="flex items-center justify-center p-8">
                         <Loader2 className="w-8 h-8 animate-spin text-[#C48B7F]" />
+                    </div>
+                ) : loadFailed ? (
+                    <div className="space-y-4 p-4">
+                        <p role="alert" className="text-sm text-red-600">
+                            {clientsT.modal.loadFailed}
+                        </p>
+                        <div className="flex justify-end">
+                            <Button variant="outline" onClick={() => onOpenChange(false)}>{t('common').close}</Button>
+                        </div>
                     </div>
                 ) : (
                     <Tabs value={activeTab} onValueChange={setActiveTab} className="mt-4">
@@ -521,6 +604,34 @@ export function EditClientModal({ open, onOpenChange, clientId, onSuccess }: Edi
                                     </Select>
                                 </div>
 
+                                {formData.frequencia !== 'one_time' && (
+                                    <div className="grid grid-cols-2 gap-4">
+                                        <div className="space-y-2">
+                                            <Label>{t('agenda').form?.startTime} *</Label>
+                                            <Select value={formData.horario} onValueChange={v => handleChange('horario', v)}>
+                                                <SelectTrigger className="bg-white border-gray-200 shadow-sm"><SelectValue /></SelectTrigger>
+                                                <SelectContent>
+                                                    {(HORARIOS.includes(formData.horario) || !formData.horario ? HORARIOS : [formData.horario, ...HORARIOS]).map(h => (
+                                                        <SelectItem key={h} value={h}>{h}</SelectItem>
+                                                    ))}
+                                                </SelectContent>
+                                            </Select>
+                                        </div>
+                                        <div className="space-y-2">
+                                            <Label>{clientsT.modal.fields.visitValue} *</Label>
+                                            <div className="relative">
+                                                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground">$</span>
+                                                <Input
+                                                    value={formData.valor}
+                                                    onChange={e => handleChange('valor', formatCurrencyInput(e.target.value))}
+                                                    placeholder="0.00"
+                                                    className="pl-7 bg-white border-gray-200 shadow-sm"
+                                                />
+                                            </div>
+                                        </div>
+                                    </div>
+                                )}
+
                                 <div className="space-y-2">
                                     <div className="flex items-center justify-between">
                                         <Label>Dias e Serviços</Label>
@@ -573,6 +684,7 @@ export function EditClientModal({ open, onOpenChange, clientId, onSuccess }: Edi
 
                                 <div className="space-y-2">
                                     <Label>Add-ons</Label>
+                                    <p className="text-xs text-muted-foreground">{clientsT.modal.fields.addonsNote}</p>
                                     <div className="grid grid-cols-2 gap-2">
                                         {addonsDisponiveis.map(addon => (
                                             <div
@@ -581,7 +693,7 @@ export function EditClientModal({ open, onOpenChange, clientId, onSuccess }: Edi
                                                 className={`p-2 border rounded cursor-pointer flex items-center gap-2 ${formData.addonsSelecionados.includes(addon.codigo) ? 'bg-[#FDF8F6] border-[#C48B7F]' : 'hover:bg-gray-50'}`}
                                             >
                                                 <Checkbox checked={formData.addonsSelecionados.includes(addon.codigo)} />
-                                                <span className="text-sm">{addon.nome} (+${addon.preco})</span>
+                                                <span className="text-sm">{addon.nome}</span>
                                             </div>
                                         ))}
                                     </div>

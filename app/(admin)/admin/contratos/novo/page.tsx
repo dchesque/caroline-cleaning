@@ -1,7 +1,7 @@
 // app/(admin)/admin/contratos/novo/page.tsx
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { createClient } from '@/lib/supabase/client'
@@ -17,9 +17,14 @@ import {
     SelectTrigger,
     SelectValue,
 } from '@/components/ui/select'
-import { ArrowLeft, Loader2, Save, Send, Search } from 'lucide-react'
+import { ArrowLeft, Loader2, Save, Search } from 'lucide-react'
 import { toast } from 'sonner'
-import { formatCurrency } from '@/lib/utils'
+import { formatCurrency, todayNY } from '@/lib/utils'
+import { formatPhoneUS } from '@/lib/formatters'
+import { awaitingContract, contractPlanRow, priceAfterDiscount } from '@/lib/recurrence-form'
+import type { PostgrestError } from '@supabase/supabase-js'
+import { logger } from '@/lib/logger'
+import { baselineOnTextEdit, textIsBehindForm } from './manual-text'
 
 const TIPOS_SERVICO = [
     { value: 'regular', label: 'Regular Cleaning' },
@@ -36,19 +41,30 @@ const FREQUENCIAS = [
     { value: 'one_time', label: 'Avulso' },
 ]
 
+interface ClienteOption {
+    id: string
+    nome: string
+    telefone?: string | null
+    email?: string | null
+    endereco_completo?: string | null
+    cidade?: string | null
+    estado?: string | null
+    zip_code?: string | null
+}
+
 export default function NovoContratoPage() {
     const router = useRouter()
     const [isLoading, setIsLoading] = useState(false)
     const [isSaving, setIsSaving] = useState(false)
-    const [clientes, setClientes] = useState<any[]>([])
+    const [clientes, setClientes] = useState<ClienteOption[]>([])
     const [searchTerm, setSearchTerm] = useState('')
-    const [selectedCliente, setSelectedCliente] = useState<any>(null)
+    const [selectedCliente, setSelectedCliente] = useState<ClienteOption | null>(null)
     const [formData, setFormData] = useState({
         tipo_servico: 'regular',
         frequencia: 'biweekly',
         valor_acordado: '',
         desconto_percentual: '0',
-        data_inicio: new Date().toISOString().split('T')[0],
+        data_inicio: todayNY(),
         data_fim: '',
         renovacao_automatica: true,
         dia_preferido: 'monday',
@@ -58,6 +74,18 @@ export default function NovoContratoPage() {
     // State do texto do contrato editável
     const [contractBody, setContractBody] = useState('')
     const [isCustomText, setIsCustomText] = useState(false)
+    // The form the text was last built from (see manual-text.ts): a later change is not in the text.
+    const formAtManualEdit = useRef('')
+
+    // The text carries the customer's name, address, phone and e-mail, and the customer reads it on the signing
+    // page: with another customer chosen, a hand-edited text is never kept (it would show one customer's data to another).
+    const changeCliente = (cliente: ClienteOption | null) => {
+        if (isCustomText) {
+            setIsCustomText(false)
+            toast.warning('Ao trocar de cliente, o texto do contrato é refeito com os dados do cliente escolhido. Os ajustes feitos à mão no texto foram descartados: refaça-os se precisar.')
+        }
+        setSelectedCliente(cliente)
+    }
 
     const supabase = createClient()
 
@@ -67,11 +95,11 @@ export default function NovoContratoPage() {
 
         const tipoNome = TIPOS_SERVICO.find(t => t.value === formData.tipo_servico)?.label || 'Outros'
         const freqNome = FREQUENCIAS.find(f => f.value === formData.frequencia)?.label || 'Outros'
-        const valorFinal = formData.valor_acordado 
-            ? (parseFloat(formData.valor_acordado) * (1 - (parseFloat(formData.desconto_percentual || '0') / 100))).toFixed(2)
+        const valorFinal = formData.valor_acordado
+            ? priceAfterDiscount(formData.valor_acordado, formData.desconto_percentual).toFixed(2)
             : '__________';
 
-        const getFullAddress = (client: any) => {
+        const getFullAddress = (client: ClienteOption | null) => {
             if (!client) return '___________________________';
             const parts = [];
             if (client.endereco_completo) parts.push(client.endereco_completo);
@@ -87,7 +115,7 @@ export default function NovoContratoPage() {
 CLIENT INFORMATION
 Name: ${selectedCliente?.nome || '___________________________'}
 Address: ${getFullAddress(selectedCliente)}
-Phone: ${selectedCliente?.telefone || '___________________________'}
+Phone: ${formatPhoneUS(selectedCliente?.telefone) || '___________________________'}
 Email: ${selectedCliente?.email || '___________________________'}
 
 1. Agreement Overview
@@ -150,6 +178,7 @@ Property Address: ${selectedCliente ? (selectedCliente.endereco_completo || '___
             const { data } = await supabase
                 .from('clientes')
                 .select('id, nome, telefone, email, endereco_completo, cidade, estado, zip_code')
+                .is('deleted_at', null)
                 .ilike('nome', `%${searchTerm}%`)
                 .limit(10)
                 .order('nome')
@@ -163,9 +192,9 @@ Property Address: ${selectedCliente ? (selectedCliente.endereco_completo || '___
         } else {
             setClientes([])
         }
-    }, [searchTerm])
+    }, [searchTerm, supabase])
 
-    const handleSave = async (enviar: boolean = false) => {
+    const handleSave = async () => {
         if (!selectedCliente) {
             toast.error('Selecione um cliente')
             return
@@ -176,7 +205,28 @@ Property Address: ${selectedCliente ? (selectedCliente.endereco_completo || '___
             return
         }
 
+        // The recurrence price is what the contract shows: the agreed value after the discount.
+        const recurrenceValue = priceAfterDiscount(formData.valor_acordado, formData.desconto_percentual)
+        if (formData.frequencia !== 'one_time') {
+            if (!(recurrenceValue > 0)) {
+                toast.error('O valor do contrato (após o desconto) deve ser maior que zero para criar a recorrência')
+                return
+            }
+            if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(formData.horario_preferido)) {
+                toast.error('Informe o horário preferido da recorrência')
+                return
+            }
+        }
+
+        // A hand-edited text is not rewritten by the form: what the customer signs could differ from what is recorded.
+        if (textIsBehindForm(isCustomText, formAtManualEdit.current, formData) && !window.confirm(
+            'O texto do contrato foi editado à mão e, depois disso, o formulário mudou (serviço, frequência, valor, desconto, datas ou horário). O texto NÃO foi atualizado: o cliente vai assinar o texto como está na tela.\n\nConfira o texto. Salvar mesmo assim?'
+        )) {
+            return
+        }
+
         setIsSaving(true)
+        const recurring = formData.frequencia !== 'one_time'
 
         try {
             const { data: contrato, error } = await supabase
@@ -190,7 +240,7 @@ Property Address: ${selectedCliente ? (selectedCliente.endereco_completo || '___
                     data_inicio: formData.data_inicio,
                     data_fim: formData.data_fim || null,
                     renovacao_automatica: formData.renovacao_automatica,
-                    status: enviar ? 'enviado' : 'pendente',
+                    status: 'pendente',
                     documento_corpo: contractBody, // Salva o texto do contrato
                 })
                 .select()
@@ -198,35 +248,57 @@ Property Address: ${selectedCliente ? (selectedCliente.endereco_completo || '___
 
             if (error) throw error
 
-            // Atualizar cliente com referência ao contrato
-            await supabase
+            // From here the contract exists. A later failure sends the admin to it (a retry here would create a second
+            // contract) and says what is missing; it never claims "saved".
+            // A draft is not in force: the customer's status is not touched here, and no plan is turned on. Signing
+            // does both (startContractPlan, called by the signing action).
+            const { error: clientError } = await supabase
                 .from('clientes')
-                .update({ contrato_id: contrato.id, status: 'ativo' })
+                .update({ contrato_id: contrato.id })
                 .eq('id', selectedCliente.id)
-
-            // Create recurrence if needed
-            if (contrato && formData.frequencia !== 'one_time') {
-                await supabase.from('recorrencias').insert({
-                    cliente_id: selectedCliente.id,
-                    frequencia: formData.frequencia,
-                    dia_preferido: formData.dia_preferido,
-                    horario: formData.horario_preferido,
-                    tipo_servico: formData.tipo_servico,
-                    valor_acordado: parseFloat(formData.valor_acordado),
-                    data_inicio: formData.data_inicio,
-                    ativo: true,
-                })
-                
-                // Gatilho para gerar agendamentos futuros imediatamente
-                fetch('/api/cron/recurrences').catch(console.error)
+            if (clientError) {
+                logger.error('[contracts] could not link contract to client', { contractId: contrato.id, clientId: selectedCliente.id, code: clientError.code })
+                toast.error(recurring
+                    ? 'Contrato criado, mas não foi possível vinculá-lo ao cliente nem guardar a recorrência dele. Revise o cliente.'
+                    : 'Contrato criado, mas não foi possível vinculá-lo ao cliente. Revise o cliente.')
+                router.push(`/admin/contratos/${contrato.id}`)
+                return
             }
 
-            toast.success(enviar ? 'Contrato criado e enviado!' : 'Contrato salvo como rascunho!')
+            if (recurring) {
+                // The plan is stored OFF and marked with the contract: it creates no visit and no reminder until the
+                // customer signs. It lasts what its service lasts on the Services screen (a Deep Cleaning is not 180 minutes).
+                const { data: service, error: serviceError } = await supabase
+                    .from('servicos_tipos').select('duracao_base_minutos').eq('codigo', formData.tipo_servico).maybeSingle()
+                const planError = serviceError ?? (await supabase.from('recorrencias').insert({
+                    cliente_id: selectedCliente.id,
+                    ...contractPlanRow(formData, service?.duracao_base_minutos),
+                    ativo: false,
+                    motivo_pausa: awaitingContract(contrato.id),
+                })).error
+                if (planError) {
+                    logger.error('[contracts] could not store the plan of the contract', { contractId: contrato.id, clientId: selectedCliente.id, code: planError.code })
+                    toast.error('Contrato criado, mas a recorrência dele NÃO foi guardada: quando o cliente assinar, nenhuma recorrência será ligada. Depois da assinatura, crie a recorrência pelo cadastro do cliente.', { duration: Infinity, closeButton: true })
+                    router.push(`/admin/contratos/${contrato.id}`)
+                    return
+                }
+
+                // One active plan per customer (a second one doubles every visit and reminder): signing keeps the one that is on.
+                const { data: active } = await supabase
+                    .from('recorrencias').select('id').eq('cliente_id', selectedCliente.id).eq('ativo', true).limit(1)
+                if (active?.length) {
+                    toast.warning('Este cliente já tem uma recorrência ligada. Se ela ainda estiver ligada quando o cliente assinar, a recorrência deste contrato NÃO será ligada (é uma por cliente). Confira dia, horário e valor no cadastro do cliente.', { duration: Infinity, closeButton: true })
+                }
+            }
+
+            toast.success(recurring
+                ? 'Contrato salvo como rascunho. Quando o cliente assinar, ele passa a Ativo e a recorrência e as visitas começam; antes disso nada entra na Agenda.'
+                : 'Contrato salvo como rascunho! O cliente passa a Ativo quando assinar.')
             router.push(`/admin/contratos/${contrato.id}`)
 
-        } catch (error: any) {
+        } catch (error) {
             console.error('Error saving contract:', error)
-            toast.error(`Erro: ${error.message || error.details || 'Falha ao salvar contrato'}`)
+            toast.error(`Erro: ${(error as PostgrestError).message || (error as PostgrestError).details || 'Falha ao salvar contrato'}`)
         } finally {
             setIsSaving(false)
         }
@@ -282,13 +354,13 @@ Property Address: ${selectedCliente ? (selectedCliente.endereco_completo || '___
                                             key={cliente.id}
                                             className="p-3 hover:bg-pampas cursor-pointer transition-colors"
                                             onClick={() => {
-                                                setSelectedCliente(cliente)
+                                                changeCliente(cliente)
                                                 setSearchTerm('')
                                             }}
                                         >
                                             <p className="font-medium">{cliente.nome}</p>
                                             <p className="text-sm text-muted-foreground">
-                                                {cliente.telefone} • {cliente.email}
+                                                {formatPhoneUS(cliente.telefone)} • {cliente.email}
                                             </p>
                                         </div>
                                     ))}
@@ -301,7 +373,7 @@ Property Address: ${selectedCliente ? (selectedCliente.endereco_completo || '___
                                         <div>
                                             <p className="font-medium text-success">{selectedCliente.nome}</p>
                                             <p className="text-sm text-muted-foreground">
-                                                {selectedCliente.telefone}
+                                                {formatPhoneUS(selectedCliente.telefone)}
                                             </p>
                                             <p className="text-sm text-muted-foreground">
                                                 {selectedCliente.endereco_completo}
@@ -310,7 +382,7 @@ Property Address: ${selectedCliente ? (selectedCliente.endereco_completo || '___
                                         <Button
                                             variant="ghost"
                                             size="sm"
-                                            onClick={() => setSelectedCliente(null)}
+                                            onClick={() => changeCliente(null)}
                                         >
                                             Alterar
                                         </Button>
@@ -462,12 +534,13 @@ Property Address: ${selectedCliente ? (selectedCliente.endereco_completo || '___
                                 value={contractBody}
                                 onChange={(e) => {
                                     setContractBody(e.target.value)
+                                    formAtManualEdit.current = baselineOnTextEdit(isCustomText, formAtManualEdit.current, formData)
                                     setIsCustomText(true)
                                 }}
                             />
                             {isCustomText && (
                                 <p className="text-xs text-muted-foreground mt-2">
-                                    O texto foi editado manualmente. Alterar o formulário não irá mais sobrescrever o texto.
+                                    O texto foi editado manualmente. Alterar o formulário não irá mais sobrescrever o texto (só trocar de cliente refaz o texto).
                                     <button 
                                         className="text-brandy-rose-600 ml-2 underline" 
                                         onClick={() => setIsCustomText(false)}
@@ -505,9 +578,7 @@ Property Address: ${selectedCliente ? (selectedCliente.endereco_completo || '___
                                 <span className="font-medium">Total:</span>
                                 <span className="font-bold text-lg">
                                     {formData.valor_acordado
-                                        ? formatCurrency(
-                                            parseFloat(formData.valor_acordado) * (1 - parseFloat(formData.desconto_percentual) / 100)
-                                        )
+                                        ? formatCurrency(priceAfterDiscount(formData.valor_acordado, formData.desconto_percentual))
                                         : '-'
                                     }
                                 </span>
@@ -518,14 +589,15 @@ Property Address: ${selectedCliente ? (selectedCliente.endereco_completo || '___
                     <div className="space-y-4 pt-4 border-t">
                         <Button
                             className="w-full gap-2 h-12 text-base"
-                            onClick={() => handleSave(false)}
+                            onClick={() => handleSave()}
                             disabled={isSaving || !selectedCliente}
                         >
                             {isSaving ? <Loader2 className="w-5 h-5 mr-2 animate-spin" /> : <Save className="w-5 h-5 mr-2" />}
                             Salvar Contrato
                         </Button>
                         <p className="text-xs text-center text-muted-foreground mt-2">
-                            O contrato será salvo. Você poderá enviar para o cliente através da página de detalhes.
+                            O contrato será salvo como rascunho. Você poderá enviar para o cliente através da página de detalhes.
+                            A recorrência só é ligada, e as visitas só entram na Agenda, quando o cliente assinar.
                         </p>
                     </div>
                 </div>

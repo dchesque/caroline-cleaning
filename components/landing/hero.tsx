@@ -3,10 +3,17 @@
 import { Button } from '@/components/ui/button'
 import { MessageCircle, Star, Shield, ExternalLink } from 'lucide-react'
 import { useBusinessSettings } from '@/lib/context/business-settings-context'
+import { serviceAreaText } from '@/lib/formatters'
+import { resolvePublicPhone } from '@/lib/business-config'
+import { useChatAvailability } from '@/components/landing/chat-availability'
 import { useTracking } from '@/components/tracking/tracking-provider'
 
-export function Hero() {
+export function Hero({ areas }: { areas: { cidade: string; estado: string | null }[] }) {
     const settings = useBusinessSettings()
+    const canBook = useChatAvailability() === 'full'
+    const cities = serviceAreaText(areas)
+    const citiesShort = serviceAreaText(areas, false)
+    const smsHref = resolvePublicPhone(settings).sms
     const { trackEvent } = useTracking()
 
     const openChat = () => {
@@ -27,7 +34,7 @@ export function Hero() {
                     {/* Badge */}
                     <div className="inline-flex items-center gap-2 px-3 sm:px-4 py-2 rounded-full bg-white shadow-sm mb-8 animate-in fade-in slide-in-from-bottom-4 duration-500 max-w-full">
                         <span className="flex items-center gap-1.5 text-xs sm:text-sm font-medium text-brandy-rose-600 text-center">
-                            Premium cleaning services in Fort Mill, SC & Charlotte, NC
+                            Premium cleaning services{cities && ` in ${cities}`}
                         </span>
                     </div>
 
@@ -59,31 +66,40 @@ export function Hero() {
                     {/* Microcopy com alternativa SMS */}
                     <div className="flex flex-col items-center gap-4 mb-12 animate-in fade-in duration-1000 delay-400">
                         <p className="text-sm text-muted-foreground">
-                            Talk to {settings.ai_name} and schedule a visit, usually within 5 minutes. Or, if you prefer,{' '}
-                            <a
-                                href={`sms:${settings.business_phone}`}
-                                className="text-brandy-rose-600 hover:underline font-medium"
-                                onClick={() => trackEvent('ClickToCall', { content_name: 'Hero SMS' })}
-                            >
-                                send us a message
-                            </a>
+                            {canBook
+                                ? `Talk to ${settings.ai_name} and schedule a visit, usually within 5 minutes.`
+                                : "Tell us about your home and we'll get back to you."}{' '}
+                            Or, if you prefer,{' '}
+                            {smsHref ? (
+                                <a
+                                    href={smsHref}
+                                    className="text-brandy-rose-600 hover:underline font-medium"
+                                    onClick={() => trackEvent('ClickToCall', { content_name: 'Hero SMS' })}
+                                >
+                                    send us a message
+                                </a>
+                            ) : (
+                                'send us a message'
+                            )}
                             .
                         </p>
-                        <a
-                            href={settings.badges_google_reviews_url || '#'}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-2 text-sm text-brandy-rose-600 hover:text-brandy-rose-700 transition-colors"
-                        >
-                            <div className="flex">
-                                {[...Array(5)].map((_, i) => (
-                                    <Star key={i} className="w-4 h-4 fill-yellow-400 text-yellow-400" />
-                                ))}
-                            </div>
-                            <span className="font-medium text-foreground">{settings.badges_rating || '4.9'}</span>
-                            <span className="text-muted-foreground">based on {settings.badges_reviews_count || '150+'} reviews</span>
-                            <ExternalLink className="w-3 h-3" />
-                        </a>
+                        {settings.badges_google_reviews_url && (
+                            <a
+                                href={settings.badges_google_reviews_url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-2 text-sm text-brandy-rose-600 hover:text-brandy-rose-700 transition-colors"
+                            >
+                                <div className="flex">
+                                    {[...Array(5)].map((_, i) => (
+                                        <Star key={i} className="w-4 h-4 fill-yellow-400 text-yellow-400" />
+                                    ))}
+                                </div>
+                                <span className="font-medium text-foreground">{settings.badges_rating || '4.9'}</span>
+                                {settings.badges_reviews_count && <span className="text-muted-foreground">based on {settings.badges_reviews_count} reviews</span>}
+                                <ExternalLink className="w-3 h-3" />
+                            </a>
+                        )}
                     </div>
                 </div>
 
@@ -93,7 +109,7 @@ export function Hero() {
                         <div className="p-1 rounded-full bg-success/10 text-success">
                             <Shield className="w-4 h-4" />
                         </div>
-                        <span>Local service in Fort Mill & Charlotte</span>
+                        <span>Local service{citiesShort && ` in ${citiesShort}`}</span>
                     </div>
                     <div className="flex items-center gap-2 justify-center xs:justify-start">
                         <div className="p-1 rounded-full bg-success/10 text-success">

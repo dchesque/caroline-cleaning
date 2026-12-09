@@ -3,22 +3,24 @@
 import { X } from 'lucide-react'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { cn } from '@/lib/utils'
+import { useBusinessSettings } from '@/lib/context/business-settings-context'
 
 interface ChatBubbleNotificationProps {
     isVisible: boolean
     onClose: () => void
     onClick: () => void
-    title?: string
-    message?: string
+    title: string
+    message: string
 }
 
 export function ChatBubbleNotification({
     isVisible,
     onClose,
     onClick,
-    title = "Hi! I'm Carol.",
-    message = "Need help scheduling a cleaning? 😊"
+    title,
+    message
 }: ChatBubbleNotificationProps) {
+    const { ai_name: assistantName } = useBusinessSettings()
     if (!isVisible) return null
 
     return (
@@ -31,11 +33,9 @@ export function ChatBubbleNotification({
         >
             {/* Bubble Container */}
             <div
-                onClick={(e) => {
-                    console.log('[ChatBubble] Container clicked', e.target)
+                onClick={() => {
                     onClick?.()
                 }}
-                onMouseDown={(e) => console.log('[ChatBubble] Mouse down on container', e.target)}
                 className={cn(
                     "relative bg-white rounded-2xl shadow-lg border border-pampas",
                     "p-3 pr-8 cursor-pointer",
@@ -61,10 +61,10 @@ export function ChatBubbleNotification({
 
                 {/* Content */}
                 <div className="flex items-start gap-3">
-                    {/* Carol Avatar */}
+                    {/* Assistant avatar */}
                     <Avatar className="w-10 h-10 flex-shrink-0">
                         <AvatarFallback className="bg-pot-pourri text-brandy-rose-600 font-semibold">
-                            C
+                            {String(assistantName || '').charAt(0)}
                         </AvatarFallback>
                     </Avatar>
 

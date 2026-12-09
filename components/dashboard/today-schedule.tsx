@@ -3,32 +3,32 @@
 import { useState, useEffect } from 'react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { createClient } from '@/lib/supabase/client'
-import { startOfDay, endOfDay } from 'date-fns'
+import { todayNY } from '@/lib/utils'
 import { Badge } from '@/components/ui/badge'
 import { MapPin, Clock, Loader2, AlertCircle } from 'lucide-react'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
+import type { AgendaAppointment } from '@/components/agenda/types'
 
 export function TodaySchedule() {
-    const { t, locale } = useAdminI18n()
+    const { t } = useAdminI18n()
     const dashboardT = t('dashboard')
     const [isLoading, setIsLoading] = useState(true)
     const [error, setError] = useState<string | null>(null)
-    const [appointments, setAppointments] = useState<any[]>([])
+    const [appointments, setAppointments] = useState<AgendaAppointment[]>([])
     const supabase = createClient()
 
     useEffect(() => {
         async function fetchAppointments() {
             try {
-                const today = new Date()
                 const { data, error: queryError } = await supabase
                     .from('agendamentos')
                     .select(`
                         *,
                         cliente:clientes(nome, endereco_completo, cidade, estado, zip_code)
                     `)
-                    .gte('data', startOfDay(today).toISOString())
-                    .lte('data', endOfDay(today).toISOString())
-                    .order('data', { ascending: true })
+                    .eq('data', todayNY())
+                    .not('status', 'in', '(cancelado,reagendado)') // those visits are not happening today
+                    .order('horario_inicio', { ascending: true })
 
                 if (queryError) throw queryError
                 setAppointments(data || [])
@@ -40,7 +40,7 @@ export function TodaySchedule() {
             }
         }
         fetchAppointments()
-    }, [])
+    }, [supabase])
 
     return (
         <Card className="h-full border-none shadow-sm">
@@ -61,12 +61,12 @@ export function TodaySchedule() {
                     <p className="text-muted-foreground text-sm">{dashboardT.todaySchedule.empty}</p>
                 ) : (
                     <div className="space-y-4">
-                        {appointments.map((appointment: any) => (
+                        {appointments.map((appointment) => (
                             <div key={appointment.id} className="flex flex-col sm:flex-row sm:items-center justify-between p-4 rounded-lg border border-[#EAE0D5] hover:bg-[#FDF8F6] transition-colors gap-3 sm:gap-4">
                                 <div className="flex gap-4 items-center">
                                     <div className="flex flex-col items-center justify-center w-12 h-12 rounded-lg bg-[#EAE0D5]/50 text-[#5D5D5D] shrink-0">
                                         <span className="text-xs font-medium">
-                                            {new Date(appointment.data).toLocaleTimeString(locale === 'pt-BR' ? 'pt-BR' : 'en-US', { hour: '2-digit', minute: '2-digit' })}
+                                            {appointment.horario_inicio?.substring(0, 5)}
                                         </span>
                                     </div>
                                     <div className="min-w-0">

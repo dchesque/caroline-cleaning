@@ -13,7 +13,7 @@ export const handleGreeting: StateHandler = async (message, context, services, l
   if (context.cliente_nome) {
     const response = await llm.generate('greet_returning', {
       name: context.cliente_nome,
-    }, message)
+    })
 
     return {
       nextState: 'DETECT_INTENT',
@@ -30,14 +30,14 @@ export const handleGreeting: StateHandler = async (message, context, services, l
       const formatted = formatPhone(normalized)
       return {
         nextState: 'CONFIRM_PHONE',
-        response: `Just to confirm: your number is ${formatted}, correct?`,
+        response: await llm.generate('confirm_phone', { phone: formatted }),
         contextUpdates: { previousState: 'GREETING', retry_count: 0, cliente_telefone: normalized },
       }
     }
   }
 
-  // No phone found — respond naturally and ask for it
-  const response = await llm.generate('ask_phone', {}, message)
+  // No phone found: ask for it. The widget has already greeted and asked once, so no second introduction.
+  const response = await llm.generate('ask_phone_retry', {})
 
   return {
     nextState: 'COLLECT_PHONE',

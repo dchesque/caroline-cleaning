@@ -93,6 +93,13 @@
   - 400: Invalid message or session ID
   - 500: Carol AI service error
 
+### Lead Chat Message
+
+**POST** `/api/lead-chat`
+- **Auth**: Not required (public). Used when `CHAT_MODE=lead`; the rate limit is in `middleware.ts`.
+- **Body**: `message` (1-2000 chars), optional `sessionId`, `history` (at most 40 turns), `context`, `browserContext`.
+- **Purpose**: Short lead-capture chat (`lib/ai/lead-chat-agent.ts`). Saves the lead and alerts the owners.
+
 ### Chat Session Status
 
 **GET** `/api/chat/status?sessionId=<sessionId>`
@@ -269,49 +276,57 @@
   }
   ```
 
+The three cron routes below answer **GET** only (a POST gets 405) and need the header
+`Authorization: Bearer <CRON_SECRET>` (must match `process.env.CRON_SECRET`; otherwise 401).
+
 ### Send Cron - Reminders
 
-**POST** `/api/cron/reminders`
-- **Auth**: CRON_SECRET (must match `process.env.CRON_SECRET`)
-- **Header**:
-  ```
-  Authorization: Bearer <CRON_SECRET>
-  ```
-- **Purpose**: Send appointment reminders (called by external scheduler)
-- **Triggered by**: External cron service (e.g., Easypanel Cron, AWS Lambda, n8n)
-- **Response**:
+**GET** `/api/cron/reminders`
+- **Auth**: CRON_SECRET
+- **Purpose**: Send the reminders of the visits that start in about one hour (customer by SMS, owner by WhatsApp)
+- **Schedule**: every 15 minutes. `supabase/migrations/06_cron_setup.sql` schedules it in `pg_cron`.
+  Use ONE scheduler: two runs at the same minute can send the same reminder twice until
+  `supabase/migrations/46_notificacoes_reminder_unique.sql` is applied.
+- **Response** (no visit in the window: `{ "success": true, "count": 0 }`):
   ```json
   {
     "success": true,
-    "remindersSent": 5,
-    "timestamp": "2026-04-09T10:30:00Z"
+    "stats": {
+      "sent_to_owner": 1,
+      "sent_to_client": 1,
+      "skipped": 0,
+      "lookup_failed": 0,
+      "claim_failed": 0,
+      "claim_release_failed": 0
+    }
   }
   ```
 
 ### Send Cron - Recurrences
 
-**POST** `/api/cron/recurrences`
+**GET** `/api/cron/recurrences`
 - **Auth**: CRON_SECRET
-- **Purpose**: Create recurring appointments (e.g., bi-weekly cleaning)
+- **Purpose**: Create the missing visits of the recurrences (e.g., bi-weekly cleaning), from tomorrow to 60 days ahead
+- **Schedule**: once a day. `supabase/migrations/16_recurrence_cron_setup.sql` schedules it in `pg_cron`.
 - **Response**:
   ```json
   {
     "success": true,
-    "appointmentsCreated": 3,
-    "timestamp": "2026-04-09T10:30:00Z"
+    "created": 3
   }
   ```
 
 ### Send Cron - Cleanup Logs
 
-**POST** `/api/cron/cleanup-logs`
+**GET** `/api/cron/cleanup-logs`
 - **Auth**: CRON_SECRET
-- **Purpose**: Archive/delete old chat logs (data retention)
+- **Purpose**: Delete `chat_logs` rows older than 90 days (data retention)
+- **Schedule**: once a day. No migration schedules this one: it only runs if it is scheduled by hand
+  (`pg_cron` with `net.http_get`, like migration 16, or the host's cron).
 - **Response**:
   ```json
   {
-    "success": true,
-    "logsDeleted": 150,
+    "deleted": 150,
     "timestamp": "2026-04-09T10:30:00Z"
   }
   ```
@@ -539,6 +554,18 @@
   - `format`: "pdf" or "csv"
 
 - **Response**: File download
+
+### Other admin routes
+
+All need an admin session (401 otherwise).
+
+| Route | What it does |
+|---|---|
+| **DELETE** `/api/admin/chat-logs/delete-all?from=YYYY-MM-DD&to=YYYY-MM-DD` | Deletes the chat logs of those New York days (both dates required) |
+| **GET** `/api/admin/tracking-events` | Lists tracking events (`event_name`, `status`, `page`, `page_size`, `from`, `to`) |
+| **GET, POST** `/api/financeiro/categorias`, **PATCH, DELETE** `/api/financeiro/categorias/[id]` | Finance categories |
+| **POST** `/api/notify` | Sends one owner alert by WhatsApp (`{ event, data }`, see `EvolutionEventType`) |
+| **POST** `/api/tracking/cache-invalidate` | Clears the Meta CAPI settings cache after the tracking settings are saved |
 
 ---
 

@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, useMemo, useCallback } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { Button } from '@/components/ui/button'
 import {
@@ -34,7 +34,10 @@ import {
     DropdownMenuItem,
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import { startOfMonth, endOfMonth, subMonths, format } from 'date-fns'
+import { getDateRange, type Period } from '@/lib/date-range'
+import { exportToExcel } from '@/lib/export-utils'
+import { sumExpenses, expensesByCategory } from '@/components/financeiro/totals'
+import { fetchAll } from '@/lib/supabase/fetch-all'
 import Link from 'next/link'
 
 interface Transaction {
@@ -49,29 +52,12 @@ interface Transaction {
 
 const COLORS = ['#0088FE', '#00C49F', '#FFBB28', '#FF8042', '#8884d8']
 
-function getDateRange(period: string) {
-    const now = new Date()
-    switch (period) {
-        case 'last_month': {
-            const d = subMonths(now, 1)
-            return { start: format(startOfMonth(d), 'yyyy-MM-dd'), end: format(endOfMonth(d), 'yyyy-MM-dd') }
-        }
-        case 'last_3_months': {
-            const d = subMonths(now, 3)
-            return { start: format(startOfMonth(d), 'yyyy-MM-dd'), end: format(endOfMonth(now), 'yyyy-MM-dd') }
-        }
-        case 'last_6_months': {
-            const d = subMonths(now, 6)
-            return { start: format(startOfMonth(d), 'yyyy-MM-dd'), end: format(endOfMonth(now), 'yyyy-MM-dd') }
-        }
-        case 'this_year': {
-            return { start: `${now.getFullYear()}-01-01`, end: format(endOfMonth(now), 'yyyy-MM-dd') }
-        }
-        case 'this_month':
-        default: {
-            return { start: format(startOfMonth(now), 'yyyy-MM-dd'), end: format(endOfMonth(now), 'yyyy-MM-dd') }
-        }
-    }
+const PERIOD_MAP: Record<string, Period> = {
+    this_month: 'month',
+    last_month: 'last_month',
+    last_3_months: 'last_3_months',
+    last_6_months: 'last_6_months',
+    this_year: 'year',
 }
 
 export default function DespesasPage() {
@@ -94,33 +80,31 @@ export default function DespesasPage() {
         topCategory: '-',
         dailyAverage: 0
     })
+    const [categories, setCategories] = useState<string[]>([])
     const [chartData, setChartData] = useState<{ name: string; value: number }[]>([])
 
     const fetchTransactions = useCallback(async () => {
         setLoading(true)
         try {
-            const { start, end } = getDateRange(period)
+            const { start, end } = getDateRange(PERIOD_MAP[period] ?? 'month')
 
-            let query = supabase
-                .from('financeiro')
-                .select('*')
-                .eq('tipo', 'custo')
-                .gte('data', start)
-                .lte('data', end)
-                .order('data', { ascending: false })
+            // Paged: one request stops at 1,000 rows, and a year can have more.
+            const data = await fetchAll<Transaction>((from, to) => {
+                let query = supabase
+                    .from('financeiro')
+                    .select('*')
+                    .eq('tipo', 'custo')
+                    .gte('data', start)
+                    .lte('data', end)
 
-            if (categoryFilter !== 'all') {
-                query = query.eq('categoria', categoryFilter)
-            }
+                if (categoryFilter !== 'all') {
+                    query = query.eq('categoria', categoryFilter)
+                }
+                return query.order('data', { ascending: false }).order('id').range(from, to)
+            })
 
-            const { data, error } = await query
-
-            if (error) throw error
-
-            if (data) {
-                setTransactions(data)
-                processStats(data)
-            }
+            setTransactions(data)
+            processStats(data)
         } catch (error) {
             console.error(error)
             toast.error(expT.toast.loadError)
@@ -134,30 +118,17 @@ export default function DespesasPage() {
     }, [fetchTransactions])
 
     const processStats = (data: Transaction[]) => {
-        const totalPeriod = data.reduce((acc, curr) => acc + curr.valor, 0)
-        const count = data.length
-        const totalPaid = data.filter(t => t.status === 'pago').reduce((acc, curr) => acc + curr.valor, 0)
-        const totalPending = data.filter(t => t.status !== 'pago').reduce((acc, curr) => acc + curr.valor, 0)
-
-        const categories = new Map<string, number>()
-        data.forEach(t => {
-            const current = categories.get(t.categoria) || 0
-            categories.set(t.categoria, current + t.valor)
-        })
-
-        const sortedCategories = Array.from(categories.entries())
-            .sort((a, b) => b[1] - a[1])
-
-        const chart = sortedCategories.map(([name, value]) => ({ name, value }))
+        const { total, paid, pending } = sumExpenses(data)
+        const chart = expensesByCategory(data) // splits the total, so the same rows
         setChartData(chart)
 
         setStats({
-            totalPeriod,
-            count,
-            totalPaid,
-            totalPending,
-            topCategory: sortedCategories[0]?.[0] || '-',
-            dailyAverage: totalPeriod / 30
+            totalPeriod: total,
+            count: data.length,
+            totalPaid: paid,
+            totalPending: pending,
+            topCategory: chart[0]?.name || '-',
+            dailyAverage: total / 30
         })
     }
 
@@ -185,29 +156,28 @@ export default function DespesasPage() {
     }
 
     const handleExportCSV = () => {
-        if (transactions.length === 0) return
-        const headers = ['Data', 'Descrição', 'Categoria', 'Valor', 'Status', 'Forma Pagamento']
-        const rows = transactions.map(t => [
-            t.data,
-            t.descricao || '',
-            t.categoria,
-            t.valor.toString(),
-            t.status,
-            t.forma_pagamento || ''
-        ])
-        const csv = [headers.join(','), ...rows.map(r => r.map(c => `"${c}"`).join(','))].join('\n')
-        const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' })
-        const url = URL.createObjectURL(blob)
-        const a = document.createElement('a')
-        a.href = url
-        a.download = `${expT.export.filename}_${period}.csv`
-        a.click()
-        URL.revokeObjectURL(url)
+        // exportToExcel escapes quotes and formula-leading cells; `valor` stays a number
+        exportToExcel(transactions.map(t => ({
+            'Data': t.data,
+            'Descrição': t.descricao || '',
+            'Categoria': t.categoria,
+            'Valor': t.valor,
+            'Status': t.status,
+            'Forma Pagamento': t.forma_pagamento || '',
+        })), `${expT.export.filename}_${period}`)
     }
 
-    const categories = useMemo(() => {
-        return Array.from(new Set(transactions.map(t => t.categoria)))
-    }, [transactions])
+    useEffect(() => {
+        supabase
+            .from('financeiro_categorias')
+            .select('nome')
+            .eq('tipo', 'custo')
+            .order('nome')
+            .then(({ data, error }) => {
+                if (error) toast.error(expT.toast.loadError)
+                else setCategories((data ?? []).map(c => c.nome))
+            })
+    }, [])
 
     return (
         <div className="flex-1 flex flex-col min-h-screen bg-background">

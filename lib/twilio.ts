@@ -1,5 +1,6 @@
 import twilio from 'twilio';
 import { logger } from '@/lib/logger';
+import { normalizePhone } from '@/lib/formatters';
 
 const accountSid = process.env.TWILIO_ACCOUNT_SID;
 const authToken = process.env.TWILIO_AUTH_TOKEN;
@@ -16,11 +17,13 @@ function delay(ms: number): Promise<void> {
 
 export async function sendSMS(to: string, body: string, useWhatsApp: boolean = false) {
   if (!client || !fromPhone) {
-    logger.warn('[TWILIO] Credentials not configured. Message not sent:', { to, body: body.substring(0, 50) });
+    logger.warn('[TWILIO] Credentials not configured. Message not sent:', { bodyLength: body.length });
     return { success: false, error: 'Twilio not configured' };
   }
 
-  const formattedTo = to.startsWith('+') ? to : `+${to}`;
+  // US numbers are stored as 10 digits; anything else keeps its own country code.
+  const us = normalizePhone(to);
+  const formattedTo = us ? `+1${us}` : `+${to.replace(/\D/g, '')}`;
   let lastError: string = 'Unknown error';
 
   for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
@@ -38,10 +41,13 @@ export async function sendSMS(to: string, body: string, useWhatsApp: boolean = f
       return { success: true, messageSid: message.sid };
     } catch (error) {
       lastError = error instanceof Error ? error.message : 'SMS send failed';
+      // Twilio's message quotes the destination number: only its error code and HTTP status are logged
+      const { code, status } = (error ?? {}) as { code?: unknown; status?: unknown };
       logger.error('[TWILIO] Send attempt failed', {
         attempt,
         maxRetries: MAX_RETRIES,
-        error: lastError,
+        code,
+        status,
       });
 
       // Don't retry on non-transient errors

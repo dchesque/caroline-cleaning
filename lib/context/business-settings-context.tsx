@@ -1,7 +1,7 @@
 'use client'
 
-import React, { createContext, useContext, useEffect, useState } from 'react'
-import { BusinessSettings, getBusinessSettingsClient } from '@/lib/business-config'
+import React, { createContext, useContext } from 'react'
+import type { BusinessSettings } from '@/lib/business-config'
 
 const BusinessSettingsContext = createContext<BusinessSettings | undefined>(undefined)
 
@@ -12,21 +12,8 @@ export function BusinessSettingsProvider({
     children: React.ReactNode
     initialSettings: BusinessSettings
 }) {
-    const [settings, setSettings] = useState<BusinessSettings>(initialSettings)
-
-    // Optional: sync settings if they change in DB (not strictly required for now)
-    /*
-    useEffect(() => {
-        const fetchSettings = async () => {
-            const data = await getBusinessSettingsClient()
-            setSettings(data)
-        }
-        fetchSettings()
-    }, [])
-    */
-
     return (
-        <BusinessSettingsContext.Provider value={settings}>
+        <BusinessSettingsContext.Provider value={initialSettings}>
             {children}
         </BusinessSettingsContext.Provider>
     )

@@ -28,7 +28,8 @@ import {
     TrendingUp,
     Calendar
 } from 'lucide-react'
-import { formatCurrency, formatDate } from '@/lib/utils'
+import { formatCurrency } from '@/lib/utils'
+import { formatDate } from '@/lib/format-date'
 import {
     BarChart,
     Bar,
@@ -42,14 +43,41 @@ import {
     Cell,
     Legend
 } from 'recharts'
-import { format, subMonths, startOfMonth } from 'date-fns'
+import { format, parseISO } from 'date-fns'
+import { getDateRange, type Period } from '@/lib/date-range'
+import { fetchAll } from '@/lib/supabase/fetch-all'
+import { toast } from 'sonner'
 import { exportToExcel, exportToPDF } from '@/lib/export-utils'
 
 const COLORS = ['#BE9982', '#9A8478', '#D4C4BC', '#8B7355', '#6B5B4F']
 
+const PERIOD_MAP: Record<string, Period> = {
+    week: 'last_7',
+    month: 'month',
+    quarter: 'last_3_months',
+    year: 'last_12_months',
+}
+
+type RevenueRow = {
+    id: string
+    data: string
+    valor: number
+    categoria?: string | null
+    descricao?: string | null
+    clientes?: { nome?: string | null } | null
+    agendamentos?: { tipo?: string | null } | null
+}
+
+type ReceitaData = {
+    summary: { total: number; average: number; count: number }
+    byMonth: { month: string; value: number }[]
+    byService: { name: string; value: number }[]
+    transactions: RevenueRow[]
+}
+
 export default function ReceitaPage() {
     const [period, setPeriod] = useState('month')
-    const [data, setData] = useState<any>({
+    const [data, setData] = useState<ReceitaData>({
         summary: { total: 0, average: 0, count: 0 },
         byMonth: [],
         byService: [],
@@ -62,43 +90,30 @@ export default function ReceitaPage() {
         const fetchData = async () => {
             setIsLoading(true)
 
-            // Definir período
-            let startDate: Date
-            const endDate = new Date()
+            // financeiro.data is a DATE column: plain YYYY-MM-DD strings, both ends.
+            const { start: startStr, end: endStr } = getDateRange(PERIOD_MAP[period] ?? 'month')
 
-            switch (period) {
-                case 'week':
-                    startDate = new Date(endDate.getTime() - 7 * 24 * 60 * 60 * 1000)
-                    break
-                case 'month':
-                    startDate = startOfMonth(new Date())
-                    break
-                case 'quarter':
-                    startDate = subMonths(new Date(), 3)
-                    break
-                case 'year':
-                    startDate = subMonths(new Date(), 12)
-                    break
-                default:
-                    startDate = startOfMonth(new Date())
-            }
-
-            const startStr = format(startDate, 'yyyy-MM-dd')
-            const endStr = format(endDate, 'yyyy-MM-dd')
-
-            // Buscar todas as receitas do período
-            const { data: revenue } = await supabase
-                .from('financeiro')
-                .select(`
+            // Buscar todas as receitas do período (paginado: sem corte em 1.000 linhas)
+            let revenue: RevenueRow[] | null = null
+            try {
+                revenue = await fetchAll<RevenueRow>((from, to) =>
+                    supabase
+                        .from('financeiro')
+                        .select(`
           *,
           clientes (nome),
           agendamentos (tipo)
         `)
-                .eq('tipo', 'receita')
-                .eq('status', 'pago')
-                .gte('data', startStr)
-                .lte('data', endStr)
-                .order('data', { ascending: false })
+                        .eq('tipo', 'receita')
+                        .eq('status', 'pago')
+                        .gte('data', startStr)
+                        .lte('data', endStr)
+                        .order('data', { ascending: false })
+                        .order('id')
+                        .range(from, to))
+            } catch (e) {
+                toast.error(e instanceof Error ? e.message : String(e))
+            }
 
             if (revenue) {
                 // Resumo
@@ -108,7 +123,7 @@ export default function ReceitaPage() {
                 // Por mês
                 const byMonthMap = new Map()
                 revenue.forEach(r => {
-                    const month = format(new Date(r.data), 'MMM yyyy')
+                    const month = format(parseISO(r.data), 'MMM yyyy')
                     byMonthMap.set(month, (byMonthMap.get(month) || 0) + r.valor)
                 })
                 const byMonth = Array.from(byMonthMap.entries()).map(([month, value]) => ({
@@ -139,7 +154,7 @@ export default function ReceitaPage() {
         }
 
         fetchData()
-    }, [period])
+    }, [period, supabase])
 
     const handleExportExcel = () => {
         exportToExcel(data.transactions, 'relatorio-receita')
@@ -266,7 +281,7 @@ export default function ReceitaPage() {
                                     tickFormatter={(v) => `$${v}`}
                                 />
                                 <Tooltip
-                                    formatter={(value: any) => [`$${Number(value).toFixed(2)}`, 'Receita']}
+                                    formatter={(value) => [`$${Number(value).toFixed(2)}`, 'Receita']}
                                     contentStyle={{
                                         backgroundColor: 'white',
                                         border: '1px solid #E8E4E1',
@@ -297,11 +312,11 @@ export default function ReceitaPage() {
                                     fill="#8884d8"
                                     dataKey="value"
                                 >
-                                    {data.byService.map((entry: any, index: number) => (
+                                    {data.byService.map((entry, index: number) => (
                                         <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
                                     ))}
                                 </Pie>
-                                <Tooltip formatter={(value: any) => `$${Number(value).toFixed(2)}`} />
+                                <Tooltip formatter={(value) => `$${Number(value).toFixed(2)}`} />
                                 <Legend />
                             </PieChart>
                         </ResponsiveContainer>
@@ -327,7 +342,7 @@ export default function ReceitaPage() {
                                 </TableRow>
                             </TableHeader>
                             <TableBody>
-                                {data.transactions.slice(0, 20).map((t: any) => (
+                                {data.transactions.slice(0, 20).map((t) => (
                                     <TableRow key={t.id}>
                                         <TableCell>{formatDate(t.data, 'short')}</TableCell>
                                         <TableCell>{t.clientes?.nome || '-'}</TableCell>
@@ -344,7 +359,7 @@ export default function ReceitaPage() {
 
                     {/* Mobile View */}
                     <div className="md:hidden space-y-4">
-                        {data.transactions.slice(0, 20).map((t: any) => (
+                        {data.transactions.slice(0, 20).map((t) => (
                             <div key={t.id} className="p-4 bg-desert-storm rounded-lg space-y-2">
                                 <div className="flex justify-between items-start">
                                     <div>

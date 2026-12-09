@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { Button } from '@/components/ui/button'
 import { Plus } from 'lucide-react'
@@ -8,6 +8,7 @@ import { useAdminI18n } from '@/lib/admin-i18n/context'
 import { BeforeAfterTable } from '@/components/before-after/before-after-table'
 import { BeforeAfterModal } from '@/components/before-after/before-after-modal'
 import type { BeforeAfterItem } from '@/types/before-after'
+import { revalidateLandingPage } from '@/lib/actions/revalidate'
 
 export default function BeforeAfterPage() {
     const { t } = useAdminI18n()
@@ -19,7 +20,7 @@ export default function BeforeAfterPage() {
     const [modalOpen, setModalOpen] = useState(false)
     const [editing, setEditing] = useState<BeforeAfterItem | null>(null)
 
-    async function load() {
+    const load = useCallback(async () => {
         setLoading(true)
         const { data } = await supabase
             .from('before_after')
@@ -28,11 +29,17 @@ export default function BeforeAfterPage() {
             .order('created_at', { ascending: false })
         setItems((data ?? []) as BeforeAfterItem[])
         setLoading(false)
-    }
+    }, [supabase])
 
     useEffect(() => {
         void load()
-    }, [])
+    }, [load])
+
+    // every write (modal save, toggle, delete) ends here: the home reads this list from the 'public-config' cache
+    function afterWrite() {
+        void load()
+        revalidateLandingPage().catch((e) => console.error('Landing revalidation failed:', e))
+    }
 
     return (
         <div className="space-y-6">
@@ -60,14 +67,14 @@ export default function BeforeAfterPage() {
                     setEditing(item)
                     setModalOpen(true)
                 }}
-                onRefresh={load}
+                onRefresh={afterWrite}
             />
 
             <BeforeAfterModal
                 open={modalOpen}
                 onOpenChange={setModalOpen}
                 item={editing}
-                onSaved={load}
+                onSaved={afterWrite}
             />
         </div>
     )

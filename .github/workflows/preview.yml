@@ -3,12 +3,16 @@ name: Preview Deployment
 
 on:
   pull_request:
-    branches: [main]
+    branches: [master]
 
 jobs:
   preview:
     name: Build Preview
     runs-on: ubuntu-latest
+    # The last step comments on the pull request
+    permissions:
+      contents: read
+      pull-requests: write
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -22,15 +26,17 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Run checks
-        run: |
-          npm run lint
-          # npm run type-check
+      - name: Lint
+        run: npm run lint
+
+      - name: Test
+        run: npm test
 
       - name: Build
         run: npm run build
         env:
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${{ secrets.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY }}
           NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
 
       - name: Comment on PR
