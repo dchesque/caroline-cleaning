@@ -1,10 +1,8 @@
-'use client'
-
 import { Check, Plus } from 'lucide-react'
-import { useBusinessSettings } from '@/lib/context/business-settings-context'
+import { getBusinessSettingsServer } from '@/lib/business-config-server'
 
-export function WhatsIncluded() {
-    const settings = useBusinessSettings()
+export async function WhatsIncluded() {
+    const settings = await getBusinessSettingsServer()
 
     const standardItems = settings.whats_included_standard?.length > 0
         ? settings.whats_included_standard

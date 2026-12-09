@@ -1,34 +1,28 @@
 'use client'
 
 import { usePathname } from 'next/navigation'
+import dynamic from 'next/dynamic'
 import { useState, useEffect, useCallback } from 'react'
 import { Button } from '@/components/ui/button'
 import { MessageCircle } from 'lucide-react'
-import { ChatWindow } from './chat-window'
 import { ChatBubbleNotification } from './chat-bubble-notification'
-import { useCarolChat } from '@/hooks/use-carol-chat'
-import { useLeadChat } from '@/hooks/use-lead-chat'
 import { cn } from '@/lib/utils'
 import { useTracking } from '@/components/tracking/tracking-provider'
 import { useBusinessSettings } from '@/lib/context/business-settings-context'
 
 export type ChatMode = 'full' | 'lead'
 
-type WindowProps = Omit<React.ComponentProps<typeof ChatWindow>, 'chat'>
-
-function LeadChat(props: WindowProps) {
-    return <ChatWindow {...props} chat={useLeadChat()} />
-}
-
-function CarolChat(props: WindowProps) {
-    return <ChatWindow {...props} chat={useCarolChat()} />
-}
+// Each engine (window + hook) is its own chunk, fetched on the first open: a page load carries only the button and bubble.
+const LeadChat = dynamic(() => import('./lead-chat-panel'), { ssr: false })
+const CarolChat = dynamic(() => import('./carol-chat-panel'), { ssr: false })
 
 export function ChatWidget({ mode = 'full' }: { mode?: ChatMode } = {}) {
     const pathname = usePathname()
     // Signing page: no widget, no bubble timers, no sound.
     const hidden = /^\/contrato\/[^/]+\/assinar(\/|$)/.test(pathname ?? '')
     const [isOpen, setIsOpen] = useState(false)
+    // Stays true after the first open, so closing keeps the conversation mounted (as before)
+    const [everOpened, setEverOpened] = useState(false)
     const { trackEvent } = useTracking()
     const { ai_name: assistantName } = useBusinessSettings()
 
@@ -127,6 +121,7 @@ export function ChatWidget({ mode = 'full' }: { mode?: ChatMode } = {}) {
 
         setIsOpen(nextState)
         if (nextState) {
+            setEverOpened(true)
             setShowBubble(false)
         }
     }, [isOpen, trackEvent])
@@ -162,8 +157,8 @@ export function ChatWidget({ mode = 'full' }: { mode?: ChatMode } = {}) {
 
     return (
         <div className="fixed bottom-4 right-4 z-50 flex flex-col items-end">
-            {/* Chat Window: only the active mode's hook is mounted */}
-            {mode === 'lead' ? <LeadChat {...windowProps} /> : <CarolChat {...windowProps} />}
+            {/* Chat Window: only the active mode's engine is loaded and mounted, from the first open on */}
+            {everOpened && (mode === 'lead' ? <LeadChat {...windowProps} /> : <CarolChat {...windowProps} />)}
 
             {/* Button + Bubble Container */}
             <div className="relative">

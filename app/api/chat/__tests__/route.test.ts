@@ -10,8 +10,10 @@ jest.mock('@/lib/supabase/server', () => ({
 }))
 jest.mock('@/lib/logger', () => ({ logger: { error: jest.fn(), warn: jest.fn(), info: jest.fn(), debug: jest.fn() } }))
 jest.mock('nanoid', () => ({ nanoid: () => 'generated-session' }))
+jest.mock('@supabase/ssr', () => ({ createServerClient: () => ({ auth: { getUser: jest.fn() } }) }))
 
 import { POST } from '../route'
+import { middleware } from '../../../../middleware'
 
 const post = (body: unknown) =>
   POST(new NextRequest('http://localhost/api/chat', {
@@ -83,5 +85,34 @@ describe('POST /api/chat', () => {
     expect(res.status).toBe(400)
     expect(await res.json()).toEqual({ error: 'Invalid request shape' })
     expect(chat).not.toHaveBeenCalled()
+  })
+})
+
+describe('/api/chat rate limit (middleware, then route)', () => {
+  it('each message counts once: 20 a minute pass, the 21st is refused', async () => {
+    const savedProxy = process.env.TRUST_PROXY
+    process.env.TRUST_PROXY = '1'
+    const now = jest.spyOn(Date, 'now').mockReturnValue(1_800_000_000_000)
+    chat.mockResolvedValue(TURN)
+    // One message as production runs it: the middleware first, then the route if the middleware lets it through
+    const send = async () => {
+      const make = () => new NextRequest('http://localhost/api/chat', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-real-ip': '198.51.100.77' },
+        body: JSON.stringify({ message: 'hi', sessionId: 's1' }),
+      })
+      const gate = await middleware(make())
+      return gate.status === 429 ? gate : POST(make())
+    }
+    try {
+      for (let i = 1; i <= 20; i++) expect({ i, status: (await send()).status }).toEqual({ i, status: 200 })
+      now.mockReturnValue(1_800_000_000_000 + 59_000) // still inside the minute
+      expect((await send()).status).toBe(429)
+      expect(chat).toHaveBeenCalledTimes(20)
+    } finally {
+      now.mockRestore()
+      if (savedProxy === undefined) delete process.env.TRUST_PROXY
+      else process.env.TRUST_PROXY = savedProxy
+    }
   })
 })

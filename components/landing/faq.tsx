@@ -1,6 +1,4 @@
-'use client'
-
-import { useBusinessSettings } from '@/lib/context/business-settings-context'
+import { getBusinessSettingsServer } from '@/lib/business-config-server'
 import {
     Accordion,
     AccordionContent,
@@ -8,8 +6,8 @@ import {
     AccordionTrigger,
 } from "@/components/ui/accordion"
 
-export function FAQ() {
-    const settings = useBusinessSettings()
+export async function FAQ() {
+    const settings = await getBusinessSettingsServer()
     const faqItems = Array.isArray(settings.faq_items) ? settings.faq_items : []
     const faqTitle = settings.faq_title || 'Frequently Asked Questions'
     const faqSubtitle = settings.faq_subtitle || 'Common questions about our cleaning services.'

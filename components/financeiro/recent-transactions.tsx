@@ -2,7 +2,8 @@
 
 import { useEffect, useState } from 'react'
 import { createClient } from '@/lib/supabase/client'
-import { formatCurrency, formatDate } from '@/lib/utils'
+import { formatCurrency } from '@/lib/utils'
+import { formatDate } from '@/lib/format-date'
 import { TrendingUp, TrendingDown } from 'lucide-react'
 import type { FinanceTransaction } from './types'
 

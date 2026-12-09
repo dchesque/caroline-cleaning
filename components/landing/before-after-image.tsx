@@ -1,6 +1,6 @@
 import Image, { type ImageProps } from 'next/image';
 
-export const BEFORE_AFTER_SIZES = '(max-width: 768px) 100vw, 50vw';
+export const BEFORE_AFTER_SIZES = '(max-width: 768px) 100vw, (max-width: 1024px) 50vw, 384px';
 
 // next.config images.remotePatterns only allows this project's Supabase public storage; the admin
 // can also type arbitrary URLs, which next/image would reject ("hostname not configured") and crash.

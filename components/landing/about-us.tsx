@@ -1,12 +1,10 @@
 // components/landing/about-us.tsx
-'use client'
-
 import Image from 'next/image'
 import { CheckCircle2 } from 'lucide-react'
-import { useBusinessSettings } from '@/lib/context/business-settings-context'
+import { getBusinessSettingsServer } from '@/lib/business-config-server'
 
-export function AboutUs() {
-    const settings = useBusinessSettings()
+export async function AboutUs() {
+    const settings = await getBusinessSettingsServer()
 
     return (
         <section id="about" className="py-16 md:py-24 bg-white">
@@ -33,7 +31,7 @@ export function AboutUs() {
                                     alt="Founder & Owner"
                                     fill
                                     className="object-cover"
-                                    sizes="(max-width: 768px) 100vw, 50vw"
+                                    sizes="(max-width: 448px) 100vw, (max-width: 1024px) 448px, 552px"
                                 />
                             </div>
 

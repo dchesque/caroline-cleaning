@@ -4,7 +4,7 @@ import { logger } from '@/lib/logger'
 import { chatLogger } from '@/lib/services/chat-logger'
 import { createAdminClient } from '@/lib/supabase/server'
 import { nanoid } from 'nanoid'
-import { checkRateLimit, getClientIp, RATE_LIMITS } from '@/lib/rate-limit'
+import { getClientIp } from '@/lib/rate-limit'
 import { ChatRequestSchema, parseJson } from '@/lib/validation/schemas'
 import type { ChatResponse } from '@/lib/ai/carol-agent'
 import type { BrowserContext } from '@/lib/tracking/browser-context'
@@ -46,13 +46,8 @@ async function checkSessionMessageLimit(sessionId: string): Promise<boolean> {
 }
 
 export async function POST(req: NextRequest) {
+    // Rate limiting is handled by middleware (RATE_LIMITS.chat bucket); counting here too halved the limit.
     const ip = getClientIp(req);
-    if (!checkRateLimit(ip, RATE_LIMITS.chat)) {
-        return NextResponse.json(
-            { error: 'Too many requests. Please try again later.' },
-            { status: 429 }
-        );
-    }
 
     const parsed = await parseJson(req, ChatRequestSchema)
     if (!parsed.ok) {

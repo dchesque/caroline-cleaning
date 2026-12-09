@@ -15,7 +15,8 @@ import {
     FileText,
     Send
 } from 'lucide-react'
-import { formatCurrency, formatDate, todayNY } from '@/lib/utils'
+import { formatCurrency, todayNY } from '@/lib/utils'
+import { formatDate } from '@/lib/format-date'
 import { SERVICE_TYPES, FREQUENCIES, WEEKDAYS } from '@/lib/constants'
 import { SendContractButton } from './SendContractButton'
 import { formatPhoneUS } from '@/lib/formatters'
