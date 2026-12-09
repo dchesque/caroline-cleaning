@@ -32,6 +32,8 @@ const nextConfig: NextConfig = {
       ? [{ protocol: "https", hostname: supabaseHost, pathname: `${SUPABASE_PUBLIC_PATH}**` }]
       : [],
     formats: ["image/avif", "image/webp"],
+    // 31 days. Uploads get unique names; replacing a file in public/images needs a new name.
+    minimumCacheTTL: 2678400,
   },
 
   async headers() {
