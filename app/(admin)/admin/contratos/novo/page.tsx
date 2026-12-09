@@ -22,7 +22,7 @@ import { toast } from 'sonner'
 import { formatCurrency, todayNY } from '@/lib/utils'
 import { formatPhoneUS } from '@/lib/formatters'
 import { runRecurrencesNow } from '@/lib/actions/recurrences'
-import { priceAfterDiscount, readInactiveRecurrences, recurrenceActivation } from '@/lib/recurrence-form'
+import { contractPlanRow, priceAfterDiscount, readInactiveRecurrences, recurrenceActivation } from '@/lib/recurrence-form'
 import type { PostgrestError } from '@supabase/supabase-js'
 import { logger } from '@/lib/logger'
 import { baselineOnTextEdit, textIsBehindForm } from './manual-text'
@@ -278,18 +278,13 @@ Property Address: ${selectedCliente ? (selectedCliente.endereco_completo || '___
                     // No active one: a new row, or an old row turned back on when it still has live visits ahead
                     // (recurrenceActivation: the rule shared with the Agenda form and the edit-client modal).
                     const read = await readInactiveRecurrences(supabase, selectedCliente.id)
-                    if (read.error) {
-                        recurrenceError = read.error
+                    // The plan lasts what its service lasts on the Services screen (a Deep Cleaning is not 180 minutes).
+                    const { data: service, error: serviceError } = await supabase
+                        .from('servicos_tipos').select('duracao_base_minutos').eq('codigo', formData.tipo_servico).maybeSingle()
+                    if (read.error || serviceError) {
+                        recurrenceError = read.error ?? serviceError
                     } else {
-                        const write = recurrenceActivation(read.inactive, read.liveAhead, {
-                            frequencia: formData.frequencia,
-                            dia_preferido: formData.dia_preferido,
-                            horario: formData.horario_preferido,
-                            tipo_servico: formData.tipo_servico,
-                            valor: recurrenceValue,
-                            data_inicio: formData.data_inicio,
-                            ativo: true,
-                        })
+                        const write = recurrenceActivation(read.inactive, read.liveAhead, { ...contractPlanRow(formData, service?.duracao_base_minutos), ativo: true })
                         if (write.kind === 'insert') {
                             recurrenceError = (await supabase.from('recorrencias').insert({ cliente_id: selectedCliente.id, ...write.columns })).error
                         } else {

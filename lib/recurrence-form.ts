@@ -87,21 +87,28 @@ const daysKey = (days: DayService[]) => JSON.stringify(days.map((d) => [d.dia, d
  * - stored row and one-time: `{ ativo: false }` (visits already generated stay);
  * - stored row and a recurrence: only the columns whose form value differs from what was loaded; null when none.
  *
- * `serviceMinutes` (service code -> `servicos_tipos.duracao_base_minutos`) gives `duracao_minutos`, which the visit
- * generator reads: written for a new row, and for a stored row only when its services change (a duration set
- * elsewhere, e.g. with add-on minutes by the Agenda form, is not overwritten by a weekday or price change).
+ * `duracao_minutos`, which the visit generator reads, is the duration of the plan's service plus the minutes of
+ * each add-on unit, as the Agenda form writes it: `serviceMinutes` (service code -> `servicos_tipos.duracao_base_minutos`)
+ * and `addonMinutes` (add-on code -> `addons.minutos_adicionais`). Written for a new row, and for a stored row only
+ * when its services or add-ons change (a duration chosen by hand in the Agenda form is not overwritten by a weekday
+ * or price change).
  */
 export function recurrenceChange(
   stored: RecurrenceForm | null,
   form: RecurrenceForm,
   today: string = todayNY(),
   serviceMinutes: Record<string, number> = {},
+  addonMinutes: Record<string, number> = {},
 ): Record<string, unknown> | null {
   if (form.frequencia === 'one_time') return stored ? { ativo: false } : null
 
-  // The row has one duration for every weekday: the longest of its services, so no visit ends early. 0 = not known.
-  const minutes = (days: DayService[]) => Math.max(0, ...days.map((d) => serviceMinutes[d.servico] || 0))
-  const duration = minutes(form.diasServicos)
+  // The row has one duration for every weekday: the longest of its services, so no visit ends early, plus its
+  // add-ons (a code listed twice counts twice). 0 = the service is not known, and then nothing is written.
+  const minutes = (plan: RecurrenceForm) => {
+    const service = Math.max(0, ...plan.diasServicos.map((d) => serviceMinutes[d.servico] || 0))
+    return service && service + plan.addonsSelecionados.reduce((sum, code) => sum + (addonMinutes[code] || 0), 0)
+  }
+  const duration = minutes(form)
 
   const dayColumns = {
     dia_preferido: form.diasServicos[0]?.dia || 'monday',
@@ -120,9 +127,38 @@ export function recurrenceChange(
   if (stored.horario !== form.horario) out.horario = horario
   if (parseCurrency(stored.valor) !== valor) out.valor = valor
   if (daysKey(stored.diasServicos) !== daysKey(form.diasServicos)) Object.assign(out, dayColumns)
-  if (duration && duration !== minutes(stored.diasServicos)) out.duracao_minutos = duration
+  if (duration && duration !== minutes(stored)) out.duracao_minutos = duration
   if (JSON.stringify(stored.addonsSelecionados) !== JSON.stringify(form.addonsSelecionados)) out.addons_selecionados = form.addonsSelecionados
   return Object.keys(out).length > 0 ? out : null
+}
+
+/** What the new-contract form holds about the plan. */
+export interface ContractPlanForm {
+  frequencia: string
+  tipo_servico: string
+  valor_acordado: number | string
+  desconto_percentual: number | string | null
+  data_inicio: string
+  dia_preferido: string
+  /** 'HH:MM' */
+  horario_preferido: string
+}
+
+/**
+ * The plan a contract asks for, as `recorrencias` columns (the `newRow` of `recurrenceActivation`): one visit on
+ * `dia_preferido`, priced at the agreed value after the discount, lasting what its service lasts in `servicos_tipos`
+ * (`serviceMinutes`; when not known no duration is written and the column default applies). A contract sells no add-on.
+ */
+export function contractPlanRow(contract: ContractPlanForm, serviceMinutes: number | null | undefined): Record<string, unknown> {
+  return {
+    frequencia: contract.frequencia,
+    dia_preferido: contract.dia_preferido,
+    horario: contract.horario_preferido,
+    tipo_servico: contract.tipo_servico,
+    ...(serviceMinutes ? { duracao_minutos: serviceMinutes } : {}),
+    valor: priceAfterDiscount(contract.valor_acordado, contract.desconto_percentual),
+    data_inicio: contract.data_inicio,
+  }
 }
 
 /** An inactive `recorrencias` row of the customer. */

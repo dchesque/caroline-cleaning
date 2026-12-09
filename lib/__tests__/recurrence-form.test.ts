@@ -1,4 +1,4 @@
-import { isServiceTypeRefused, priceAfterDiscount, readInactiveRecurrences, recurrenceActivation, recurrenceChange, recurrenceFormFromRow, recurrenceInputError, toggleAddonCode, type RecurrenceForm } from '../recurrence-form'
+import { contractPlanRow, isServiceTypeRefused, priceAfterDiscount, readInactiveRecurrences, recurrenceActivation, recurrenceChange, recurrenceFormFromRow, recurrenceInputError, toggleAddonCode, type RecurrenceForm } from '../recurrence-form'
 
 const base: RecurrenceForm = {
   frequencia: 'weekly',
@@ -247,6 +247,42 @@ describe('recurrenceChange: duracao_minutos', () => {
   it('a service with no known duration writes none (the column default stays)', () => {
     expect(recurrenceChange(null, { ...base, diasServicos: [{ dia: 'monday', servico: 'new_code' }] }, '2026-12-07', minutes)).not.toHaveProperty('duracao_minutos')
     expect(recurrenceChange(null, deep, '2026-12-07')).not.toHaveProperty('duracao_minutos')
+    // not even the add-on minutes alone: 30 would be read as the whole visit
+    expect(recurrenceChange(null, { ...base, diasServicos: [{ dia: 'monday', servico: 'new_code' }], addonsSelecionados: ['oven'] }, '2026-12-07', minutes, { oven: 30 })).not.toHaveProperty('duracao_minutos')
+  })
+
+  // The same plan as the Agenda form writes it (save-payload.test.ts): final price 207 = (200 + 30) - 10%, Deep Cleaning of 300 minutes.
+  const addonMinutes = { oven: 30 }
+  it('a new plan lasts its service plus one add-on: 300 + 30 = 330, at the final price the admin typed', () => {
+    expect(recurrenceChange(null, { ...deep, valor: '207', addonsSelecionados: ['oven'] }, '2026-12-07', minutes, addonMinutes))
+      .toMatchObject({ valor: 207, addons_selecionados: ['oven'], duracao_minutos: 330 })
+  })
+  it('quantity 2 is the code twice and its minutes twice: 300 + 60 = 360', () => {
+    expect(recurrenceChange(null, { ...deep, valor: '234', addonsSelecionados: ['oven', 'oven'] }, '2026-12-07', minutes, addonMinutes))
+      .toMatchObject({ valor: 234, addons_selecionados: ['oven', 'oven'], duracao_minutos: 360 })
+  })
+  it('a stored plan gets the new duration when an add-on is ticked or unticked, and only then', () => {
+    const withOven = { ...base, addonsSelecionados: ['oven'] }
+    expect(recurrenceChange(base, withOven, '2026-12-07', minutes, addonMinutes)).toEqual({ addons_selecionados: ['oven'], duracao_minutos: 210 })
+    expect(recurrenceChange(withOven, base, '2026-12-07', minutes, addonMinutes)).toEqual({ addons_selecionados: [], duracao_minutos: 180 })
+    expect(recurrenceChange(withOven, { ...withOven, valor: '175' }, '2026-12-07', minutes, addonMinutes)).toEqual({ valor: 175 })
+  })
+})
+
+describe('contractPlanRow', () => {
+  const contract = {
+    frequencia: 'biweekly', tipo_servico: 'deep', valor_acordado: '230', desconto_percentual: '10',
+    data_inicio: '2026-12-10', dia_preferido: 'thursday', horario_preferido: '09:00',
+  }
+  it('230 with 10%: every visit costs 207 and lasts what Deep Cleaning lasts on the Services screen (300, not 180)', () => {
+    expect(contractPlanRow(contract, 300)).toEqual({
+      frequencia: 'biweekly', dia_preferido: 'thursday', horario: '09:00', tipo_servico: 'deep',
+      duracao_minutos: 300, valor: 207, data_inicio: '2026-12-10',
+    })
+  })
+  it('a service with no known duration writes none', () => {
+    expect(contractPlanRow(contract, null)).not.toHaveProperty('duracao_minutos')
+    expect(contractPlanRow(contract, 0)).not.toHaveProperty('duracao_minutos')
   })
 })
 

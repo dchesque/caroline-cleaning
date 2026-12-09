@@ -1,6 +1,7 @@
 import { deriveOpenState } from '../duration'
 import { endTime, formValues, initialStartTime, openAddons, overlapping, recurrenceRow, visitPayload } from '../save-payload'
 import type { AppointmentFormData } from '../../types'
+import { recurrenceChange } from '@/lib/recurrence-form'
 
 const form = (over: Partial<AppointmentFormData> = {}): AppointmentFormData => ({
     data: '2026-12-09', // a Wednesday
@@ -105,6 +106,29 @@ describe('recurrenceRow', () => {
 
     it('recurring with no add-on and no discount: the base price, an empty list', () => {
         expect(recurrenceRow(form({ frequencia: 'biweekly', valor: '199.99' }), [])).toMatchObject({ valor: 199.99, addons_selecionados: [] })
+    })
+
+    // One meaning for a plan on every screen: base 200, 10% off, an add-on of 30 (30 minutes), Deep Cleaning of 300 minutes.
+    const deep = form({ frequencia: 'weekly', tipo: 'deep', duracao_minutos: '300', desconto_percentual: '10' })
+    it('quantity 1: 207 per visit, the code once, 300 + 30 = 330 minutes', () => {
+        expect(recurrenceRow(deep, [oven])).toMatchObject({ valor: 207, addons_selecionados: ['oven'], duracao_minutos: 330 })
+    })
+    it('quantity 2: 234 per visit, the code twice, 300 + 60 = 360 minutes', () => {
+        expect(recurrenceRow(deep, [{ ...oven, quantidade: 2 }])).toMatchObject({ valor: 234, addons_selecionados: ['oven', 'oven'], duracao_minutos: 360 })
+    })
+    it('the client form writes the same value, add-ons and duration for the same plan', () => {
+        for (const [units, price] of [[1, '207'], [2, '234']] as const) {
+            const agenda = recurrenceRow(deep, [{ ...oven, quantidade: units }])
+            const clientForm = recurrenceChange(
+                null,
+                { frequencia: 'weekly', horario: '14:00', valor: price, diasServicos: [{ dia: 'wednesday', servico: 'deep' }], addonsSelecionados: Array<string>(units).fill('oven') },
+                '2026-12-09', { deep: 300 }, { oven: 30 },
+            )
+            expect(clientForm).toMatchObject({ valor: agenda.valor, addons_selecionados: agenda.addons_selecionados, duracao_minutos: agenda.duracao_minutos, tipo_servico: agenda.tipo_servico, dia_preferido: agenda.dia_preferido })
+        }
+    })
+    it('the plan value is rounded in whole cents like the first visit (valor_final in the database): 50.30 with 25% is 37.73', () => {
+        expect(recurrenceRow(form({ frequencia: 'weekly', valor: '50.30', desconto_percentual: '25' }), []).valor).toBe(37.73)
     })
 })
 

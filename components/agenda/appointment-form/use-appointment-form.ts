@@ -155,7 +155,8 @@ export function useAppointmentForm({
                 setFormData({
                     data: selectedDate ? format(selectedDate, 'yyyy-MM-dd') : '',
                     horario_inicio: initialStartTime(selectedDate),
-                    duracao_minutos: '180',
+                    // the default service brings its own duration, as choosing it in the list does (handleServiceChange)
+                    duracao_minutos: String(serviceTypes[0]?.duracao_base_minutos || 180),
                     tipo: serviceTypes.length > 0 ? serviceTypes[0].codigo : '',
                     status: 'agendado',
                     valor: '',
@@ -191,7 +192,7 @@ export function useAppointmentForm({
         if (open && dataLoaded && serviceTypes.length > 0) {
             setFormData(prev => {
                 if (!prev.tipo && !appointmentId) {
-                    return { ...prev, tipo: serviceTypes[0].codigo }
+                    return { ...prev, tipo: serviceTypes[0].codigo, duracao_minutos: String(serviceTypes[0].duracao_base_minutos || 180) }
                 }
                 return prev
             })

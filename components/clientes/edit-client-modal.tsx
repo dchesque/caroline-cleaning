@@ -53,6 +53,7 @@ interface Addon {
     nome: string
     preco: number
     ativo: boolean
+    minutos_adicionais: number | null
 }
 
 interface DiaServico {
@@ -152,7 +153,7 @@ export function EditClientModal({ open, onOpenChange, clientId, onSuccess }: Edi
                 // 1. Load Metadata
                 const [servicosRes, addonsRes] = await Promise.all([
                     supabase.from('servicos_tipos').select('id, codigo, nome, ativo, duracao_base_minutos').eq('ativo', true).order('ordem'),
-                    supabase.from('addons').select('id, codigo, nome, preco, ativo').eq('ativo', true).order('ordem')
+                    supabase.from('addons').select('id, codigo, nome, preco, ativo, minutos_adicionais').eq('ativo', true).order('ordem')
                 ])
 
                 if (servicosRes.data) setServicosDisponiveis(servicosRes.data)
@@ -310,7 +311,7 @@ export function EditClientModal({ open, onOpenChange, clientId, onSuccess }: Edi
             }
         }
         // The recurrence write: only what changed; null means no write; one-time deactivates the stored row.
-        const change = untouched ? null : recurrenceChange(loadedRecurrence?.form ?? null, formData, undefined, Object.fromEntries(servicosDisponiveis.map((s) => [s.codigo, s.duracao_base_minutos ?? 0])))
+        const change = untouched ? null : recurrenceChange(loadedRecurrence?.form ?? null, formData, undefined, Object.fromEntries(servicosDisponiveis.map((s) => [s.codigo, s.duracao_base_minutos ?? 0])), Object.fromEntries(addonsDisponiveis.map((a) => [a.codigo, a.minutos_adicionais ?? 0])))
         setIsSaving(true)
         try {
             // Read first: a failed read or a recurrence that changed since the modal opened stops everything, so no second active row is made.
