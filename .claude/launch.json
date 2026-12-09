@@ -4,9 +4,30 @@
     {
       "name": "caroline-cleaning",
       "runtimeExecutable": "npm",
-      "runtimeArgs": ["run", "dev"],
+      "runtimeArgs": [
+        "run",
+        "dev"
+      ],
       "port": 3000,
       "autoPort": true
+    },
+    {
+      "name": "offline-smoke",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "-e",
+        "Object.assign(process.env,{NEXT_PUBLIC_SUPABASE_URL:'http://127.0.0.1:9',NEXT_PUBLIC_SUPABASE_ANON_KEY:'offline-dummy',SUPABASE_SERVICE_ROLE_KEY:'offline-dummy',OPENROUTER_API_KEY:'offline-dummy',TWILIO_ACCOUNT_SID:'',TWILIO_AUTH_TOKEN:'',TWILIO_PHONE_NUMBER:'',OWNER_PHONE_NUMBER:'',EVOLUTION_API_URL:'http://127.0.0.1:9',EVOLUTION_API_KEY:'offline-dummy',EVOLUTION_INSTANCE_NAME:'offline',EVOLUTION_ADMIN_PHONE:'',N8N_WEBHOOK_SECRET:'offline-dummy',NEXT_PUBLIC_N8N_WEBHOOK_URL:'http://127.0.0.1:9',CRON_SECRET:'offline-dummy',NEXT_PUBLIC_APP_URL:'http://localhost:3111',NEXT_PUBLIC_GA_ID:'',SENTRY_DSN:'',CHAT_MODE:process.env.SMOKE_CHAT_MODE||'full',NEXT_PUBLIC_CHAT_MODE:''});process.argv=[process.argv[0],'next','dev','-p','3111'];require(process.cwd()+'/node_modules/next/dist/bin/next')"
+      ],
+      "port": 3111
+    },
+    {
+      "name": "offline-smoke-lead",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "-e",
+        "Object.assign(process.env,{NEXT_PUBLIC_SUPABASE_URL:'http://127.0.0.1:9',NEXT_PUBLIC_SUPABASE_ANON_KEY:'offline-dummy',SUPABASE_SERVICE_ROLE_KEY:'offline-dummy',OPENROUTER_API_KEY:'offline-dummy',TWILIO_ACCOUNT_SID:'',TWILIO_AUTH_TOKEN:'',TWILIO_PHONE_NUMBER:'',OWNER_PHONE_NUMBER:'',EVOLUTION_API_URL:'http://127.0.0.1:9',EVOLUTION_API_KEY:'offline-dummy',EVOLUTION_INSTANCE_NAME:'offline',EVOLUTION_ADMIN_PHONE:'',N8N_WEBHOOK_SECRET:'offline-dummy',NEXT_PUBLIC_N8N_WEBHOOK_URL:'http://127.0.0.1:9',CRON_SECRET:'offline-dummy',NEXT_PUBLIC_APP_URL:'http://localhost:3112',NEXT_PUBLIC_GA_ID:'',SENTRY_DSN:'',CHAT_MODE:'lead',NEXT_PUBLIC_CHAT_MODE:''});process.argv=[process.argv[0],'next','dev','-p','3112'];require(process.cwd()+'/node_modules/next/dist/bin/next')"
+      ],
+      "port": 3112
     }
   ]
 }
