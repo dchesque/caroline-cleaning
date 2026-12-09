@@ -55,10 +55,8 @@ export interface Client {
     id: string
     nome: string
     telefone: string
-    email?: string
     status: string
     frequencia?: string
-    endereco_completo?: string
     cidade?: string
 }
 
