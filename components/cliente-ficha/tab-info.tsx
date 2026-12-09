@@ -376,7 +376,7 @@ export async function TabInfo({ client }: TabInfoProps) {
                             {/* Addons */}
                             {addonsSelecionados.length > 0 && (
                                 <div className="mt-4">
-                                    <p className="text-sm font-medium mb-2">Serviços Adicionais:</p>
+                                    <p className="text-sm font-medium mb-2">Serviços Adicionais (em cada visita, já incluídos no valor):</p>
                                     <div className="flex flex-wrap gap-2">
                                         {/* a quantity of 2 is stored as the same code twice: one badge with its count */}
                                         {[...new Set<string>(addonsSelecionados)].map((codigo) => {

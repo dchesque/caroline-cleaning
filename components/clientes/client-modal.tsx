@@ -621,7 +621,7 @@ export function ClientModal({ open, onOpenChange, onSuccess }: ClientModalProps)
                                         </Select>
                                     </div>
                                     <div className="space-y-2">
-                                        <Label>{t('agenda').form?.baseValue} *</Label>
+                                        <Label>{clientsT.modal.fields.visitValue} *</Label>
                                         <div className="relative">
                                             <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground">$</span>
                                             <Input

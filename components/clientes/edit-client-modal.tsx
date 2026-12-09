@@ -368,9 +368,9 @@ export function EditClientModal({ open, onOpenChange, clientId, onSuccess }: Edi
 
                 // Visits already generated are never rewritten: they keep the old weekday, time and price (or stay
                 // booked after a switch to one-time). Count them and say so, or "saved" reads as "the Agenda changed".
-                // Only for what the visits carry: a ticked add-on is a note and changes no visit.
+                // Add-ons too: the generator lists them on each visit, so a visit already generated keeps the old ones.
                 const oneTime = formData.frequencia === 'one_time'
-                if (loadedRecurrence && (oneTime || Object.keys(change).some((column) => column !== 'addons_selecionados'))) {
+                if (loadedRecurrence) {
                     const live = supabase
                         .from('agendamentos')
                         .select('id', { count: 'exact', head: true })
@@ -613,7 +613,7 @@ export function EditClientModal({ open, onOpenChange, clientId, onSuccess }: Edi
                                             </Select>
                                         </div>
                                         <div className="space-y-2">
-                                            <Label>{t('agenda').form?.baseValue} *</Label>
+                                            <Label>{clientsT.modal.fields.visitValue} *</Label>
                                             <div className="relative">
                                                 <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground">$</span>
                                                 <Input
