@@ -88,6 +88,7 @@ describe('who receives, and on which number', () => {
     ['appointmentCancelled', 'newAppointment'],
     ['appointmentRescheduled', 'newAppointment'],
     ['callbackRequested', 'newLead'],
+    ['ownerReminder', 'newAppointment'],
   ] as const)('%s follows the "%s" switch of the profile', async (event, key) => {
     delete process.env.EVOLUTION_ADMIN_PHONE
     setup([profile('(704) 555-0111', { notification_types: { ...ON, [key]: false } }), profile('(704) 555-0122')])
@@ -110,7 +111,7 @@ describe('an alert that did not reach someone leaves a trace the dashboard count
   it('the send throws (network, timeout): swallowed, and recorded', async () => {
     setup()
     fetchMock.mockRejectedValue(new Error('fetch failed'))
-    await expect(lead()).resolves.toBeUndefined()
+    await expect(lead()).resolves.toBe(false)
     expect(written).toEqual([FAILED])
   })
 
@@ -144,7 +145,7 @@ describe('an alert that did not reach someone leaves a trace the dashboard count
   it('the database is down: the alert still goes to the main number and nothing is thrown', async () => {
     setup([], { ok: false })
     ;(createAdminClient as jest.Mock).mockImplementation(() => { throw new Error('no service role key') })
-    await expect(lead()).resolves.toBeUndefined()
+    await expect(lead()).resolves.toBe(false)
     expect(sent()).toHaveLength(1)
   })
 
@@ -166,7 +167,48 @@ describe('an alert that did not reach someone leaves a trace the dashboard count
   })
 })
 
+// The reminders cron keeps its claim only when the reminder went out to someone
+describe('the caller is told whether the alert reached anyone', () => {
+  const lead = () => notifyAdmins('newLead', { name: 'John Smith', phone: '7045551234' })
+  const other = { phone: '(704) 555-0111', sms_notifications: true, notification_types: { newLead: true } }
+
+  it('every recipient reached: true', async () => {
+    setup([other])
+    expect(await lead()).toBe(true)
+  })
+
+  it('one of two reached: true (a retry would send it twice to the one who got it)', async () => {
+    setup([other])
+    fetchMock.mockResolvedValueOnce({ ok: false, status: 500 })
+    expect(await lead()).toBe(true)
+  })
+
+  it('Evolution refused every one: false', async () => {
+    setup([other], { ok: false })
+    expect(await lead()).toBe(false)
+  })
+
+  it('nobody to send to: false', async () => {
+    delete process.env.EVOLUTION_ADMIN_PHONE
+    setup()
+    expect(await lead()).toBe(false)
+  })
+
+  it('Evolution is not set up: false', async () => {
+    delete process.env.EVOLUTION_API_KEY
+    setup()
+    expect(await lead()).toBe(false)
+  })
+})
+
 describe('what the owners read', () => {
+  it('the reminder one hour before a visit: service, time and client', async () => {
+    setup()
+    await notifyAdmins('ownerReminder', { name: 'Jane Doe', service: 'regular', time: '14:00' })
+    const { text } = sent()[0]
+    for (const part of ['Lembrete', 'em 1h', 'Jane Doe', 'regular', '14:00']) expect(text).toContain(part)
+  })
+
   it('a visit cancelled in the chat: who, which visit, and the phone to call', async () => {
     setup()
     await notifyAdmins('appointmentCancelled', {

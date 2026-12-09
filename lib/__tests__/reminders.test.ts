@@ -3,6 +3,9 @@ import { notify, reminderWindow, TEMPLATES } from '../notifications'
 
 const mockSendSMS = jest.fn()
 jest.mock('../twilio', () => ({ sendSMS: (...a: unknown[]) => mockSendSMS(...a) }))
+// The owners' reminder goes by WhatsApp (Evolution), like every other alert. True = it reached someone.
+const mockNotifyAdmins = jest.fn()
+jest.mock('../services/evolutionService', () => ({ notifyAdmins: (...a: unknown[]) => mockNotifyAdmins(...a) }))
 jest.mock('@/lib/logger', () => ({ logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn() } }))
 
 type Row = Record<string, unknown>
@@ -84,9 +87,9 @@ const visit = (over: Row = {}) => ({
 
 beforeEach(() => {
   process.env.CRON_SECRET = 'secret'
-  process.env.OWNER_PHONE_NUMBER = '9195550199'
   visits = []; notificacoes = []; filters = {}; failLookup = failInsert = failDelete = false
   mockSendSMS.mockReset().mockResolvedValue({ success: true, messageSid: 'SM1' })
+  mockNotifyAdmins.mockReset().mockResolvedValue(true)
 })
 
 describe('reminderWindow', () => {
@@ -116,19 +119,32 @@ describe('cron reminders route', () => {
     visits = [visit({ status: 'cancelado' })]
     expect((await call()).status).toBe(200)
     expect(mockSendSMS).not.toHaveBeenCalled()
+    expect(mockNotifyAdmins).not.toHaveBeenCalled()
   })
   it('skips deslocamento visits', async () => {
     visits = [visit({ tipo: 'deslocamento' })]
     expect((await call()).status).toBe(200)
     expect(mockSendSMS).not.toHaveBeenCalled()
+    expect(mockNotifyAdmins).not.toHaveBeenCalled()
+  })
+  it('the owners are reminded by WhatsApp, the customer by SMS', async () => {
+    visits = [visit()]
+    const body = await (await call()).json()
+    expect(body.stats).toMatchObject({ sent_to_owner: 1, sent_to_client: 1 })
+    expect(mockNotifyAdmins).toHaveBeenCalledWith('ownerReminder', { name: 'John Smith', service: 'regular', time: '14:00' })
+    expect(mockSendSMS).toHaveBeenCalledTimes(1)
+    expect(mockSendSMS.mock.calls[0][0]).toBe('9195550100')
+    expect(notificacoes.find((n) => n.template === 'owner_reminder')).toMatchObject({ canal: 'whatsapp', destinatario: 'admins' })
   })
   it('second run sends nothing, to owner or customer', async () => {
     visits = [visit()]
     await call()
-    expect(mockSendSMS).toHaveBeenCalledTimes(2)
+    expect(mockSendSMS).toHaveBeenCalledTimes(1)
+    expect(mockNotifyAdmins).toHaveBeenCalledTimes(1)
     expect(notificacoes.map((n) => n.template).sort()).toEqual(['owner_reminder', 'visit_reminder'])
     await call()
-    expect(mockSendSMS).toHaveBeenCalledTimes(2)
+    expect(mockSendSMS).toHaveBeenCalledTimes(1)
+    expect(mockNotifyAdmins).toHaveBeenCalledTimes(1)
   })
   it('two claim rows for the same visit: counted as already sent, nothing goes out', async () => {
     visits = [visit()]
@@ -136,28 +152,33 @@ describe('cron reminders route', () => {
     notificacoes = [row('owner_reminder'), row('owner_reminder'), row('visit_reminder'), row('visit_reminder')]
     const body = await (await call()).json()
     expect(mockSendSMS).not.toHaveBeenCalled()
+    expect(mockNotifyAdmins).not.toHaveBeenCalled()
     expect(body.stats).toMatchObject({ skipped: 2, lookup_failed: 0 })
   })
-  it('owner phone not set: the owner reminder is skipped without a failed claim; the customer is still reminded', async () => {
-    delete process.env.OWNER_PHONE_NUMBER
+  it('the owners\' reminder reached nobody: not counted as sent, the claim is removed and the next run tries again; the customer is still reminded', async () => {
     visits = [visit()]
+    mockNotifyAdmins.mockResolvedValue(false)
     const body = await (await call()).json()
     expect(body.stats).toMatchObject({ sent_to_owner: 0, sent_to_client: 1, claim_failed: 0 })
-    expect(mockSendSMS).toHaveBeenCalledTimes(1)
     expect(notificacoes.map((n) => n.template)).toEqual(['visit_reminder'])
+    mockNotifyAdmins.mockResolvedValue(true)
+    expect((await (await call()).json()).stats).toMatchObject({ sent_to_owner: 1, sent_to_client: 0 })
+    expect(mockNotifyAdmins).toHaveBeenCalledTimes(2)
+    expect(mockSendSMS).toHaveBeenCalledTimes(1)
   })
-  it('insert fails: no SMS is sent and it is counted', async () => {
+  it('insert fails: nothing is sent and it is counted', async () => {
     visits = [visit()]
     failInsert = true
     const body = await (await call()).json()
     expect(mockSendSMS).not.toHaveBeenCalled()
+    expect(mockNotifyAdmins).not.toHaveBeenCalled()
     expect(body.stats.claim_failed).toBe(2)
   })
   it('SMS fails: the claim is removed so the next run retries', async () => {
     visits = [visit()]
     mockSendSMS.mockResolvedValue({ success: false, error: 'x' })
     await call()
-    expect(notificacoes).toHaveLength(0)
+    expect(notificacoes.map((n) => n.template)).toEqual(['owner_reminder'])
     mockSendSMS.mockResolvedValue({ success: true, messageSid: 'SM2' })
     await call()
     expect(notificacoes).toHaveLength(2)
@@ -165,6 +186,7 @@ describe('cron reminders route', () => {
   it('claim removal fails: counted', async () => {
     visits = [visit()]
     mockSendSMS.mockResolvedValue({ success: false, error: 'x' })
+    mockNotifyAdmins.mockResolvedValue(false)
     failDelete = true
     const body = await (await call()).json()
     expect(body.stats.claim_release_failed).toBe(2)
@@ -174,6 +196,7 @@ describe('cron reminders route', () => {
     failLookup = true
     const body = await (await call()).json()
     expect(mockSendSMS).not.toHaveBeenCalled()
+    expect(mockNotifyAdmins).not.toHaveBeenCalled()
     expect(body.stats).toMatchObject({ lookup_failed: 2, skipped: 0 })
   })
 })

@@ -118,7 +118,6 @@ node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 TWILIO_ACCOUNT_SID=ACxxxxxxxxxxxxxxxx
 TWILIO_AUTH_TOKEN=xxxxxxxxxxxxxxxxxxxxx
 TWILIO_PHONE_NUMBER=+15551234567
-OWNER_PHONE_NUMBER=+15551234567
 ```
 
 **How to get:**

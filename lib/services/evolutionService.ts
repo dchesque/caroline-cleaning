@@ -16,6 +16,7 @@ export type EvolutionEventType =
     | 'lowRating'
     | 'rescheduleOldVisitKept'
     | 'callbackRequested'
+    | 'ownerReminder'
 
 function isConfigured(): boolean {
     return !!(
@@ -100,6 +101,13 @@ const TEMPLATES: Record<EvolutionEventType, (d: Record<string, unknown>) => stri
         `*Telefone:* ${d.phone || 'N/A'}\n` +
         `*Horário preferido:* ${d.time || 'qualquer horário'}\n` +
         (d.said ? `*Cliente escreveu:* "${d.said}"\n` : ''),
+
+    // Sent by the reminders cron, about one hour before each visit
+    ownerReminder: (d) =>
+        `⏰ *Lembrete de Serviço (em 1h)!*\n\n` +
+        `*Serviço:* ${d.service || 'N/A'}\n` +
+        `*Hora:* ${d.time || 'N/A'}\n` +
+        `*Cliente:* ${d.name || 'N/A'}\n`,
 }
 
 // Maps EvolutionEventType → notification_types JSONB key in user_profiles
@@ -113,6 +121,7 @@ const PREF_KEY: Record<EvolutionEventType, string> = {
     lowRating:            'lowRating',
     rescheduleOldVisitKept: 'newAppointment', // quem recebe os agendamentos recebe este aviso
     callbackRequested: 'newLead', // someone waiting to be contacted, like a lead
+    ownerReminder: 'newAppointment', // whoever follows the schedule gets its reminders
 }
 
 /** True only when Evolution accepted the message. Never throws. */
@@ -197,16 +206,18 @@ async function getEligiblePhones(eventType: EvolutionEventType): Promise<string[
  * An alert that was sent and did not reach every recipient is recorded in `notificacoes` (status 'error').
  * Nobody to send to (every admin turned it off and there is no main number) is not a failure: nothing is recorded.
  *
+ * Returns true when the alert reached at least one recipient (the reminders cron keeps its claim only then).
+ *
  * Fire-and-forget safe: call without await or with await — never throws, never blocks callers.
  */
 export async function notifyAdmins(
     eventType: EvolutionEventType,
     data: Record<string, unknown>
-): Promise<void> {
-    if (!isConfigured()) return
+): Promise<boolean> {
+    if (!isConfigured()) return false
     try {
         const text = TEMPLATES[eventType]?.(data)
-        if (!text) return
+        if (!text) return false
 
         const profilePhones = await getEligiblePhones(eventType)
         // The main number: a US number gets the same format (so the same person is not sent to twice);
@@ -216,12 +227,14 @@ export async function notifyAdmins(
 
         if (phones.length === 0) {
             logger.info('[Evolution] no eligible recipients', { eventType })
-            return
+            return false
         }
 
         const delivered = await Promise.all(phones.map((p) => sendText(p, text)))
         if (delivered.includes(false)) await recordFailure(eventType, 'WhatsApp alert not delivered to every recipient')
+        return delivered.includes(true)
     } catch (err) {
         logger.warn('[Evolution] notifyAdmins error (swallowed)', { err: String(err), eventType })
+        return false
     }
 }

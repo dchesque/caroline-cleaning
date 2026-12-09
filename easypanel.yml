@@ -58,8 +58,6 @@ services:
         secret: true
       - name: TWILIO_PHONE_NUMBER
         secret: true
-      - name: OWNER_PHONE_NUMBER
-        secret: true
       # "lead" (lead capture only) or "full" (Carol books visits). Read at request time.
       - name: CHAT_MODE
         value: full

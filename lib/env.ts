@@ -14,7 +14,6 @@ const productionEnvVars = [
     'TWILIO_ACCOUNT_SID',
     'TWILIO_AUTH_TOKEN',
     'TWILIO_PHONE_NUMBER',
-    'OWNER_PHONE_NUMBER',
     'CRON_SECRET',
     'NEXT_PUBLIC_APP_URL',
 ] as const

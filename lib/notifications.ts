@@ -130,16 +130,3 @@ export async function notify(
         message
     };
 }
-
-/**
- * Notifica o proprietário via WhatsApp
- */
-export async function notifyOwner(type: NotificationType, data: NotificationData) {
-    const ownerPhone = process.env.OWNER_PHONE_NUMBER;
-    if (!ownerPhone) {
-        logger.warn('[NOTIFICATION] OWNER_PHONE_NUMBER não configurado.');
-        return { success: false, error: 'Owner phone not configured' };
-    }
-
-    return notify(ownerPhone, type, data, 'whatsapp');
-}

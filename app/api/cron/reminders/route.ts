@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/server';
-import { notify, notifyOwner, reminderWindow } from '@/lib/notifications';
+import { notify, reminderWindow } from '@/lib/notifications';
+import { notifyAdmins } from '@/lib/services/evolutionService';
 import { logger } from '@/lib/logger';
 import { hasBearer } from '@/lib/validation/schemas';
 
@@ -45,7 +46,7 @@ export async function GET(request: NextRequest) {
 
         const stats = { sent_to_owner: 0, sent_to_client: 0, skipped: 0, lookup_failed: 0, claim_failed: 0, claim_release_failed: 0 };
 
-        // Claim-before-send: the notificacoes row is the lock. One SMS per visit and recipient.
+        // Claim-before-send: the notificacoes row is the lock. One reminder per visit and recipient.
         const deliver = async (
             appt: { id: unknown },
             template: 'owner_reminder' | 'visit_reminder',
@@ -109,21 +110,13 @@ export async function GET(request: NextRequest) {
             return false;
         };
 
-        // Without it the claim insert would fail on NOT NULL at every run: skip the owner, still remind the customers.
-        const ownerPhone = process.env.OWNER_PHONE_NUMBER;
-        if (!ownerPhone) logger.warn('[cron/reminders] OWNER_PHONE_NUMBER not set: owner reminders skipped');
-
         for (const appt of appointments) {
             const time = appt.horario_inicio.substring(0, 5);
 
-            // 3. Proprietário (WhatsApp)
-            if (ownerPhone && await deliver(appt, 'owner_reminder', 'whatsapp', ownerPhone, () =>
-                notifyOwner('owner_reminder', {
-                    name: appt.clientes?.nome,
-                    service: appt.tipo,
-                    time,
-                    appointment_id: appt.id
-                }))) stats.sent_to_owner++;
+            // 3. Donos (WhatsApp, the same channel as every other alert). Reached nobody = the claim is released.
+            if (await deliver(appt, 'owner_reminder', 'whatsapp', 'admins', async () => ({
+                success: await notifyAdmins('ownerReminder', { name: appt.clientes?.nome, service: appt.tipo, time }),
+            }))) stats.sent_to_owner++;
 
             // 4. Cliente (SMS)
             if (appt.clientes?.telefone) {
