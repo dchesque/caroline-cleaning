@@ -3,14 +3,15 @@
 
 import { logger } from '@/lib/logger'
 
+// 'A|B': either name is enough (new Supabase key name first, legacy name after).
 const requiredEnvVars = [
     'NEXT_PUBLIC_SUPABASE_URL',
-    'NEXT_PUBLIC_SUPABASE_ANON_KEY',
+    'NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY|NEXT_PUBLIC_SUPABASE_ANON_KEY',
     'OPENROUTER_API_KEY',
 ] as const
 
 const productionEnvVars = [
-    'SUPABASE_SERVICE_ROLE_KEY',
+    'SUPABASE_SECRET_KEY|SUPABASE_SERVICE_ROLE_KEY',
     'TWILIO_ACCOUNT_SID',
     'TWILIO_AUTH_TOKEN',
     'TWILIO_PHONE_NUMBER',
@@ -18,12 +19,14 @@ const productionEnvVars = [
     'NEXT_PUBLIC_APP_URL',
 ] as const
 
+const isSet = (envVar: string) => envVar.split('|').some((name) => process.env[name])
+
 export function validateEnv() {
     const missing: string[] = []
 
     for (const envVar of requiredEnvVars) {
-        if (!process.env[envVar]) {
-            missing.push(envVar)
+        if (!isSet(envVar)) {
+            missing.push(envVar.replace('|', ' or '))
         }
     }
 
@@ -36,8 +39,8 @@ export function validateEnv() {
     if (process.env.NODE_ENV === 'production') {
         const missingProd: string[] = []
         for (const envVar of productionEnvVars) {
-            if (!process.env[envVar]) {
-                missingProd.push(envVar)
+            if (!isSet(envVar)) {
+                missingProd.push(envVar.replace('|', ' or '))
             }
         }
         if (missingProd.length > 0) {

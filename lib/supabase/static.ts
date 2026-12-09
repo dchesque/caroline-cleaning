@@ -1,8 +1,9 @@
 import { createClient } from '@supabase/supabase-js'
+import { supabaseUrl, supabasePublishableKey } from './keys'
 
 export function createStaticClient() {
     return createClient(
-        process.env.NEXT_PUBLIC_SUPABASE_URL!,
-        process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
+        supabaseUrl(),
+        supabasePublishableKey()
     )
 }

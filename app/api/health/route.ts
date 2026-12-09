@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server'
+import { supabaseUrl, supabasePublishableKey } from '@/lib/supabase/keys'
 
 // Força runtime Node.js
 export const runtime = 'nodejs'
@@ -9,7 +10,7 @@ export const dynamic = 'force-dynamic'
 // Cheap on purpose: no outside call. It only checks the two values Next copies into the
 // bundle at build time; an image built without them is dead even though the process is up.
 export async function GET() {
-    if (!process.env.NEXT_PUBLIC_SUPABASE_URL || !process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY) {
+    if (!supabaseUrl() || !supabasePublishableKey()) {
         return NextResponse.json({ status: 'unhealthy', reason: 'Build is missing NEXT_PUBLIC_SUPABASE_* values' }, { status: 503 })
     }
     return NextResponse.json({

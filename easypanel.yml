@@ -40,9 +40,9 @@ services:
         value: production
       - name: NEXT_PUBLIC_SUPABASE_URL
         secret: true
-      - name: NEXT_PUBLIC_SUPABASE_ANON_KEY
+      - name: NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY
         secret: true
-      - name: SUPABASE_SERVICE_ROLE_KEY
+      - name: SUPABASE_SECRET_KEY
         secret: true
       - name: N8N_WEBHOOK_SECRET
         secret: true

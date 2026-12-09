@@ -35,7 +35,7 @@ Website and admin app of a residential cleaning company (package `chesque-cleani
 
 ## Environment
 
-Variables are set in the host, never committed. Names the code reads: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `OPENROUTER_API_KEY`, `CAROL_DEFAULT_MODEL`, `CHAT_MODE` (legacy fallback `NEXT_PUBLIC_CHAT_MODE`), `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_PHONE_NUMBER`, `EVOLUTION_API_URL`, `EVOLUTION_API_KEY`, `EVOLUTION_INSTANCE_NAME`, `EVOLUTION_ADMIN_PHONE`, `N8N_WEBHOOK_SECRET`, `CRON_SECRET`, `NEXT_PUBLIC_APP_URL`, `TRUST_PROXY` (1 behind Easypanel; unset, every visitor shares one rate-limit counter), `TRUST_CLOUDFLARE` (1 only with Cloudflare in front: trusts `cf-connecting-ip`). Never print, log or commit values; do not open `.env*` files.
+Variables are set in the host, never committed. Names the code reads: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` and `SUPABASE_SECRET_KEY` (legacy fallbacks `NEXT_PUBLIC_SUPABASE_ANON_KEY` and `SUPABASE_SERVICE_ROLE_KEY`, read in `lib/supabase/keys.ts`), `OPENROUTER_API_KEY`, `CAROL_DEFAULT_MODEL`, `CHAT_MODE` (legacy fallback `NEXT_PUBLIC_CHAT_MODE`), `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_PHONE_NUMBER`, `EVOLUTION_API_URL`, `EVOLUTION_API_KEY`, `EVOLUTION_INSTANCE_NAME`, `EVOLUTION_ADMIN_PHONE`, `N8N_WEBHOOK_SECRET`, `CRON_SECRET`, `NEXT_PUBLIC_APP_URL`, `TRUST_PROXY` (1 behind Easypanel; unset, every visitor shares one rate-limit counter), `TRUST_CLOUDFLARE` (1 only with Cloudflare in front: trusts `cf-connecting-ip`). Never print, log or commit values; do not open `.env*` files.
 
 ## Conventions
 

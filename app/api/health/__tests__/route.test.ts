@@ -17,4 +17,16 @@ describe('GET /api/health', () => {
         expect(res.status).toBe(503)
         expect((await res.json()).status).toBe('unhealthy')
     })
+
+    it('accepts the new publishable key name, and the legacy name when the new one is empty', async () => {
+        process.env.NEXT_PUBLIC_SUPABASE_URL = 'http://x.test'
+        delete process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
+        process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_x'
+        expect((await GET()).status).toBe(200)
+
+        process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY = ''
+        expect((await GET()).status).toBe(503)
+        process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = 'anon'
+        expect((await GET()).status).toBe(200)
+    })
 })

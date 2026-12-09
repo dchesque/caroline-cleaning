@@ -71,8 +71,8 @@ Edit `.env.local` and fill in real values for all **Required** variables:
 #### Supabase (Required)
 ```env
 NEXT_PUBLIC_SUPABASE_URL=https://xxx.supabase.co
-NEXT_PUBLIC_SUPABASE_ANON_KEY=eyJ...
-SUPABASE_SERVICE_ROLE_KEY=eyJ...
+NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...
+SUPABASE_SECRET_KEY=sb_secret_...
 ```
 
 **How to get:**
@@ -265,7 +265,7 @@ Error: Could not connect to database
 
 **Fix:**
 1. Verify `NEXT_PUBLIC_SUPABASE_URL` is correct
-2. Verify `NEXT_PUBLIC_SUPABASE_ANON_KEY` is correct (not truncated)
+2. Verify `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` is correct (not truncated)
 3. Check Supabase project is active
 4. Check internet connectivity
 

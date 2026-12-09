@@ -32,7 +32,7 @@ Node 20. Create `.env.local` with the variables you need; `env.production.exampl
 ```bash
 docker build -t chesque-cleaning \
   --build-arg NEXT_PUBLIC_SUPABASE_URL=<project url> \
-  --build-arg NEXT_PUBLIC_SUPABASE_ANON_KEY=<anon key> \
+  --build-arg NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=<publishable key> \
   --build-arg NEXT_PUBLIC_APP_URL=<site url> .
 docker run -p 3000:3000 --env-file <server variables> chesque-cleaning
 ```

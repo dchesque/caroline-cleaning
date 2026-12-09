@@ -18,13 +18,13 @@ One Docker container (Next.js standalone) on Easypanel. Database on Supabase. Mi
 | Build arg | Required |
 |---|---|
 | `NEXT_PUBLIC_SUPABASE_URL` | yes, the build stops without it |
-| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | yes, the build stops without it |
+| `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` (legacy: `NEXT_PUBLIC_SUPABASE_ANON_KEY`) | yes, the build stops without one of them |
 | `NEXT_PUBLIC_APP_URL` | yes in practice (site URL; the build does not check it) |
 
 ```bash
 docker build -t chesque-cleaning \
   --build-arg NEXT_PUBLIC_SUPABASE_URL=<project url> \
-  --build-arg NEXT_PUBLIC_SUPABASE_ANON_KEY=<anon key> \
+  --build-arg NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=<publishable key> \
   --build-arg NEXT_PUBLIC_APP_URL=<site url> .
 ```
 
@@ -38,7 +38,7 @@ If Easypanel builds from the repo, set the same three as build args in the servi
 | Where | Name | Used for |
 |---|---|---|
 | Secret | `NEXT_PUBLIC_SUPABASE_URL` | build arg |
-| Secret | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | build arg |
+| Secret | `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | build arg (the legacy `NEXT_PUBLIC_SUPABASE_ANON_KEY` is still passed and used when the new one is empty) |
 | Variable | `NEXT_PUBLIC_APP_URL` | build arg |
 | Secret | `EASYPANEL_WEBHOOK_URL` | deploy call (the job fails on a 4xx/5xx) |
 | Secret | `EASYPANEL_API_KEY` | deploy call |
@@ -52,9 +52,9 @@ Set in the service's Environment tab. A change needs a restart, not a rebuild (e
 
 | Variable | Needed | Note |
 |---|---|---|
-| `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` | yes | the app refuses to start without them |
+| `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | yes | the app refuses to start without them |
 | `OPENROUTER_API_KEY` | yes | the app refuses to start without it |
-| `SUPABASE_SERVICE_ROLE_KEY` | yes | server only; admin client, tracking, cron |
+| `SUPABASE_SECRET_KEY` (legacy: `SUPABASE_SERVICE_ROLE_KEY`) | yes | server only; admin client, tracking, cron |
 | `NEXT_PUBLIC_APP_URL` | yes | site URL |
 | `CRON_SECRET` | yes | bearer for `/api/cron/*` and the internal tracking call. The `pg_cron` jobs (migrations 06 and 16 hold the URL and the secret) must send the same value |
 | `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_PHONE_NUMBER` | yes | SMS to customers (visit reminder, contract link) |

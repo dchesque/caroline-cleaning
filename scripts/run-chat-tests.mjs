@@ -5,9 +5,9 @@
 
 const BASE_URL = 'http://localhost:3000/api/chat'
 const SUPABASE_URL = 'https://gkgogtmtlktsabkjvfom.supabase.co'
-const SUPABASE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY
+const SUPABASE_KEY = process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY
 if (!SUPABASE_KEY) {
-  console.error("SUPABASE_SERVICE_ROLE_KEY is not set; export it before running this script.")
+  console.error("SUPABASE_SECRET_KEY (or SUPABASE_SERVICE_ROLE_KEY) is not set; export it before running this script.")
   process.exit(1)
 }
 
