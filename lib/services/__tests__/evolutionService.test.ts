@@ -200,6 +200,15 @@ describe('what the owners read', () => {
     expect(open).not.toMatch(/null|undefined|N\/A/)
   })
 
+  it('a call-back request shows what the customer wrote, when the chat has it', async () => {
+    setup()
+    await notifyAdmins('callbackRequested', { name: 'Jane Doe', phone: '7045559876', time: '15:00', said: 'I need to talk about my invoice' })
+    await notifyAdmins('callbackRequested', { name: 'Jane Doe', phone: '7045559876', time: '15:00' })
+    const [withText, without] = sent().map(m => m.text)
+    expect(withText).toContain('*Cliente escreveu:* "I need to talk about my invoice"')
+    expect(without).not.toContain('escreveu')
+  })
+
   it('a new visit says where it came from when the caller tells', async () => {
     setup()
     await notifyAdmins('newAppointment', { name: 'Jane Doe', service: 'regular', date: '2026-12-16', time: '10:00', source: 'Carol (chat)' })

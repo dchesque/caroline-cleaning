@@ -98,7 +98,8 @@ const TEMPLATES: Record<EvolutionEventType, (d: Record<string, unknown>) => stri
         `A Carol prometeu ao cliente que alguém da equipe vai ligar.\n\n` +
         (d.name ? `*Cliente:* ${d.name}\n` : '') +
         `*Telefone:* ${d.phone || 'N/A'}\n` +
-        `*Horário preferido:* ${d.time || 'qualquer horário'}\n`,
+        `*Horário preferido:* ${d.time || 'qualquer horário'}\n` +
+        (d.said ? `*Cliente escreveu:* "${d.said}"\n` : ''),
 }
 
 // Maps EvolutionEventType → notification_types JSONB key in user_profiles
