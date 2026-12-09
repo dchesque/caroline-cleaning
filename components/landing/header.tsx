@@ -9,9 +9,8 @@ import { cn } from '@/lib/utils'
 import { useBusinessSettings } from '@/lib/context/business-settings-context'
 import { useChatAvailability } from '@/components/landing/chat-availability'
 import { useTracking } from '@/components/tracking/tracking-provider'
-import { contactHref } from '@/lib/formatters'
+import { resolvePublicPhone } from '@/lib/business-config'
 import { WhatsAppIcon } from '@/components/ui/whatsapp-icon'
-import { toWaNumber } from './footer-contact-links'
 
 // Ids exist in components/landing (services, how-it-works, about, testimonials, faq).
 const NAV_ITEMS = [
@@ -53,11 +52,12 @@ export function Header() {
             <Link key={id} href={`/#${id}`} onClick={() => setIsMobileMenuOpen(false)} className={className}>{label}</Link>
         )
 
-    const sms = contactHref('sms', settings.business_phone)
+    const phone = resolvePublicPhone(settings)
+    const sms = phone.sms
     const smsLabel = (
         <>
             <MessageSquare className="w-4 h-4 text-brandy-rose-500" />
-            {settings.business_phone_display}
+            {phone.display}
         </>
     )
 
@@ -114,8 +114,9 @@ export function Header() {
 
                     {/* Desktop Actions */}
                     <div className="hidden lg:flex items-center gap-6">
+                        {/* No usable phone: no number, no links */}
+                        {sms && phone.wa && (
                         <div className="flex items-center gap-3 text-sm font-medium text-muted-foreground">
-                            {sms ? (
                                 <a
                                     href={sms}
                                     onClick={() => trackEvent('ClickToCall', { content_name: 'Header SMS' })}
@@ -123,13 +124,8 @@ export function Header() {
                                 >
                                     {smsLabel}
                                 </a>
-                            ) : (
-                                <span className="flex items-center gap-2">{smsLabel}</span>
-                            )}
-                            {/* Same check as the SMS link: no valid phone, no wa.me link */}
-                            {sms && (
                                 <a
-                                    href={`https://wa.me/${toWaNumber(settings.business_phone)}`}
+                                    href={phone.wa}
                                     target="_blank"
                                     rel="noopener noreferrer"
                                     onClick={() => trackEvent('ClickToWhatsApp', { content_name: 'Header WhatsApp' })}
@@ -140,8 +136,8 @@ export function Header() {
                                 >
                                     <WhatsAppIcon className="w-5 h-5" />
                                 </a>
-                            )}
                         </div>
+                        )}
                         <Button
                             size="sm"
                             className="gap-2 bg-brandy-rose-500 hover:bg-brandy-rose-600 text-white"

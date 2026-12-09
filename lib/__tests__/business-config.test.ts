@@ -3,7 +3,7 @@ jest.mock('@/lib/supabase/client', () => ({
     createClient: () => ({ from: () => ({ select: () => ({ eq: mockEq }) }) }),
 }))
 
-import { parseValue, mapDbToSettings, getBusinessSettingsByGrupo, cancellationPolicy, DEFAULT_SETTINGS } from '@/lib/business-config'
+import { parseValue, mapDbToSettings, getBusinessSettingsByGrupo, cancellationPolicy, resolvePublicPhone, DEFAULT_SETTINGS } from '@/lib/business-config'
 
 describe('cancellationPolicy', () => {
     it('returns the answer of the FAQ item about cancellation', () => {
@@ -74,5 +74,38 @@ describe('getBusinessSettingsByGrupo', () => {
         const r = await getBusinessSettingsByGrupo('sistema')
         expect(r.operating_start).toBe('09:00')
         expect(r.booking_buffer_minutes).toBe(20)
+    })
+})
+
+describe('resolvePublicPhone', () => {
+    const phone = (business_phone: string, business_phone_display: string) => resolvePublicPhone({ business_phone, business_phone_display })
+
+    it('both set and different: the number the links use is the one shown', () => {
+        expect(phone('(704) 555-1234', '(803) 792-1351')).toEqual({
+            display: '(704) 555-1234',
+            tel: 'tel:+17045551234',
+            sms: 'sms:+17045551234',
+            wa: 'https://wa.me/17045551234',
+        })
+    })
+    it('only one set: that one shows and links', () => {
+        expect(phone('7045551234', '').display).toBe('(704) 555-1234')
+        const r = phone('', '803.792.1351')
+        expect([r.display, r.tel, r.wa]).toEqual(['(803) 792-1351', 'tel:+18037921351', 'https://wa.me/18037921351'])
+    })
+    it('neither set (or nothing usable): no text and no link', () => {
+        const none = { display: '', tel: null, sms: null, wa: null }
+        expect(phone('', '')).toEqual(none)
+        expect(phone('call us', '555')).toEqual(none)
+        expect(DEFAULT_SETTINGS.business_phone_display).toBe('')
+    })
+    it('a masked value is not a number: the other field is used', () => {
+        expect(phone('(704) ***-1234', '(803) 792-1351').tel).toBe('tel:+18037921351')
+    })
+    it('a country code gives the same text and link, and wa.me gets a single 1', () => {
+        const r = phone('+1 (704) 555-1234', '')
+        expect(r.display).toBe('(704) 555-1234')
+        expect(r.tel).toBe('tel:+17045551234')
+        expect(r.wa).toBe('https://wa.me/17045551234')
     })
 })

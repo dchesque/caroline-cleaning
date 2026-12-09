@@ -129,7 +129,8 @@ export const translations = {
             alerts: {
                 title: 'Alertas',
                 empty: 'Sem novos alertas.',
-                overduePayments: 'Pagamentos pendentes',
+                loadError: 'Não foi possível carregar os alertas. Isto não significa que não há alertas.',
+                overduePayments: 'Pagamentos pendentes (todas as datas)',
                 overduePaymentsDesc: (count: number, total: string) => `${count} fatura(s) pendente(s) — ${total}`,
                 pendingCallbacks: 'Callbacks pendentes',
                 pendingCallbacksDesc: (count: number) => `${count} cliente(s) aguardando retorno`,
@@ -830,8 +831,8 @@ export const translations = {
                 },
                 fields: {
                     businessName: 'Nome da Empresa',
-                    businessPhone: 'Telefone (interno)',
-                    businessPhoneDisplay: 'Telefone (exibição)',
+                    businessPhone: 'Telefone (mostrado e usado nos links do site)',
+                    businessPhoneDisplay: 'Telefone reserva (só se o campo acima não for um número válido)',
                     businessEmail: 'Email',
                     businessWebsite: 'Website',
                     businessAddress: 'Endereço',
@@ -1612,7 +1613,8 @@ export const translations = {
             alerts: {
                 title: 'Alerts',
                 empty: 'No new alerts.',
-                overduePayments: 'Overdue payments',
+                loadError: 'Could not load the alerts. This does not mean there are none.',
+                overduePayments: 'Pending payments (all dates)',
                 overduePaymentsDesc: (count: number, total: string) => `${count} pending invoice(s) — ${total}`,
                 pendingCallbacks: 'Pending callbacks',
                 pendingCallbacksDesc: (count: number) => `${count} client(s) waiting for callback`,
@@ -2312,8 +2314,8 @@ export const translations = {
                 },
                 fields: {
                     businessName: 'Company Name',
-                    businessPhone: 'Phone (Internal)',
-                    businessPhoneDisplay: 'Phone (Display)',
+                    businessPhone: 'Phone (shown on the site and used in its links)',
+                    businessPhoneDisplay: 'Fallback phone (only if the field above is not a valid number)',
                     businessEmail: 'Email',
                     businessWebsite: 'Website',
                     businessAddress: 'Address',

@@ -2,19 +2,11 @@
 
 import { Phone, MessageCircle } from 'lucide-react'
 import { useTracking } from '@/components/tracking/tracking-provider'
-import { contactHref } from '@/lib/formatters'
+import type { resolvePublicPhone } from '@/lib/business-config'
 import { WhatsAppIcon } from '@/components/ui/whatsapp-icon'
 
 interface FooterContactLinksProps {
-    phone: string
-    phoneDisplay: string
-}
-
-/** Normalize to E.164-ish digits for wa.me (US default: prepend 1). */
-export function toWaNumber(phone: string | undefined | null): string {
-    const digits = String(phone ?? '').replace(/\D/g, '')
-    if (!digits) return ''
-    return digits.startsWith('1') ? digits : `1${digits}`
+    phone: ReturnType<typeof resolvePublicPhone>
 }
 
 /**
@@ -22,10 +14,11 @@ export function toWaNumber(phone: string | undefined | null): string {
  * the right tracking events. Kept minimal so the rest of the footer stays
  * a server component.
  */
-export function FooterContactLinks({ phone, phoneDisplay }: FooterContactLinksProps) {
+export function FooterContactLinks({ phone }: FooterContactLinksProps) {
     const { trackEvent } = useTracking()
-    const telHref = contactHref('tel', phone)
-    const smsHref = contactHref('sms', phone)
+    const { display: phoneDisplay, tel: telHref, sms: smsHref, wa: waHref } = phone
+    // No usable phone: no empty "Text:" / "WhatsApp:" lines
+    if (!phoneDisplay) return null
 
     return (
         <>
@@ -57,12 +50,11 @@ export function FooterContactLinks({ phone, phoneDisplay }: FooterContactLinksPr
                     <span>Text: {phoneDisplay}</span>
                 )}
             </li>
-            {/* Same check as the SMS link: no valid phone, no wa.me link */}
-            {smsHref && (
+            {waHref && (
                 <li className="flex gap-3">
                     <WhatsAppIcon className="w-5 h-5 shrink-0" style={{ color: '#25D366' }} />
                     <a
-                        href={`https://wa.me/${toWaNumber(phone)}`}
+                        href={waHref}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="hover:text-white transition-colors"
