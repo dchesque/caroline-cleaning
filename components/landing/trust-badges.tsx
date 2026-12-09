@@ -1,10 +1,8 @@
-'use client'
-
 import { UserCheck, Clock, Star, Award } from 'lucide-react'
-import { useBusinessSettings } from '@/lib/context/business-settings-context'
+import { getBusinessSettingsServer } from '@/lib/business-config-server'
 
-export function TrustBadges() {
-    const settings = useBusinessSettings()
+export async function TrustBadges() {
+    const settings = await getBusinessSettingsServer()
 
     if (!settings.badges_enabled) return null
 

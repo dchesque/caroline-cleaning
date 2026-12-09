@@ -1,12 +1,10 @@
 // components/landing/about-us.tsx
-'use client'
-
 import Image from 'next/image'
 import { CheckCircle2 } from 'lucide-react'
-import { useBusinessSettings } from '@/lib/context/business-settings-context'
+import { getBusinessSettingsServer } from '@/lib/business-config-server'
 
-export function AboutUs() {
-    const settings = useBusinessSettings()
+export async function AboutUs() {
+    const settings = await getBusinessSettingsServer()
 
     return (
         <section id="about" className="py-16 md:py-24 bg-white">

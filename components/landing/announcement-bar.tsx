@@ -1,9 +1,7 @@
-'use client'
+import { getBusinessSettingsServer } from '@/lib/business-config-server'
 
-import { useBusinessSettings } from '@/lib/context/business-settings-context'
-
-export function AnnouncementBar() {
-    const { announcement_enabled, announcement_text, announcement_bg_color } = useBusinessSettings()
+export async function AnnouncementBar() {
+    const { announcement_enabled, announcement_text, announcement_bg_color } = await getBusinessSettingsServer()
 
     if (!announcement_enabled || !announcement_text) return null
 
