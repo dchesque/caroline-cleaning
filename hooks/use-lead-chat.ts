@@ -11,6 +11,7 @@ import type { TrackingEventName, CustomData, UserData } from '@/lib/tracking/typ
 import { getClientBrowserContext } from '@/lib/tracking/browser-context'
 import { firstChatMessage } from '@/lib/formatters'
 import { useBusinessSettings } from '@/lib/context/business-settings-context'
+import { SEND_FAILED, refusalTextForTest } from './use-carol-chat'
 
 // Marker used to exclude synthetic (client-generated) messages from
 // the history we send to the LLM — they were never part of a real LLM exchange.
@@ -168,6 +169,8 @@ export function useLeadChat() {
       // messages (e.g. the hardcoded greeting) that were never part of an LLM exchange.
       const historyForApi = buildLeadHistoryForTest(messages)
 
+      // What the visitor reads if this fails: never the text of a network or parser error (same as the Carol chat)
+      let failure = SEND_FAILED
       try {
         const response = await fetch('/api/lead-chat', {
           method: 'POST',
@@ -182,9 +185,8 @@ export function useLeadChat() {
         })
 
         if (!response.ok) {
-          // A proxy error page (502 in HTML) is not JSON: never show the parser's message to the visitor
-          const errorData = await response.json().catch(() => ({}))
-          throw new Error(errorData.error || 'Failed to send message')
+          failure = await refusalTextForTest(response)
+          throw new Error(`lead chat request refused: ${response.status}`)
         }
 
         const data = await response.json()
@@ -228,13 +230,13 @@ export function useLeadChat() {
             window.dispatchEvent(new CustomEvent('close-chat'))
           }, 3000)
         }
-      } catch (err) {
+      } catch {
         setMessages((prev) =>
           prev.map((m) =>
             m.id === userMessage.id ? { ...m, status: 'error' as const } : m
           )
         )
-        setError(err instanceof Error ? err.message : 'Failed to send message')
+        setError(failure)
       } finally {
         setIsLoading(false)
         setIsProcessing(false) // Reset processing flag to allow new messages

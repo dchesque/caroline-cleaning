@@ -20,7 +20,7 @@ interface UseCarolChatReturn {
 }
 
 const CAROL_SESSION_KEY = 'chat_session_carol'
-const SEND_FAILED = 'Something went wrong. Please try again.'
+export const SEND_FAILED = 'Something went wrong. Please try again.'
 
 /** A refused request: the route's own sentence, or the fixed one when the body is not JSON (a proxy's 502 page). */
 export async function refusalTextForTest(response: { json: () => Promise<unknown> }): Promise<string> {
