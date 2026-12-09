@@ -22,7 +22,7 @@ import { toast } from 'sonner'
 import { formatCurrency, todayNY } from '@/lib/utils'
 import { formatPhoneUS } from '@/lib/formatters'
 import { runRecurrencesNow } from '@/lib/actions/recurrences'
-import { readInactiveRecurrences, recurrenceActivation } from '@/lib/recurrence-form'
+import { priceAfterDiscount, readInactiveRecurrences, recurrenceActivation } from '@/lib/recurrence-form'
 import type { PostgrestError } from '@supabase/supabase-js'
 import { logger } from '@/lib/logger'
 import { baselineOnTextEdit, textIsBehindForm } from './manual-text'
@@ -96,8 +96,8 @@ export default function NovoContratoPage() {
 
         const tipoNome = TIPOS_SERVICO.find(t => t.value === formData.tipo_servico)?.label || 'Outros'
         const freqNome = FREQUENCIAS.find(f => f.value === formData.frequencia)?.label || 'Outros'
-        const valorFinal = formData.valor_acordado 
-            ? (parseFloat(formData.valor_acordado) * (1 - (parseFloat(formData.desconto_percentual || '0') / 100))).toFixed(2)
+        const valorFinal = formData.valor_acordado
+            ? priceAfterDiscount(formData.valor_acordado, formData.desconto_percentual).toFixed(2)
             : '__________';
 
         const getFullAddress = (client: ClienteOption | null) => {
@@ -207,7 +207,7 @@ Property Address: ${selectedCliente ? (selectedCliente.endereco_completo || '___
         }
 
         // The recurrence price is what the contract shows: the agreed value after the discount.
-        const recurrenceValue = Math.round(parseFloat(formData.valor_acordado) * (1 - (parseFloat(formData.desconto_percentual || '0') / 100)) * 100) / 100
+        const recurrenceValue = priceAfterDiscount(formData.valor_acordado, formData.desconto_percentual)
         if (formData.frequencia !== 'one_time') {
             if (!(recurrenceValue > 0)) {
                 toast.error('O valor do contrato (após o desconto) deve ser maior que zero para criar a recorrência')
@@ -603,9 +603,7 @@ Property Address: ${selectedCliente ? (selectedCliente.endereco_completo || '___
                                 <span className="font-medium">Total:</span>
                                 <span className="font-bold text-lg">
                                     {formData.valor_acordado
-                                        ? formatCurrency(
-                                            parseFloat(formData.valor_acordado) * (1 - parseFloat(formData.desconto_percentual) / 100)
-                                        )
+                                        ? formatCurrency(priceAfterDiscount(formData.valor_acordado, formData.desconto_percentual))
                                         : '-'
                                     }
                                 </span>

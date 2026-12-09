@@ -20,6 +20,7 @@ import { SERVICE_TYPES, FREQUENCIES, WEEKDAYS } from '@/lib/constants'
 import { SendContractButton } from './SendContractButton'
 import { formatPhoneUS } from '@/lib/formatters'
 import { logger } from '@/lib/logger'
+import { priceAfterDiscount } from '@/lib/recurrence-form'
 
 const STATUS_CONTRACT = {
     pendente: { label: 'Pendente', variant: 'secondary' },
@@ -73,9 +74,9 @@ export default async function ContratoDetalhePage({ params }: PageProps) {
     const statusConfig = STATUS_CONTRACT[contract.status as keyof typeof STATUS_CONTRACT]
     const getLabel = (array: { value: string; label: string }[], value: string) => array.find(i => i.value === value)?.label || value
     const recurrence = recurrences[0]
-    // What the customer signed and what the recurrence charges: the agreed value after the discount (same rounding as contratos/novo).
+    // What the customer signed and what the recurrence charges: the agreed value after the discount.
     const discount = Number(contract.desconto_percentual) || 0
-    const finalValue = Math.round(Number(contract.valor_acordado) * (1 - discount / 100) * 100) / 100
+    const finalValue = priceAfterDiscount(contract.valor_acordado, discount)
 
     return (
         <div className="space-y-6">

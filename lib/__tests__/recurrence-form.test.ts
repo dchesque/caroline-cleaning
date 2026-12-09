@@ -1,4 +1,4 @@
-import { isServiceTypeRefused, readInactiveRecurrences, recurrenceActivation, recurrenceChange, recurrenceFormFromRow, recurrenceInputError, toggleAddonCode, type RecurrenceForm } from '../recurrence-form'
+import { isServiceTypeRefused, priceAfterDiscount, readInactiveRecurrences, recurrenceActivation, recurrenceChange, recurrenceFormFromRow, recurrenceInputError, toggleAddonCode, type RecurrenceForm } from '../recurrence-form'
 
 const base: RecurrenceForm = {
   frequencia: 'weekly',
@@ -272,5 +272,24 @@ describe('toggleAddonCode', () => {
   it('an add-on the plan did not have is ticked once', () => {
     expect(toggleAddonCode([], 'forno')).toEqual(['forno'])
     expect(toggleAddonCode(['forno'], 'geladeira', plan)).toEqual(['forno', 'geladeira'])
+  })
+})
+
+describe('priceAfterDiscount', () => {
+  it('whole dollars: 200 with 10% is 180, 230 with 10% is 207, 260 with 10% is 234', () => {
+    expect(priceAfterDiscount(200, 10)).toBe(180)
+    expect(priceAfterDiscount(230, 10)).toBe(207)
+    expect(priceAfterDiscount(260, 10)).toBe(234)
+  })
+  it('half a cent goes up, as the database rounds valor_final: 50.30 with 25% is 37.73 (floating point alone gives 37.72)', () => {
+    expect(Math.round(50.3 * (1 - 25 / 100) * 100) / 100).toBe(37.72) // the old formula
+    expect(priceAfterDiscount(50.3, 25)).toBe(37.73)
+    expect(priceAfterDiscount(33.33, 33.33)).toBe(22.22)
+  })
+  it('no discount, an empty discount and text from the database keep every cent', () => {
+    expect(priceAfterDiscount(199.99, 0)).toBe(199.99)
+    expect(priceAfterDiscount('199.99', null)).toBe(199.99)
+    expect(priceAfterDiscount('150.00', '12.50')).toBe(131.25)
+    expect(priceAfterDiscount(null, 10)).toBe(0)
   })
 })

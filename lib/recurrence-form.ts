@@ -2,6 +2,17 @@ import type { PostgrestError, SupabaseClient } from '@supabase/supabase-js'
 import { parseCurrency } from '@/lib/formatters'
 import { todayNY } from '@/lib/utils'
 
+/**
+ * A price after a percentage discount, in whole cents, rounded like the database rounds `agendamentos.valor_final`
+ * (half a cent goes up). Done in integer cents: 50.30 with 25% is 37.73, where 50.3 * 0.75 in floating point gives 37.72.
+ * The one place this is computed: the plan value of the Agenda form and what a contract charges per visit.
+ */
+export function priceAfterDiscount(price: number | string | null | undefined, percent: number | string | null | undefined): number {
+  const cents = Math.round((Number(price) || 0) * 100)
+  const keptPerTenThousand = Math.round((100 - (Number(percent) || 0)) * 100)
+  return Math.round((cents * keptPerTenThousand) / 10000) / 100
+}
+
 export interface DayService {
   dia: string
   servico: string
