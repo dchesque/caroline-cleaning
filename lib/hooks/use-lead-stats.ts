@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from 'react'
 import { createClient } from '@/lib/supabase/client'
-import { CHAT_LEAD_STATUSES } from '@/components/leads'
+import { CHAT_LEAD_STATUSES } from '@/components/leads/lead-helpers'
 import type { LeadStats } from '@/types/leads'
 import { todayNY } from '@/lib/utils'
 
@@ -18,26 +18,26 @@ export function useLeadStats() {
       try {
         const today = todayNY()
 
-        // Count chat leads
-        const { data: chatLeads } = await supabase
-          .from('clientes')
-          .select('status, created_at')
-          .in('status', CHAT_LEAD_STATUSES)
-          .is('deleted_at', null)
-
-        // Count form leads
-        const { data: formLeads } = await supabase
-          .from('contact_leads')
-          .select('status, created_at, cliente_id')
-          .is('deleted_at', null)
-
-        // A converted chat lead becomes an active client and leaves the lead statuses above.
-        const { data: chatConverted } = await supabase
-          .from('clientes')
-          .select('id')
-          .eq('status', 'ativo')
-          .in('origem', ['lead_chat', 'chat_carol'])
-          .is('deleted_at', null)
+        const [{ data: chatLeads }, { data: formLeads }, { data: chatConverted }] = await Promise.all([
+          // Count chat leads
+          supabase
+            .from('clientes')
+            .select('status, created_at')
+            .in('status', CHAT_LEAD_STATUSES)
+            .is('deleted_at', null),
+          // Count form leads
+          supabase
+            .from('contact_leads')
+            .select('status, created_at, cliente_id')
+            .is('deleted_at', null),
+          // A converted chat lead becomes an active client and leaves the lead statuses above.
+          supabase
+            .from('clientes')
+            .select('id')
+            .eq('status', 'ativo')
+            .in('origem', ['lead_chat', 'chat_carol'])
+            .is('deleted_at', null),
+        ])
         // A client linked from a form lead is already counted by that form row.
         const linked = new Set((formLeads || []).map(l => l.cliente_id))
 

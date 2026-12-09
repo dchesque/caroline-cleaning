@@ -120,7 +120,7 @@ function SidebarContent({ pathname, user, profile, onLinkClick }: SidebarContent
     return (
         <div className="flex flex-col h-full bg-white">
             <div className="flex items-center h-16 px-6 border-b border-[#EAE0D5]">
-                <Link href="/admin" className="flex items-center gap-2">
+                <Link href="/admin" prefetch={false} className="flex items-center gap-2">
                     <span className="font-heading text-2xl text-[#C48B7F]">Chesque</span>
                     <span className="font-heading text-2xl text-[#5D5D5D]">Admin</span>
                 </Link>
@@ -170,6 +170,7 @@ function SidebarContent({ pathname, user, profile, onLinkClick }: SidebarContent
                                                         <Link
                                                             key={subitem.key}
                                                             href={subitem.href}
+                                                            prefetch={false}
                                                             onClick={onLinkClick}
                                                             className={cn(
                                                                 'flex items-center gap-3 px-3 py-2 rounded-lg text-xs font-medium transition-colors',
@@ -197,6 +198,7 @@ function SidebarContent({ pathname, user, profile, onLinkClick }: SidebarContent
                                 )}
                                 <Link
                                     href={item.href}
+                                    prefetch={false}
                                     onClick={onLinkClick}
                                     className={cn(
                                         'flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors',
@@ -240,7 +242,7 @@ function SidebarContent({ pathname, user, profile, onLinkClick }: SidebarContent
                         </DropdownMenuLabel>
                         <DropdownMenuSeparator />
                         <DropdownMenuItem asChild>
-                            <Link href="/admin/conta" onClick={onLinkClick} className="cursor-pointer">
+                            <Link href="/admin/conta" prefetch={false} onClick={onLinkClick} className="cursor-pointer">
                                 <UserCircle className="mr-2 h-4 w-4" />
                                 {common.myAccount}
                             </Link>
