@@ -129,6 +129,7 @@ export const translations = {
             alerts: {
                 title: 'Alertas',
                 empty: 'Sem novos alertas.',
+                loadError: 'Não foi possível carregar os alertas. Isto não significa que não há alertas.',
                 overduePayments: 'Pagamentos pendentes',
                 overduePaymentsDesc: (count: number, total: string) => `${count} fatura(s) pendente(s) — ${total}`,
                 pendingCallbacks: 'Callbacks pendentes',
@@ -1612,6 +1613,7 @@ export const translations = {
             alerts: {
                 title: 'Alerts',
                 empty: 'No new alerts.',
+                loadError: 'Could not load the alerts. This does not mean there are none.',
                 overduePayments: 'Overdue payments',
                 overduePaymentsDesc: (count: number, total: string) => `${count} pending invoice(s) — ${total}`,
                 pendingCallbacks: 'Pending callbacks',

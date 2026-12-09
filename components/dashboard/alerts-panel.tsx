@@ -23,6 +23,7 @@ interface PendingCallback {
     id: string
     telefone: string | null
     horario_preferido: string | null
+    notas: string | null // Carol writes the day and what the customer wrote here
     created_at: string
     clientes?: { nome?: string | null } | null
 }
@@ -30,11 +31,13 @@ interface PendingCallback {
 export function AlertsPanel() {
     const { t, locale } = useAdminI18n()
     const dashboardT = t('dashboard')
+    const commonT = t('common')
     const [alerts, setAlerts] = useState<Alert[]>([])
     const [callbacks, setCallbacks] = useState<PendingCallback[]>([])
     const [callbackCount, setCallbackCount] = useState(0)
     const [reloadKey, setReloadKey] = useState(0)
     const [isLoading, setIsLoading] = useState(true)
+    const [loadFailed, setLoadFailed] = useState(false)
     const supabase = createClient()
 
     useEffect(() => {
@@ -53,12 +56,12 @@ export function AlertsPanel() {
                             .eq('tipo', 'receita')
                             .order('id')
                             .range(from, to),
-                    ).catch(() => [] as { valor: number }[]), // a failed read hides this alert only, not the call-backs
+                    ).catch(() => null), // a failed read must not look like 'nothing pending': it shows the error row
                     // Pending callbacks, oldest first
                     // lists 20 (the count is of all); marking one done reloads, so the next ones come in
                     supabase
                         .from('callbacks')
-                        .select('id, telefone, horario_preferido, created_at, clientes(nome)', { count: 'exact' })
+                        .select('id, telefone, horario_preferido, notas, created_at, clientes(nome)', { count: 'exact' })
                         .eq('status', 'pending')
                         .order('created_at', { ascending: true })
                         .limit(20),
@@ -79,7 +82,7 @@ export function AlertsPanel() {
                 ])
 
                 // Overdue payments
-                if (overdue.length > 0) {
+                if (overdue && overdue.length > 0) {
                     const total = sumValor(overdue)
                     const formatted = new Intl.NumberFormat(locale === 'pt-BR' ? 'pt-BR' : 'en-US', {
                         style: 'currency',
@@ -94,6 +97,10 @@ export function AlertsPanel() {
 
                 // A newer reload has started: this answer is older and may still hold a call-back just marked done
                 if (cancelled) return
+
+                const failed = !overdue || !!callbacksRes.error || !!failedNotifRes.error || !!lowRatingRes.error
+                if (failed) console.error('Failed to fetch alerts:', callbacksRes.error?.code, failedNotifRes.error?.code, lowRatingRes.error?.code)
+                setLoadFailed(failed)
 
                 // Pending callbacks: listed one by one below, with who to call
                 const pending = (callbacksRes.data ?? []) as unknown as PendingCallback[]
@@ -123,6 +130,7 @@ export function AlertsPanel() {
                 setAlerts(collected)
             } catch (err) {
                 console.error('Failed to fetch alerts:', err)
+                if (!cancelled) setLoadFailed(true)
             } finally {
                 setIsLoading(false)
             }
@@ -198,6 +206,10 @@ export function AlertsPanel() {
                                                         {cb.horario_preferido ? `${cb.horario_preferido} · ` : ''}
                                                         {dashboardT.alerts.callbackAskedOn(new Date(cb.created_at).toLocaleDateString(locale, { timeZone: 'America/New_York' }))}
                                                     </p>
+                                                    {cb.notas && (
+                                                        // the day asked and the customer's own words; the fixed lead-in adds nothing
+                                                        <p className="text-xs break-words">{cb.notas.replace(/^Callback requested via chat\.\s*/, '')}</p>
+                                                    )}
                                                 </div>
                                                 <Button
                                                     variant="outline"
@@ -226,7 +238,18 @@ export function AlertsPanel() {
                                 </div>
                             </div>
                         ))}
-                        {alerts.length === 0 && callbacks.length === 0 && (
+                        {loadFailed && (
+                            <div className="flex items-center justify-between gap-3 text-destructive" role="alert">
+                                <div className="flex items-center gap-2">
+                                    <XCircle className="w-4 h-4 shrink-0" />
+                                    <p className="text-sm">{dashboardT.alerts.loadError}</p>
+                                </div>
+                                <Button variant="outline" size="sm" onClick={() => { setIsLoading(true); setReloadKey(k => k + 1) }}>
+                                    {commonT.tryAgain}
+                                </Button>
+                            </div>
+                        )}
+                        {!loadFailed && alerts.length === 0 && callbacks.length === 0 && (
                             <div className="flex items-center gap-2 text-green-600 py-2">
                                 <CheckCircle className="w-4 h-4" />
                                 <p className="text-sm">{dashboardT.alerts.empty}</p>
