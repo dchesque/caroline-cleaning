@@ -91,9 +91,11 @@ async function isZipCovered(zip: string): Promise<boolean | null> {
       const { data: rpcData, error: rpcError } = await supabase
         .rpc('check_zip_code_coverage', { p_zip_code: zip })
 
+      // The function always answers one row; `atendido` is false when no active area has the ZIP.
       if (!rpcError && Array.isArray(rpcData)) {
-        logger.info('[lead-chat] isZipCovered RPC fallback success', { zip, found: rpcData.length })
-        return rpcData.length > 0
+        const covered = rpcData[0]?.atendido === true
+        logger.info('[lead-chat] isZipCovered RPC fallback success', { zip, covered })
+        return covered
       }
 
       // Both failed: no answer. The caller asks to try again; nobody is told "not in our area".
@@ -515,30 +517,61 @@ const TECHNICAL_ERROR_MESSAGES = [
   "Something glitched on my side — give me a moment and try again, please. 🙏",
 ] as const
 
+// Said once, when the hourly row ceiling is reached: it must not claim a save nor ask for the data again.
+const LIMIT_REACHED_MESSAGE =
+  "I'm sorry, I'm not able to take your details in this chat right now. Please use the contact form on our website, or come back in about an hour. 🙏"
+
 // ─── Lead persistence ─────────────────────────────────────────────────────────
 
 // The context comes from the browser, so a single POST can add a lead row and message the owners.
-// New rows and alerts are capped at 3 per hour per IP, like RATE_LIMITS.booking. Completing the row
-// this conversation already created is not counted, and neither is a write that failed.
-const LEAD_WRITE_LIMIT: RateLimitConfig = { prefix: 'lead-write', limit: 3, windowMs: 60 * 60_000 }
+// Two ceilings per hour and IP: 3 WhatsApp alerts (like RATE_LIMITS.booking) and 20 new rows. Between
+// the two a lead is still saved and shows in the leads list, only without an alert of its own: a real
+// visitor behind a shared IP is not lost. Completing the row this conversation already created is
+// not counted, and neither is a write that failed.
+const LEAD_ALERT_LIMIT: RateLimitConfig = { prefix: 'lead-write', limit: 3, windowMs: 60 * 60_000 }
+const LEAD_ROW_LIMIT: RateLimitConfig = { prefix: 'lead-row', limit: 20, windowMs: 60 * 60_000 }
 
-// shortcut: with no client IP (deploy without TRUST_PROXY=1) every visitor shares this one bucket of 30 an hour, 10x the per-IP one; set TRUST_PROXY=1 to get the per-IP limit.
-const LEAD_WRITE_LIMIT_NO_IP: RateLimitConfig = { prefix: 'lead-write-all', limit: 30, windowMs: 60 * 60_000 }
+// shortcut: with no client IP (deploy without TRUST_PROXY=1) every visitor shares these two buckets, 10x the per-IP ones; set TRUST_PROXY=1 to get the per-IP limits.
+const LEAD_ALERT_LIMIT_NO_IP: RateLimitConfig = { prefix: 'lead-write-all', limit: 30, windowMs: 60 * 60_000 }
+const LEAD_ROW_LIMIT_NO_IP: RateLimitConfig = { prefix: 'lead-row-all', limit: 200, windowMs: 60 * 60_000 }
 
-/** Where a lead write is counted: under the visitor's IP, or in the shared bucket when the IP is not known. */
-const leadWriteBucket = (ip?: string): [string, RateLimitConfig] =>
-  ip && ip !== 'unknown' ? [ip, LEAD_WRITE_LIMIT] : ['unknown', LEAD_WRITE_LIMIT_NO_IP]
+/** Where a lead is counted: under the visitor's IP, or in the shared bucket when the IP is not known. */
+const leadBucket = (kind: 'alert' | 'row', ip?: string): [string, RateLimitConfig] => {
+  const known = !!ip && ip !== 'unknown'
+  if (kind === 'alert') return known ? [ip, LEAD_ALERT_LIMIT] : ['unknown', LEAD_ALERT_LIMIT_NO_IP]
+  return known ? [ip, LEAD_ROW_LIMIT] : ['unknown', LEAD_ROW_LIMIT_NO_IP]
+}
 
-/** Looks at the limit and counts nothing: a write that fails must not use it up (see countLeadWrite). */
-function leadWriteAllowed(ip?: string): boolean {
-  if (!isRateLimited(...leadWriteBucket(ip))) return true
-  logger.warn('[lead-chat] lead write limit reached, nothing saved', { knownIp: !!ip && ip !== 'unknown' })
+/** What a save answers when the row ceiling is reached: nothing was written. */
+const LIMITED = 'limited' as const
+
+/** Looks at the row ceiling and counts nothing: a write that fails must not use it up (see countLeadRow). */
+function leadRowAllowed(ip?: string): boolean {
+  if (!isRateLimited(...leadBucket('row', ip))) return true
+  logger.warn('[lead-chat] lead row limit reached, nothing saved', { knownIp: !!ip && ip !== 'unknown' })
   return false
 }
 
-/** Called once a lead is really on file and the admins are being told: a new row, or someone on file who wrote again. */
-function countLeadWrite(ip?: string): void {
-  checkRateLimit(...leadWriteBucket(ip))
+/** Called once a new lead row is really on file. */
+function countLeadRow(ip?: string): void {
+  checkRateLimit(...leadBucket('row', ip))
+}
+
+/**
+ * Tells the admins about a lead that is on file, up to the alert ceiling. The last alert of the hour
+ * says so, because the leads that follow from the same network are only in the leads list.
+ */
+function alertAdmins(ip: string | undefined, lead: { name: string | null; phone: string | null; source: string }): void {
+  const bucket = leadBucket('alert', ip)
+  if (!checkRateLimit(...bucket)) {
+    logger.warn('[lead-chat] alert limit reached, lead on file without an alert')
+    return
+  }
+  const last = isRateLimited(...bucket)
+  void notifyAdmins('newLead', {
+    ...lead,
+    source: last ? `${lead.source} · alerts paused for 1h for this network: see the leads list` : lead.source,
+  })
 }
 
 interface SaveLeadResult {
@@ -560,19 +593,20 @@ async function announceReturning(
   row: { id: string; status: string | null },
   name: string | null,
   phone: string,
+  clientIp?: string,
 ): Promise<void> {
   if (HANDLED_LEAD_STATUSES.includes(row.status ?? '')) {
     const { error } = await supabase.from('clientes').update({ status: 'lead' }).eq('id', row.id)
     if (error) logger.error('[lead-chat] returning lead not reopened', { error: error.message })
   }
-  void notifyAdmins('newLead', {
+  alertAdmins(clientIp, {
     name,
     phone,
     source: row.status === 'ativo' ? 'Chat (active client)' : 'Chat (returning lead)',
   })
 }
 
-async function saveLead(context: LeadContext, sessionId: string, browserContext?: BrowserContext): Promise<SaveLeadResult | null> {
+async function saveLead(context: LeadContext, sessionId: string, browserContext?: BrowserContext): Promise<SaveLeadResult | typeof LIMITED | null> {
   try {
     const supabase = createAdminClient()
     const phone = normalizePhone(context.phone ?? '')
@@ -604,7 +638,7 @@ async function saveLead(context: LeadContext, sessionId: string, browserContext?
     // Oldest row wins when several share the phone; a failed lookup must not look like "no such lead".
     const { data: existing, error: lookupError } = await supabase
       .from('clientes')
-      .select('id, status')
+      .select('id, status, endereco_completo')
       .eq('telefone', phone)
       .is('deleted_at', null) // an archived customer is not "on file": they come back as a new lead
       .order('created_at', { ascending: true })
@@ -618,7 +652,6 @@ async function saveLead(context: LeadContext, sessionId: string, browserContext?
     // This conversation already put the row on file and told the admins (saveIncompleteLead):
     // no second alert, and completing it is not a new lead write.
     const announced = !!existing && context.leadId === (existing as { id: string }).id
-    if (!announced && !leadWriteAllowed(browserContext?.clientIp)) return null
 
     if (existing) {
       const existingId = (existing as { id: string; status: string | null }).id
@@ -641,12 +674,7 @@ async function saveLead(context: LeadContext, sessionId: string, browserContext?
 
         // An incomplete row from an earlier visit becomes actionable now: same alert as the insert path.
         if (!announced) {
-          countLeadWrite(browserContext?.clientIp)
-          void notifyAdmins('newLead', {
-            name: context.name,
-            phone: context.phone,
-            source: 'Lead Chat',
-          })
+          alertAdmins(browserContext?.clientIp, { name: context.name, phone: context.phone, source: 'Lead Chat' })
         }
 
         // The transition lead_incomplete → lead IS the conversion moment;
@@ -669,13 +697,27 @@ async function saveLead(context: LeadContext, sessionId: string, browserContext?
         return { id: existingId, isNew: announced, conversion }
       }
       // Someone the team already knows came back (lead, client or former client).
+      // A lead on file with no address (it had left only the phone) gets what it gives now, or the
+      // card it reopens shows nothing new. A row with an address, a client and a former client stay as they are.
+      const onFileAddress = (existing as { endereco_completo?: string | null }).endereco_completo
+      if (['lead', ...HANDLED_LEAD_STATUSES].includes(existingStatus ?? '') && !onFileAddress?.trim()) {
+        const { error: fillError } = await supabase
+          .from('clientes')
+          .update({ nome: context.name, zip_code: context.zip, endereco_completo: context.address.trim() })
+          .eq('id', existingId)
+        if (fillError) {
+          logger.error('[lead-chat] returning lead not completed', { error: fillError.message })
+          return null
+        }
+      }
       if (!announced) {
-        countLeadWrite(browserContext?.clientIp)
-        await announceReturning(supabase, { id: existingId, status: existingStatus }, context.name, phone)
+        await announceReturning(supabase, { id: existingId, status: existingStatus }, context.name, phone, browserContext?.clientIp)
       }
       logger.info('[lead-chat] phone already on file', { id: existingId, status: existingStatus })
       return { id: existingId, isNew: false }
     }
+
+    if (!leadRowAllowed(browserContext?.clientIp)) return LIMITED
 
     const { data, error } = await supabase
       .from('clientes')
@@ -696,14 +738,8 @@ async function saveLead(context: LeadContext, sessionId: string, browserContext?
     }
 
     const leadId = (data as { id: string }).id
-    countLeadWrite(browserContext?.clientIp)
-
-    // Fire-and-forget admin notification via Evolution API
-    void notifyAdmins('newLead', {
-      name: context.name,
-      phone: context.phone,
-      source: 'Lead Chat',
-    })
+    countLeadRow(browserContext?.clientIp)
+    alertAdmins(browserContext?.clientIp, { name: context.name, phone: context.phone, source: 'Lead Chat' })
 
     // Fire Lead conversion (Meta CAPI + return eventId for client-side dedup)
     const conversion = fireServerConversion({
@@ -732,12 +768,13 @@ async function saveLead(context: LeadContext, sessionId: string, browserContext?
 /**
  * Puts the phone on file as an incomplete lead and tells the admins. `prior` is the row this
  * conversation already has, with the phone it was saved under, when the visitor corrects the phone.
+ * Answers LIMITED when the row ceiling is reached (nothing written), null when the write failed.
  */
 async function saveIncompleteLead(
   context: LeadContext,
   clientIp?: string,
   prior?: { id: string; phone: string },
-): Promise<{ id: string } | null> {
+): Promise<{ id: string } | typeof LIMITED | null> {
   if (!context.phone) return null
   try {
     const supabase = createAdminClient()
@@ -787,13 +824,12 @@ async function saveIncompleteLead(
       // no such incomplete chat lead (the first phone was already on file): the new phone is saved below
     }
 
-    if (!leadWriteAllowed(clientIp)) return null
-
     if (existing) {
-      countLeadWrite(clientIp)
-      await announceReturning(supabase, existing as { id: string; status: string | null }, context.name, phone)
+      await announceReturning(supabase, existing as { id: string; status: string | null }, context.name, phone, clientIp)
       return { id: existing.id as string }
     }
+
+    if (!leadRowAllowed(clientIp)) return LIMITED
 
     const { data, error } = await supabase
       .from('clientes')
@@ -813,17 +849,33 @@ async function saveIncompleteLead(
       return null
     }
 
-    countLeadWrite(clientIp)
-    void notifyAdmins('newLead', {
-      name: context.name,
-      phone: context.phone,
-      source: 'Lead Chat (incomplete)',
-    })
+    countLeadRow(clientIp)
+    alertAdmins(clientIp, { name: context.name, phone: context.phone, source: 'Lead Chat (incomplete)' })
 
     return { id: (data as { id: string }).id }
   } catch (err) {
     logger.error('[lead-chat] saveIncompleteLead exception', { error: String(err) })
     return null
+  }
+}
+
+/**
+ * A ZIP confirmed after the phone went on file is added to that row, so a visitor who leaves before
+ * the address still shows as inside the area. The id comes from the browser: phone, status and
+ * origem keep it off any other row.
+ */
+async function saveConfirmedZip(leadId: string, phone: string | null, zip: string): Promise<void> {
+  try {
+    const { error } = await createAdminClient()
+      .from('clientes')
+      .update({ zip_code: zip })
+      .eq('id', leadId)
+      .eq('telefone', normalizePhone(phone ?? '') ?? '')
+      .eq('status', 'lead_incomplete')
+      .eq('origem', 'lead_chat')
+    if (error) logger.error('[lead-chat] confirmed zip not saved', { error: error.message })
+  } catch (err) {
+    logger.error('[lead-chat] confirmed zip not saved', { error: String(err) })
   }
 }
 
@@ -997,6 +1049,19 @@ export async function processLeadMessage(req: LeadChatRequest): Promise<LeadChat
 
   Object.assign(updatedContext, extracted)
 
+  // The row ceiling was reached: nothing of this visitor is on file. One calm answer that claims no
+  // save and asks for nothing again, and the chat closes. The tool record keeps it in the conversation log.
+  const limitReached = (): LeadChatResponse => {
+    toolCalls.push({
+      tool: 'save_lead',
+      args: { name: updatedContext.name, phone: updatedContext.phone, zip: updatedContext.zip ?? '', address: updatedContext.address ?? '' },
+      result: { saved: false, reason: 'hourly lead limit' },
+      success: false,
+      duration_ms: 0,
+    })
+    return { message: LIMIT_REACHED_MESSAGE, context: { ...updatedContext, shouldCloseChat: true }, timestamp, llmCalls, toolCalls }
+  }
+
   // The phone goes on file the turn it arrives, so a visitor who leaves after it is still a lead.
   // Once per conversation: leadId marks it, and save_lead later completes that same row.
   // A phone corrected later moves that row (see saveIncompleteLead) instead of adding a second one.
@@ -1005,13 +1070,36 @@ export async function processLeadMessage(req: LeadChatRequest): Promise<LeadChat
     const prior = req.context.leadId && priorPhone ? { id: req.context.leadId, phone: priorPhone } : undefined
     // A save that failed keeps the id the conversation already has; the next turn tries again only without one.
     const saved = await saveIncompleteLead(updatedContext, req.browserContext?.clientIp, prior)
+    if (saved === LIMITED) return limitReached()
     if (saved) updatedContext.leadId = saved.id
+  } else if (extracted.zip && updatedContext.leadId) {
+    await saveConfirmedZip(updatedContext.leadId, updatedContext.phone, extracted.zip)
   }
 
-  // The ZIP could not be checked (database error): ask to try again, count no rejection.
-  if (zipCheckFailed) {
-    return { message: pickRandom(TECHNICAL_ERROR_MESSAGES), context: updatedContext, timestamp, llmCalls, toolCalls }
+  // The area could not be checked (database error). That is neither "we serve you" nor "we don't",
+  // and no rejection is counted. With the phone on file (leadId) the chat ends here and the team
+  // confirms the area; with nothing on file the visitor is only asked to try again.
+  const zipUnchecked = (zip: string): LeadChatResponse => {
+    if (!updatedContext.leadId) {
+      return { message: pickRandom(TECHNICAL_ERROR_MESSAGES), context: updatedContext, timestamp, llmCalls, toolCalls }
+    }
+    updatedContext.leadSaved = true
+    toolCalls.push({
+      tool: 'save_lead',
+      args: { name: updatedContext.name, phone: updatedContext.phone, zip, address: '', incomplete: true },
+      result: { id: updatedContext.leadId, zipChecked: false },
+      success: true,
+      duration_ms: 0,
+    })
+    return {
+      message: "Thanks! I couldn't check that ZIP on my end just now. I have your phone number, and someone from our team will reach out to confirm whether we serve your area. 😊",
+      context: updatedContext,
+      timestamp,
+      llmCalls,
+      toolCalls,
+    }
   }
+  if (zipCheckFailed) return zipUnchecked(sanitized)
 
   // Server-side validation: Count ZIP rejections from message history
   // This prevents client stale state from bypassing the 2-rejection limit
@@ -1179,9 +1267,7 @@ export async function processLeadMessage(req: LeadChatRequest): Promise<LeadChat
         // (Normal flow already validated ZIP during extraction.)
         if (reconciled.zip && !updatedContext.zip) {
           const covered = await isZipCovered(reconciled.zip)
-          if (covered === null) {
-            return { message: pickRandom(TECHNICAL_ERROR_MESSAGES), context: updatedContext, timestamp, llmCalls, toolCalls }
-          }
+          if (covered === null) return zipUnchecked(reconciled.zip)
           if (!covered) {
             toolCalls.push({
               tool: 'save_lead',
@@ -1204,6 +1290,7 @@ export async function processLeadMessage(req: LeadChatRequest): Promise<LeadChat
 
         const toolStart = Date.now()
         const result = await saveLead(updatedContext, req.sessionId, req.browserContext)
+        if (result === LIMITED) return limitReached()
         const toolDuration = Date.now() - toolStart
 
         toolCalls.push({
@@ -1318,6 +1405,7 @@ export async function processLeadMessage(req: LeadChatRequest): Promise<LeadChat
           updatedContext.zip     = reconciled.zip     ?? updatedContext.zip
 
           const result = await saveLead(updatedContext, req.sessionId, req.browserContext)
+          if (result === LIMITED) return limitReached()
           toolCalls.push({
             tool: 'save_lead',
             args: { ...reconciled, forced: true },

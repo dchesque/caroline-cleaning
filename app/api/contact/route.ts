@@ -30,32 +30,56 @@ export async function POST(request: NextRequest) {
         const userAgent = request.headers.get('user-agent') || null
         const ipAddress = ip !== 'unknown' ? hashData(ip).substring(0, 16) : null
 
-        // Same phone with a lead still open (not handled yet): add the message to that lead.
-        // No second card, alert or Lead conversion for the same person. A failed lookup saves a new lead.
-        const { data: open } = await supabase
+        // A card is already written when this runs: the alert must never fail the request.
+        // Log only the error message, never visitor data.
+        const logAlertError = (e: unknown) =>
+            logger.error('Admin notification error', { error: e instanceof Error ? e.message : String(e) })
+        const alertAdmins = (source: string) => {
+            try {
+                notifyAdmins('newLead', { name: nome.trim(), phone: telefone, source }).catch(logAlertError)
+            } catch (notifyError) {
+                logAlertError(notifyError)
+            }
+        }
+
+        // Same phone already on a card (the newest one, whatever its status): one card per person, and
+        // the owner is told every time that person writes. The card gets a dated line with what was typed
+        // now; one the team had already handled goes back among the new ones, like in the lead chat; a
+        // converted one (a client) keeps its status. No second Lead conversion. A failed lookup saves a new lead.
+        const { data: prior } = await supabase
             .from('contact_leads')
-            .select('id, mensagem')
+            .select('id, nome, cidade, mensagem, status')
             .eq('telefone', telefone)
-            .eq('status', 'novo')
             .is('deleted_at', null)
             .order('created_at', { ascending: false })
             .limit(1)
             .maybeSingle()
-        if (open) {
-            const added = mensagem?.trim()
-            if (added && !open.mensagem?.includes(added)) {
-                const { error: updateError } = await supabase
-                    .from('contact_leads')
-                    .update({ mensagem: [open.mensagem, added].filter(Boolean).join('\n') })
-                    .eq('id', open.id)
-                if (updateError) logger.error('Error updating contact', { error: updateError.message })
+        if (prior) {
+            const when = new Intl.DateTimeFormat('en-CA', {
+                timeZone: 'America/New_York', dateStyle: 'short', timeStyle: 'short', hourCycle: 'h23',
+            }).format(new Date())
+            // a name or city that differs from the card's is kept too
+            const who = [nome.trim(), cidade?.trim()].filter((v, i) => v && v !== [prior.nome, prior.cidade][i]).join(', ')
+            const line = `[Again on ${when}${who ? ` · ${who}` : ''}] ${mensagem?.trim() || '(no message)'}`
+            const { data: updated, error: updateError } = await supabase
+                .from('contact_leads')
+                .update({
+                    mensagem: [prior.mensagem, line].filter(Boolean).join('\n'),
+                    ...(['contatado', 'retorno_futuro', 'descartado'].includes(prior.status ?? '') && { status: 'novo' }),
+                })
+                .eq('id', prior.id)
+                .select('id')
+            if (!updateError && updated?.length) {
+                alertAdmins(prior.status === 'convertido' ? 'contact_form (client wrote again)' : 'contact_form (wrote again)')
+                return NextResponse.json({
+                    success: true,
+                    message: 'Message received! We will get back to you shortly.',
+                    id: prior.id,
+                    conversion: null,
+                })
             }
-            return NextResponse.json({
-                success: true,
-                message: 'Message received! We will get back to you shortly.',
-                id: open.id,
-                conversion: null,
-            })
+            // The card could not be updated: what was typed must not be lost, so it becomes a card of its own below.
+            logger.error('Error updating contact', { error: updateError?.message ?? 'no row updated' })
         }
 
         const { data, error } = await supabase
@@ -90,21 +114,14 @@ export async function POST(request: NextRequest) {
             },
         }
 
-        // The lead is already saved: tracking and admin alerts must never fail the request.
-        // Log only the error message, never visitor data.
+        // The lead is already saved: tracking must never fail the request either.
         let conversion: ServerConversionResult | null = null
         try {
             conversion = fireServerConversion(conversionInput)
         } catch (trackingError) {
             logger.error('Tracking error', { error: trackingError instanceof Error ? trackingError.message : String(trackingError) })
         }
-        try {
-            notifyAdmins('newLead', { name: nome.trim(), phone: telefone.trim(), source: 'contact_form' }).catch((e) =>
-                logger.error('Admin notification error', { error: e instanceof Error ? e.message : String(e) })
-            )
-        } catch (notifyError) {
-            logger.error('Admin notification error', { error: notifyError instanceof Error ? notifyError.message : String(notifyError) })
-        }
+        alertAdmins('contact_form')
 
         return NextResponse.json({
             success: true,

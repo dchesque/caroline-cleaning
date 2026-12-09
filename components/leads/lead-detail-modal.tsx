@@ -279,7 +279,8 @@ function LeadDetailModalBody({ lead, open, onOpenChange, onLeadUpdated, onConver
           {lead.source === 'form' && lead.mensagem && (
             <div className="space-y-2">
               <Label>{leadsT.modal?.message || 'Mensagem'}</Label>
-              <div className="p-3 bg-muted rounded-lg text-sm">
+              {/* one line per time the person wrote (the contact route adds a dated line) */}
+              <div className="p-3 bg-muted rounded-lg text-sm whitespace-pre-wrap">
                 {lead.mensagem}
               </div>
             </div>

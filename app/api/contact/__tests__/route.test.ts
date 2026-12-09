@@ -2,15 +2,14 @@ import { NextRequest } from 'next/server'
 
 const single = jest.fn()
 const insert = jest.fn(() => ({ select: () => ({ single }) }))
-// the open lead with the same phone: .select().eq(telefone).eq(status).is(deleted_at).order().limit().maybeSingle()
-const openLead = jest.fn()
-const updateEq = jest.fn()
+// the newest card with the same phone: .select().eq(telefone).is(deleted_at).order().limit().maybeSingle()
+const priorLead = jest.fn()
+const lookupEq = jest.fn(() => ({ is: () => ({ order: () => ({ limit: () => ({ maybeSingle: priorLead }) }) }) }))
+// .update(patch).eq('id', …).select('id') answers with the rows it changed
+const updateSelect = jest.fn()
+const updateEq = jest.fn(() => ({ select: updateSelect }))
 const update = jest.fn<{ eq: typeof updateEq }, [Record<string, unknown>]>(() => ({ eq: updateEq }))
-const adminFrom = jest.fn(() => ({
-  insert,
-  update,
-  select: () => ({ eq: () => ({ eq: () => ({ is: () => ({ order: () => ({ limit: () => ({ maybeSingle: openLead }) }) }) }) }) }),
-}))
+const adminFrom = jest.fn(() => ({ insert, update, select: () => ({ eq: lookupEq }) }))
 const createClient = jest.fn()
 const notifyAdmins = jest.fn()
 const fireServerConversion = jest.fn()
@@ -30,19 +29,23 @@ jest.mock('@/lib/logger', () => ({ logger: { error: jest.fn(), warn: jest.fn(), 
 
 import { POST } from '../route'
 
-const req = () =>
+const req = (fields: Record<string, unknown> = {}) =>
   new NextRequest('http://localhost/api/contact', {
     method: 'POST',
     headers: { 'content-type': 'application/json', cookie: '_fbp=fb.1.2; _fbc=fb.1.3', referer: 'http://x/y' },
-    body: JSON.stringify({ nome: 'Ana Silva', telefone: '(555) 123-4567', cidade: 'Charlotte', mensagem: 'hi' }),
+    body: JSON.stringify({ nome: 'Ana Silva', telefone: '(555) 123-4567', cidade: 'Charlotte', mensagem: 'hi', ...fields }),
   })
+
+// the card already on file for this phone, as the lookup selects it
+const card = (status: string) => ({ id: 'lead-0', nome: 'Ana Silva', cidade: 'Charlotte', mensagem: 'first', status })
+const STAMP = String.raw`\[Again on \d{4}-\d{2}-\d{2}, \d{2}:\d{2}`
 
 describe('POST /api/contact', () => {
   beforeEach(() => {
     jest.clearAllMocks()
     single.mockResolvedValue({ data: { id: 'lead-1' }, error: null })
-    openLead.mockResolvedValue({ data: null, error: null })
-    updateEq.mockResolvedValue({ error: null })
+    priorLead.mockResolvedValue({ data: null, error: null })
+    updateSelect.mockResolvedValue({ data: [{ id: 'lead-0' }], error: null })
     fireServerConversion.mockReturnValue({ eventId: 'e1', eventName: 'Lead' })
     notifyAdmins.mockResolvedValue(undefined)
   })
@@ -81,21 +84,61 @@ describe('POST /api/contact', () => {
     expect(body.conversion).toBeNull()
   })
 
-  it('a second submit with the same phone adds to the open lead: no new row, alert or Lead event', async () => {
-    openLead.mockResolvedValue({ data: { id: 'lead-0', mensagem: 'first' }, error: null })
+  // One card per person, and the owner is told every time that person writes.
+  it.each([
+    ['novo', undefined, 'contact_form (wrote again)'],
+    ['contatado', 'novo', 'contact_form (wrote again)'],
+    ['retorno_futuro', 'novo', 'contact_form (wrote again)'],
+    ['descartado', 'novo', 'contact_form (wrote again)'],
+    ['convertido', undefined, 'contact_form (client wrote again)'],
+  ])('a repeat submit on a %s card: same card, dated message, one alert', async (status, newStatus, source) => {
+    priorLead.mockResolvedValue({ data: card(status), error: null })
     const res = await POST(req())
     const body = await res.json()
     expect(res.status).toBe(200)
     expect(body).toEqual(expect.objectContaining({ success: true, id: 'lead-0', conversion: null }))
+    expect(lookupEq).toHaveBeenCalledWith('telefone', '5551234567') // the real normaliser
     expect(insert).not.toHaveBeenCalled()
-    expect(update).toHaveBeenCalledWith({ mensagem: 'first\nhi' })
+    expect(update).toHaveBeenCalledTimes(1)
+    const patch = update.mock.calls[0][0]
+    expect(patch.mensagem).toMatch(new RegExp(`^first\\n${STAMP}\\] hi$`))
+    // a handled card goes back among the new ones; a new card and a client's card keep their status
+    expect(patch.status).toBe(newStatus)
     expect(updateEq).toHaveBeenCalledWith('id', 'lead-0')
-    expect(notifyAdmins).not.toHaveBeenCalled()
+    expect(notifyAdmins).toHaveBeenCalledTimes(1)
+    expect(notifyAdmins).toHaveBeenCalledWith('newLead', { name: 'Ana Silva', phone: '5551234567', source })
     expect(fireServerConversion).not.toHaveBeenCalled()
   })
 
+  it('a repeat submit with no message still marks the card and tells the owner', async () => {
+    priorLead.mockResolvedValue({ data: card('novo'), error: null })
+    await POST(req({ mensagem: '' }))
+    expect(update.mock.calls[0][0].mensagem).toMatch(new RegExp(`^first\\n${STAMP}\\] \\(no message\\)$`))
+    expect(notifyAdmins).toHaveBeenCalledTimes(1)
+  })
+
+  it('a repeat submit keeps a different name and city on the card', async () => {
+    priorLead.mockResolvedValue({ data: { ...card('novo'), mensagem: null }, error: null })
+    await POST(req({ nome: 'Ana S. Souza', cidade: 'Fort Mill' }))
+    expect(update.mock.calls[0][0].mensagem).toMatch(new RegExp(`^${STAMP} · Ana S\\. Souza, Fort Mill\\] hi$`))
+  })
+
+  // Nothing typed is dropped: when the card cannot be updated the submit becomes a card of its own.
+  it.each([
+    ['fails', { data: null, error: { message: 'db hiccup' } }],
+    ['hits no row', { data: [], error: null }],
+  ])('saves a new lead when the update of the old card %s', async (_name, answer) => {
+    priorLead.mockResolvedValue({ data: card('novo'), error: null })
+    updateSelect.mockResolvedValue(answer)
+    const res = await POST(req())
+    expect(res.status).toBe(200)
+    expect(insert).toHaveBeenCalledWith(expect.objectContaining({ telefone: '5551234567', mensagem: 'hi', status: 'novo' }))
+    expect(notifyAdmins).toHaveBeenCalledTimes(1)
+    expect(notifyAdmins).toHaveBeenCalledWith('newLead', expect.objectContaining({ source: 'contact_form' }))
+  })
+
   it('still saves a new lead when the duplicate lookup fails', async () => {
-    openLead.mockResolvedValue({ data: null, error: { message: 'db hiccup' } })
+    priorLead.mockResolvedValue({ data: null, error: { message: 'db hiccup' } })
     const res = await POST(req())
     expect(res.status).toBe(200)
     expect(insert).toHaveBeenCalled()
