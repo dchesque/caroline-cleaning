@@ -606,7 +606,7 @@ async function saveLead(context: LeadContext, sessionId: string, browserContext?
     // Oldest row wins when several share the phone; a failed lookup must not look like "no such lead".
     const { data: existing, error: lookupError } = await supabase
       .from('clientes')
-      .select('id, status')
+      .select('id, status, endereco_completo')
       .eq('telefone', phone)
       .is('deleted_at', null) // an archived customer is not "on file": they come back as a new lead
       .order('created_at', { ascending: true })
@@ -671,6 +671,19 @@ async function saveLead(context: LeadContext, sessionId: string, browserContext?
         return { id: existingId, isNew: announced, conversion }
       }
       // Someone the team already knows came back (lead, client or former client).
+      // A lead on file with no address (it had left only the phone) gets what it gives now, or the
+      // card it reopens shows nothing new. A row with an address, a client and a former client stay as they are.
+      const onFileAddress = (existing as { endereco_completo?: string | null }).endereco_completo
+      if (['lead', ...HANDLED_LEAD_STATUSES].includes(existingStatus ?? '') && !onFileAddress?.trim()) {
+        const { error: fillError } = await supabase
+          .from('clientes')
+          .update({ nome: context.name, zip_code: context.zip, endereco_completo: context.address.trim() })
+          .eq('id', existingId)
+        if (fillError) {
+          logger.error('[lead-chat] returning lead not completed', { error: fillError.message })
+          return null
+        }
+      }
       if (!announced) {
         countLeadWrite(browserContext?.clientIp)
         await announceReturning(supabase, { id: existingId, status: existingStatus }, context.name, phone)

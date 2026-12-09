@@ -320,6 +320,25 @@ describe('single-turn flows', () => {
     expect(mockState.inserts[0].row).toMatchObject({ telefone: '7045550106', status: 'lead_incomplete' })
   })
 
+  // Yesterday: phone only, the team called and marked it "contatado". Today the same person finishes the chat.
+  it('a phone-only lead already handled that comes back ends with its address and ZIP on the same row', async () => {
+    const row = { id: 'old-7', status: 'contatado', telefone: '7045551234', origem: 'lead_chat', nome: 'Chat visitor', zip_code: null, endereco_completo: null }
+    mockState.existing = row
+    mockState.llm = [text('Got it! What is your ZIP code?')]
+    const first = await run('(704) 555-1234', { ...defaultLeadContext(), name: 'Maria' })
+    expect(first.context.leadId).toBe('old-7')
+    expect(row.status).toBe('lead')
+    expect(notifyAdmins).toHaveBeenCalledWith('newLead', expect.objectContaining({ source: 'Chat (returning lead)' }))
+
+    mockState.llm = [saveCall({ name: 'Maria', phone: '7045551234', zip: '28202', address: '123 Main St' })]
+    const last = await run('yes', { ...first.context, zip: '28202', zipConfirmed: true })
+    expect(last.message).toMatch(/Welcome back, Maria/)
+    expect(last.context).toMatchObject({ leadSaved: true, leadId: 'old-7' })
+    expect(row).toMatchObject({ status: 'lead', nome: 'Maria', zip_code: '28202', endereco_completo: '123 Main St' })
+    expect(mockState.inserts).toHaveLength(0)
+    expect(notifyAdmins).toHaveBeenCalledTimes(1)
+  })
+
   // The id comes from the browser: the ZIP lands only on the incomplete chat lead that holds this phone.
   it.each([
     ['a client', { id: 'client-9', status: 'ativo', telefone: '7045551234', origem: 'manual' }],

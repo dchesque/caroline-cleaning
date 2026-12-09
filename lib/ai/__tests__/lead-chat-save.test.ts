@@ -9,7 +9,8 @@ type MockChoice = {
 }
 
 const mockDb = {
-  existing: null as { id: string; status: string | null } | null,
+  // the row the phone lookup selects: id, status, endereco_completo
+  existing: null as { id: string; status: string | null; endereco_completo?: string | null } | null,
   lookupError: null as { message: string } | null,
   zipError: null as { message: string } | null,
   // what check_zip_code_coverage answers when the first query failed; null: it fails too
@@ -163,7 +164,7 @@ describe('saveLead', () => {
   it.each(['lead', 'cancelado', 'inativo', 'pausado'])(
     'notifies admins when an existing lead or former client comes back (%s)',
     async (status) => {
-      mockDb.existing = { id: 'old-1', status }
+      mockDb.existing = { id: 'old-1', status, endereco_completo: '9 Elm St' }
       const result = await saveLeadForTest(complete(), 's1')
       expect(result).toMatchObject({ id: 'old-1', isNew: false })
       expect(notifyAdmins).toHaveBeenCalledTimes(1)
@@ -180,7 +181,7 @@ describe('saveLead', () => {
   it.each(['contatado', 'retorno_futuro', 'descartado'])(
     'puts a handled lead that comes back among the new leads again (%s)',
     async (status) => {
-      mockDb.existing = { id: 'old-1', status }
+      mockDb.existing = { id: 'old-1', status, endereco_completo: '9 Elm St' }
       const result = await saveLeadForTest(complete(), 's1')
       expect(result).toMatchObject({ id: 'old-1', isNew: false })
       expect(mockDb.updates).toEqual([{ status: 'lead' }])
@@ -199,6 +200,41 @@ describe('saveLead', () => {
     expect(notifyAdmins).toHaveBeenCalledWith('newLead', expect.objectContaining({ source: 'Chat (active client)' }))
     expect(mockDb.inserts).toHaveLength(0)
     expect(mockDb.updates).toHaveLength(0)
+  })
+
+  // A lead that had left only the phone and was already handled: what it gives now goes on its row.
+  const given = { nome: 'John Smith', zip_code: '28202', endereco_completo: '123 Main St' }
+
+  it.each(['lead', 'contatado', 'retorno_futuro', 'descartado'])(
+    'completes a returning lead that has no address on file (%s)',
+    async (status) => {
+      mockDb.existing = { id: 'old-1', status, endereco_completo: null }
+      const result = await saveLeadForTest(complete(), 's1')
+      expect(result).toMatchObject({ id: 'old-1', isNew: false })
+      expect(mockDb.updates).toEqual(status === 'lead' ? [given] : [given, { status: 'lead' }])
+      expect(mockDb.inserts).toHaveLength(0)
+      expect(notifyAdmins).toHaveBeenCalledTimes(1)
+    },
+  )
+
+  it('completes it too when the phone turn of this conversation already reopened and announced it', async () => {
+    mockDb.existing = { id: 'old-1', status: 'lead', endereco_completo: '' }
+    const result = await saveLeadForTest(complete({ leadId: 'old-1' }), 's1')
+    expect(result).toMatchObject({ id: 'old-1', isNew: false })
+    expect(mockDb.updates).toEqual([given])
+    expect(notifyAdmins).not.toHaveBeenCalled()
+  })
+
+  it.each(['ativo', 'inativo', 'cancelado', 'pausado'])('leaves the row of a client alone even without an address (%s)', async (status) => {
+    mockDb.existing = { id: 'old-2', status, endereco_completo: null }
+    expect(await saveLeadForTest(complete(), 's1')).toMatchObject({ id: 'old-2', isNew: false })
+    expect(mockDb.updates).toHaveLength(0)
+  })
+
+  it('reports a returning lead whose data could not be written as not saved', async () => {
+    mockDb.existing = { id: 'old-1', status: 'lead', endereco_completo: null }
+    mockDb.updateError = { message: 'update failed' }
+    expect(await saveLeadForTest(complete({ leadId: 'old-1' }), 's1')).toBeNull()
   })
 
   it('reports a failed lead_incomplete upgrade as not saved', async () => {
