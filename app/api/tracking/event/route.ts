@@ -1,28 +1,15 @@
 // app/api/tracking/event/route.ts
 
 import { NextRequest, NextResponse } from 'next/server';
-import { timingSafeEqual } from 'crypto';
 import { logger } from '@/lib/logger';
 import { checkRateLimit, getClientIp, RATE_LIMITS } from '@/lib/rate-limit';
 import { recordTrackingEvent } from '@/lib/tracking/meta-capi';
 import type { UserData, CustomData } from '@/lib/tracking/types';
-import { TrackingEventSchema, parseJson } from '@/lib/validation/schemas';
+import { TrackingEventSchema, hasBearer, parseJson } from '@/lib/validation/schemas';
 
 export async function POST(request: NextRequest) {
     // Server-to-server bypass of rate limit via internal bearer token
-    const authHeader = request.headers.get('authorization') || '';
-    const internalSecret = process.env.CRON_SECRET;
-    let isInternal = false;
-
-    if (internalSecret && authHeader.length > 0) {
-        const expectedAuth = `Bearer ${internalSecret}`;
-        if (
-            authHeader.length === expectedAuth.length &&
-            timingSafeEqual(Buffer.from(authHeader), Buffer.from(expectedAuth))
-        ) {
-            isInternal = true;
-        }
-    }
+    const isInternal = hasBearer(request, process.env.CRON_SECRET);
 
     // Public tracking endpoint: rate-limit by IP to prevent abuse while
     // allowing anonymous landing visitors to fire events (primary use case).
