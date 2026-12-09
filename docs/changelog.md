@@ -1,3 +1,71 @@
+# Changelog - v3.5.31 (2026-12-09)
+
+## [3.5.31] - 2026-12-09
+Two review-and-fix rounds over the whole app. Nothing is deployed and no migration is applied yet; the order is in `docs/DEPLOYMENT.md`.
+
+### Fixed
+- **Carol (chat):** she books only on days the settings keep open.
+- **Carol:** she no longer offers to cancel or move a visit of today that has already started.
+- **Carol:** a moved visit keeps its add-ons, discount and contact channel.
+- **Carol:** the summary names the add-ons, and the customer can change or remove them before saying yes.
+- **Carol:** "I want to change something" goes to the step the customer names, or asks which one.
+- **Carol:** a call-back request keeps the customer's own words and no invented hour.
+- **Carol:** new pet information is added to what is on file, not written over it.
+- **Carol:** an answer that names a city the business does not serve, or a made-up "yes", is not sent.
+- **Carol:** the customer never sees a technical error in either chat.
+- **Lead chat:** the phone is saved as a lead as soon as it arrives, and a corrected phone moves the same lead.
+- **Lead chat:** a failed ZIP check asks to try again instead of saying "we don't serve you".
+- **Leads:** a lead that was handled and writes again shows as new; a repeat contact-form entry stays one card and the owners are told.
+- **Agenda:** "today" and the "now" line follow New York time; the Agenda loads only the period on screen.
+- **Agenda:** saving a visit on top of another one asks first; a clicked slot opens at that hour.
+- **Clients:** pausing or cancelling a client turns the plan off and says how many visits are left; a duplicate phone warns once.
+- **Clients:** every visit in the client's history shows, not only ten; lists read every row and say when a read fails.
+- **Plans (recurrences):** each generated visit costs what the admin saw and lists its add-ons; a plan lasts its service plus its add-ons.
+- **Contracts:** the page and the list show the value after the discount; a draft contract books nothing until the customer signs.
+- **Contracts:** signature and creation times are on the New York clock; the signature SMS goes out only after the contract is saved.
+- **Finance:** screens read every row of the period, not the first 1,000, and one rule gives the totals on every screen.
+- **Finance:** CSV files are safe to open in a spreadsheet; renaming a category renames it on old transactions.
+- **Dashboard:** the call-back list shows name, phone and the day asked, and can be marked done; no "5.0" rating without feedback.
+- **Dashboard:** today's visits leave out cancelled ones; the pending-payments alert counts every pending revenue.
+- **Reminders:** a visit moved after its reminder is reminded again for the new day or hour; one reminder per visit and moment.
+- **Settings:** a ZIP typed in the area form without pressing Enter is saved or refused with the reason.
+- **Public site:** one rule decides the phone shown and linked; the site text follows the chat mode; /privacy and /terms follow it too.
+- **Chat logs:** "Today" deletes today only; a client id with no client row no longer loses the conversation.
+
+### Changed
+- **Owner alerts** go by WhatsApp (Evolution API) for a new lead, booking, move, cancel, call back and received payment.
+- **The 1-hour visit reminder to the owners** now goes by WhatsApp to the main number and to admins who have "Novo Agendamento" on, not by SMS to one number. `EVOLUTION_*` must be set in production; `OWNER_PHONE_NUMBER` is no longer used.
+- Signing a contract sets the client to Active.
+- The Docker build stops when the Supabase build args are missing, and `/api/health` then reports unhealthy.
+- The deploy workflow fails when the Easypanel call or the readiness check fails. Image build and deploy run by hand only.
+- Admin texts moved into `lib/admin-i18n/translations.ts`; code nobody read was deleted.
+- Docs: new deploy runbook, one index, API list completed, Carol doc rewritten. The root `changelog.md` and `roadmap.md` (copies) were removed.
+
+### Security
+- Password rule is the same everywhere: 12 characters, no 4 repeated.
+- The lead chat sends at most 3 lead alerts an hour per IP and saves at most 20 leads an hour per IP; an unknown IP shares one limit.
+- `next/image` only resizes this project's Supabase storage.
+- Only an admin can refresh the landing page cache.
+- A bad bearer header gets 401, not 500; the n8n routes find clients by the 10-digit phone.
+- A contract signature records the IP; a hand-edited contract never keeps another customer's data.
+- A WhatsApp alert that did not reach everyone is recorded for the dashboard.
+
+### Database
+Migrations 33 to 46 are written, **not applied** (there is no 45). Apply them in the order of `docs/DEPLOYMENT.md`.
+- **33** adds the lead columns (re-runnable).
+- **34** locks the admin role: signup can no longer set it.
+- **35** makes every view run with the caller's rights and leaves only admin policies, plus the public reads that must stay.
+- **36** makes storage writes admin-only.
+- **37** stores every phone as 10 digits; it stops on two clients with the same phone.
+- **38** lets the status and origin lists accept the values the app writes.
+- **39** keeps one slots function.
+- **40** allows one visit per plan, day and time.
+- **41** fixes contract numbers.
+- **42** keeps a paused, cancelled or lead status from being overwritten by a visit; "total spent" counts income only; "today" is New York time.
+- **43** deletes an unused duplicate travel-buffer setting.
+- **44** keeps archived clients out of "clients at risk".
+- **46** allows one reminder per visit and moment.
+
 # Changelog - v3.5.30 (2026-04-21)
 
 ## [3.5.30] - 2026-04-21
