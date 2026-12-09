@@ -116,23 +116,27 @@ class ChatLoggerService {
     try {
       const supabase = this.getClient()
 
-      const { error } = await supabase
-        .from('chat_logs')
-        .insert({
-          session_id: params.sessionId,
-          cliente_id: params.clienteId || null,
-          direction: params.direction,
-          message_content: params.messageContent,
-          state_before: params.stateBefore || null,
-          state_after: params.stateAfter || null,
-          llm_calls: params.llmCalls,
-          tool_calls: params.toolCalls,
-          handlers_executed: params.handlersExecuted,
-          extracted_data: params.extractedData,
-          context_snapshot: params.contextSnapshot,
-          errors: params.errors,
-          response_time_ms: params.responseTimeMs,
-        })
+      const row = {
+        session_id: params.sessionId,
+        cliente_id: params.clienteId || null,
+        direction: params.direction,
+        message_content: params.messageContent,
+        state_before: params.stateBefore || null,
+        state_after: params.stateAfter || null,
+        llm_calls: params.llmCalls,
+        tool_calls: params.toolCalls,
+        handlers_executed: params.handlersExecuted,
+        extracted_data: params.extractedData,
+        context_snapshot: params.contextSnapshot,
+        errors: params.errors,
+        response_time_ms: params.responseTimeMs,
+      }
+
+      let { error } = await supabase.from('chat_logs').insert(row)
+      // 23503: cliente_id (the table's only foreign key) is in no row of clientes. Keep the conversation, without the link.
+      if (error?.code === '23503' && row.cliente_id) {
+        ({ error } = await supabase.from('chat_logs').insert({ ...row, cliente_id: null }))
+      }
 
       if (error) {
         logger.error('ChatLogger.logInteraction error', { error, sessionId: params.sessionId })
