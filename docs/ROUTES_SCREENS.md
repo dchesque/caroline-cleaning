@@ -9,7 +9,7 @@
 1. [Public Routes](#public-routes)
 2. [Protected Routes (Admin)](#protected-routes-admin)
 3. [Auth Routes](#auth-routes)
-4. [API Routes](#api-routes)
+4. [API Routes](#api-routes) (pointer to API.md)
 5. [Navigation Structure](#navigation-structure)
 
 ---
@@ -38,18 +38,8 @@ Routes accessible to anyone without authentication.
 - Hero image/banner
 - Service pricing grid
 
-### Chat (Fullscreen)
-**Route**: `/chat`  
-**File**: `app/(public)/chat/page.tsx`
-
-**Features**:
-- Mobile-first chat interface
-- Carol AI conversations
-- Session persistence
-- Booking flow integration
-- Message history
-
-**Use Case**: User accesses directly or via widget "Open Chat" button
+### Chat
+**Route**: `/chat` (`app/(public)/chat/page.tsx`) redirects to `/`. The chat is the widget of the public layout (`app/(public)/layout.tsx`); `CHAT_MODE` and the admin switch decide which one shows. The address is kept for old links.
 
 ### Privacy Policy
 **Route**: `/privacy`  
@@ -308,27 +298,8 @@ Routes accessible to anyone without authentication.
 - Peak booking times
 - Customer acquisition trends
 
-### Messages (Chat Logs)
-**Route**: `/admin/mensagens`  
-**File**: `app/(admin)/admin/mensagens/page.tsx`
-
-**Features**:
-- Chat session list
-- Filter by date, customer, status
-- Search conversations
-- Export transcripts
-- Sentiment analysis
-
-#### Message Thread
-**Route**: `/admin/mensagens/[sessionId]`  
-**File**: `app/(admin)/admin/mensagens/[sessionId]/page.tsx`
-
-**Features**:
-- Full conversation history
-- Customer details sidebar
-- Carol AI response quality indicator
-- Manual intervention history
-- Note taking
+### Messages
+`/admin/mensagens` and `/admin/mensagens/[sessionId]` redirect to `/admin/chat-logs` (`next.config.ts`).
 
 ### Chat Logs (Audit)
 **Route**: `/admin/chat-logs`  
@@ -386,6 +357,11 @@ Routes accessible to anyone without authentication.
 - Lead scoring
 - Conversion tracking
 - Follow-up reminders
+
+### Before / After and Tracking
+- `/admin/before-after`: photo pairs shown on the landing page.
+- `/admin/tracking/events`: tracking events sent to the ad platforms, with status.
+- `/admin/tracking/test-guide`: steps to test the Meta CAPI integration.
 
 ### Account
 **Route**: `/admin/conta`  
@@ -485,116 +461,7 @@ Routes accessible to anyone without authentication.
 
 ## API Routes
 
-### Chat & Carol
-
-**POST** `/api/chat`
-- **Input**: `{ message: string, sessionId: string }`
-- **Purpose**: Process customer chat message
-- **Response**: Carol AI response + session update
-
-**POST** `/api/carol/query`
-- **Input**: Carol AI query (internal)
-- **Purpose**: Direct LLM query (used by Carol system)
-- **Response**: LLM response
-
-**POST** `/api/carol/actions`
-- **Input**: Carol AI action (booking, notification)
-- **Purpose**: Execute Carol-triggered actions
-- **Response**: Action result
-
-**GET/POST** `/api/chat/status`
-- **Purpose**: Check chat session status
-- **Response**: Session status, unread count
-
-### Configuration
-
-**GET** `/api/config/public`
-- **Purpose**: Public app configuration (services, pricing, hours)
-- **Response**: Config JSON
-
-**GET** `/api/pricing`
-- **Purpose**: Current pricing structure
-- **Response**: Pricing tiers
-
-**GET** `/api/slots`
-- **Purpose**: Available appointment slots
-- **Query**: `?service=cleaning&date=2026-04-15`
-- **Response**: Available time slots
-
-### Webhooks
-
-**POST** `/api/webhook/n8n`
-- **Input**: Webhook payload from n8n
-- **Purpose**: Process incoming automation events
-- **Events**: lead_created, appointment_completed, payment_received, etc.
-- **Response**: `{ success: true }`
-
-### Notifications
-
-**POST** `/api/notifications/send`
-- **Input**: `{ phone: string, message: string }`
-- **Purpose**: Send SMS/WhatsApp via Twilio
-- **Response**: Message SID
-
-**POST** `/api/cron/reminders`
-- **Purpose**: Send appointment reminders
-- **Trigger**: Scheduled (CRON)
-- **Response**: Number sent
-
-**POST** `/api/cron/recurrences`
-- **Purpose**: Create recurring appointments
-- **Trigger**: Scheduled (CRON)
-- **Response**: Appointments created
-
-### Tracking
-
-**POST** `/api/tracking/event`
-- **Input**: Analytics event
-- **Purpose**: Track user behavior (GA, Facebook Pixel)
-- **Response**: `{ tracked: true }`
-
-**POST** `/api/contact`
-- **Input**: Contact form submission
-- **Purpose**: Process lead form
-- **Response**: Lead created confirmation
-
-### Admin Endpoints
-
-**GET/POST** `/api/admin/chat-logs`
-- **Purpose**: Fetch/manage chat logs
-- **Response**: Chat logs array
-
-**GET** `/api/admin/chat-logs/[sessionId]`
-- **Purpose**: Get specific chat session details
-- **Response**: Session details
-
-**GET** `/api/admin/chat-logs/[sessionId]/export`
-- **Purpose**: Export chat transcript
-- **Response**: CSV/PDF file
-
-### Utility
-
-**GET** `/api/health`
-- **Purpose**: Health check (Supabase connection)
-- **Response**: `{ status: "healthy" }`
-
-**GET** `/api/ready`
-- **Purpose**: Readiness check (startup)
-- **Response**: `{ ready: true }`
-
-**GET** `/api/profile`
-- **Purpose**: Get current user profile
-- **Response**: User profile object
-
-**PUT** `/api/profile`
-- **Purpose**: Update user profile
-- **Input**: Profile data
-- **Response**: Updated profile
-
-**POST** `/api/profile/password`
-- **Purpose**: Change password
-- **Input**: Old password, new password
-- **Response**: `{ success: true }`
+See [API.md](API.md).
 
 ---
 
@@ -604,48 +471,34 @@ Routes accessible to anyone without authentication.
 ```
 / (Home)
 ├── Chat Widget (overlay)
-├── /chat (fullscreen chat)
 ├── /privacy
 ├── /terms
 └── /login (admin login)
 ```
 
-### Admin Sidebar Navigation
+### Admin Sidebar Navigation (`components/admin/sidebar.tsx`)
 ```
 /admin (Dashboard)
-├── Agenda (Scheduling)
-├── Clientes (CRM)
-├── Contratos (Contracts)
-├── Financeiro (Financial)
-│   ├── Receitas (Income)
-│   ├── Despesas (Expenses)
-│   ├── Categorias (Categories)
-│   └── Relatórios (Reports)
-├── Analytics
-│   ├── Visão Geral (Overview)
-│   ├── Clientes (Customer)
-│   ├── Conversão (Funnel)
-│   ├── Receita (Revenue)
-│   ├── Carol (Chat)
-│   ├── Satisfação (Satisfaction)
-│   └── Tendências (Trends)
-├── Mensagens (Messages)
-├── Chat Logs (Audit)
-├── Leads (Pipeline)
-├── Serviços (Services)
-├── Equipe (Team)
-├── Configurações (Settings)
-│   ├── Empresa (Company)
-│   ├── Equipe (Team)
-│   ├── Serviços (Services)
-│   ├── Pricing
-│   ├── Áreas (Areas)
-│   ├── Add-ons
-│   ├── Página Inicial (Landing)
-│   ├── Rastreamento (Tracking)
-│   └── Sistema (System)
-└── Conta (Account)
+├── Agenda
+├── Clientes
+├── Leads
+├── Serviços
+├── Before / After
+├── Contratos
+├── Financeiro (Receitas, Despesas, Categorias, Relatórios: pages under /admin/financeiro)
+├── Chat Logs
+├── Eventos de tracking (/admin/tracking/events)
+├── Equipe
+├── Analytics (Overview, Clientes, Conversão, Receita, Carol, Satisfação, Tendências)
+└── Configurações
+    ├── Empresa
+    ├── Página Inicial
+    ├── Áreas
+    ├── Pricing
+    ├── Sistema
+    └── Rastreamento (/admin/configuracoes/trackeamento)
 ```
+`/admin/conta` (Account) opens from the user menu, not the sidebar.
 
 ---
 
