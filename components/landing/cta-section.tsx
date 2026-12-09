@@ -4,12 +4,12 @@ import { Button } from '@/components/ui/button'
 import { MessageCircle } from 'lucide-react'
 
 import { useBusinessSettings } from '@/lib/context/business-settings-context'
-import { contactHref } from '@/lib/formatters'
+import { resolvePublicPhone } from '@/lib/business-config'
 import { useTracking } from '@/components/tracking/tracking-provider'
 
 export function CTASection() {
     const settings = useBusinessSettings()
-    const smsHref = contactHref('sms', settings.business_phone)
+    const { sms: smsHref, display: phoneDisplay } = resolvePublicPhone(settings)
     const { trackEvent } = useTracking()
 
     const openChat = () => {
@@ -41,20 +41,22 @@ export function CTASection() {
                     </Button>
                 </div>
 
-                <p className="text-sm text-brandy-rose-200 mt-4">
-                    Prefer texting?{' '}
-                    {smsHref ? (
-                        <a
-                            href={smsHref}
-                            className="text-white hover:underline font-medium"
-                            onClick={() => trackEvent('ClickToCall', { content_name: 'CTA SMS' })}
-                        >
-                            Text us at {settings.business_phone_display}
-                        </a>
-                    ) : (
-                        <span className="font-medium text-white">Text us at {settings.business_phone_display}</span>
-                    )}
-                </p>
+                {phoneDisplay && (
+                    <p className="text-sm text-brandy-rose-200 mt-4">
+                        Prefer texting?{' '}
+                        {smsHref ? (
+                            <a
+                                href={smsHref}
+                                className="text-white hover:underline font-medium"
+                                onClick={() => trackEvent('ClickToCall', { content_name: 'CTA SMS' })}
+                            >
+                                Text us at {phoneDisplay}
+                            </a>
+                        ) : (
+                            <span className="font-medium text-white">Text us at {phoneDisplay}</span>
+                        )}
+                    </p>
+                )}
             </div>
         </section>
     )

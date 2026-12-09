@@ -9,7 +9,6 @@ import { TrackingProvider } from '@/components/tracking/tracking-provider'
 
 import { DEFAULT_SETTINGS } from '@/lib/business-config'
 import { resolveChatMode } from '@/lib/env'
-import { formatPhoneUS } from '@/lib/formatters'
 import { getBusinessSettingsServer } from '@/lib/business-config-server'
 import { BusinessSettingsProvider } from '@/lib/context/business-settings-context'
 import { getSiteUrl } from '@/lib/site-url'
@@ -41,13 +40,9 @@ export default async function PublicLayout({
     children: React.ReactNode
 }) {
     const stored = await getBusinessSettingsServer()
-    // Blanked fields fall back here, once, for the whole site: the assistant name, and the shown
-    // phone (derived from the one the links use, so the text and the link never disagree).
-    const settings = {
-        ...stored,
-        ai_name: stored.ai_name || DEFAULT_SETTINGS.ai_name,
-        business_phone_display: stored.business_phone_display || formatPhoneUS(stored.business_phone),
-    }
+    // A blanked assistant name falls back here, once, for the whole site. The phone is not changed here:
+    // every public place reads it through resolvePublicPhone, so text and links come from one number.
+    const settings = { ...stored, ai_name: stored.ai_name || DEFAULT_SETTINGS.ai_name }
 
     // Resolve chat mode server-side from env (no NEXT_PUBLIC_ prefix so it's
     // not baked into the client bundle — changing the env var + restarting the

@@ -1,4 +1,5 @@
 import { createClient } from '@/lib/supabase/client'
+import { contactHref, formatPhoneUS, normalizePhone } from '@/lib/formatters'
 
 export interface BusinessSettings {
     // Empresa
@@ -172,10 +173,26 @@ export interface BusinessSettings {
     [key: string]: unknown;
 }
 
+/**
+ * The ONE phone of the public site: the text shown and every link (tel, sms, WhatsApp) come from the same number.
+ * `business_phone` wins because the links always used it; `business_phone_display` only stands in when it is not a valid US number.
+ * No usable number: `display` is '' and every link is null, so callers hide the phone.
+ */
+export function resolvePublicPhone(s: Pick<BusinessSettings, 'business_phone' | 'business_phone_display'>) {
+    const source = [s.business_phone, s.business_phone_display].find((v) => normalizePhone(String(v ?? '')) !== null) ?? ''
+    const digits = normalizePhone(String(source))
+    return {
+        display: digits ? formatPhoneUS(digits) : '',
+        tel: contactHref('tel', source),
+        sms: contactHref('sms', source),
+        wa: digits ? `https://wa.me/1${digits}` : null,
+    }
+}
+
 export const DEFAULT_SETTINGS: BusinessSettings = {
     business_name: 'Chesque Premium Cleaning',
     business_phone: '(803) 792-1351',
-    business_phone_display: '(803) 792-1351',
+    business_phone_display: '', // only a fallback for an unusable business_phone, see resolvePublicPhone
     business_email: 'hello@chesquecleaning.com',
     business_address: '',
     business_website: 'www.chesquecleaning.com',

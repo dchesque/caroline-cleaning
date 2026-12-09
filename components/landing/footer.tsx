@@ -2,7 +2,8 @@ import Link from 'next/link'
 import { Facebook, Instagram, Twitter, MapPin, Mail } from 'lucide-react'
 import { getBusinessSettingsServer, getPublicServiceAreas } from '@/lib/business-config-server'
 import { FooterContactLinks } from '@/components/landing/footer-contact-links'
-import { formatPhoneUS, serviceAreaText } from '@/lib/formatters'
+import { resolvePublicPhone } from '@/lib/business-config'
+import { serviceAreaText } from '@/lib/formatters'
 
 async function getFooterData() {
     const [config, areas] = await Promise.all([getBusinessSettingsServer(), getPublicServiceAreas()])
@@ -74,10 +75,7 @@ export async function Footer() {
                     <div id="footer-contact" className="col-span-1">
                         <h3 className="text-white font-semibold mb-6">Contact</h3>
                         <ul className="space-y-4 text-sm">
-                            <FooterContactLinks
-                                phone={config.business_phone}
-                                phoneDisplay={config.business_phone_display || formatPhoneUS(config.business_phone)}
-                            />
+                            <FooterContactLinks phone={resolvePublicPhone(config)} />
                             <li className="flex gap-3">
                                 <Mail className="w-5 h-5 text-brandy-rose-500 shrink-0" />
                                 <span>{config.business_email || 'hello@chesquecleaning.com'}</span>

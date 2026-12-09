@@ -3,7 +3,8 @@
 import { Button } from '@/components/ui/button'
 import { MessageCircle, Star, Shield, ExternalLink } from 'lucide-react'
 import { useBusinessSettings } from '@/lib/context/business-settings-context'
-import { contactHref, serviceAreaText } from '@/lib/formatters'
+import { serviceAreaText } from '@/lib/formatters'
+import { resolvePublicPhone } from '@/lib/business-config'
 import { useChatAvailability } from '@/components/landing/chat-availability'
 import { useTracking } from '@/components/tracking/tracking-provider'
 
@@ -12,7 +13,7 @@ export function Hero({ areas }: { areas: { cidade: string; estado: string | null
     const canBook = useChatAvailability() === 'full'
     const cities = serviceAreaText(areas)
     const citiesShort = serviceAreaText(areas, false)
-    const smsHref = contactHref('sms', settings.business_phone)
+    const smsHref = resolvePublicPhone(settings).sms
     const { trackEvent } = useTracking()
 
     const openChat = () => {
