@@ -1,4 +1,3 @@
-import { createClient } from '@/lib/supabase/client'
 import { contactHref, formatPhoneUS, normalizePhone } from '@/lib/formatters'
 
 export interface BusinessSettings {
@@ -626,6 +625,8 @@ export function mapDbToSettings(rows: { chave: string; valor: unknown }[]): Busi
 
 /** Throws when the read fails, so callers never mistake a failure for "no settings". */
 export async function getBusinessSettingsByGrupo(grupo: string): Promise<Partial<BusinessSettings>> {
+    // Loaded on use: a static import put the Supabase client (~50 kB gz) in every public page.
+    const { createClient } = await import('@/lib/supabase/client');
     const supabase = createClient();
     const { data, error } = await supabase
         .from('configuracoes')
@@ -645,6 +646,8 @@ export async function getBusinessSettingsByGrupo(grupo: string): Promise<Partial
 }
 
 export async function saveBusinessSettings(settings: Partial<BusinessSettings>, grupoInput?: string) {
+    // Loaded on use: a static import put the Supabase client (~50 kB gz) in every public page.
+    const { createClient } = await import('@/lib/supabase/client');
     const supabase = createClient();
 
     // Use a Map to ensure unique keys (last value wins)
