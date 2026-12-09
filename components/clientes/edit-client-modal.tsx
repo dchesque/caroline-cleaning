@@ -29,6 +29,7 @@ import { formatCurrencyInput } from '@/lib/formatters'
 import { HORARIOS } from '@/components/agenda/appointment-form/constants'
 import { isServiceTypeRefused, readInactiveRecurrences, recurrenceActivation, recurrenceChange, recurrenceFormFromRow, recurrenceInputError, toggleAddonCode, type RecurrenceForm, type RecurrenceWrite } from '@/lib/recurrence-form'
 import { runRecurrencesNow } from '@/lib/actions/recurrences'
+import { confirmPlanForStoppedClient } from '@/lib/archive-client'
 import { todayNY } from '@/lib/utils'
 import { editedClientColumns } from './client-columns'
 
@@ -336,6 +337,10 @@ export function EditClientModal({ open, onOpenChange, clientId, onSuccess }: Edi
                 if (read.error) throw read.error
                 activation = recurrenceActivation(read.inactive, read.liveAhead, change)
             }
+
+            // The plan would be ON for a customer the generator skips (paused or cancelled): "saved" would be a plan with
+            // no visits. The same question as the Agenda form, before anything is written.
+            if (change && formData.frequencia !== 'one_time' && !(await confirmPlanForStoppedClient(supabase, clientId, t))) return
 
             // Empty fields go as NULL; the service columns only when the service section was used (editedClientColumns).
             const clientData = editedClientColumns(formData, telefone, !untouched)

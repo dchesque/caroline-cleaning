@@ -8,7 +8,7 @@ import { clientSearchFilter } from '@/components/clientes/search-filter'
 import { ServicoTipo, Addon, AddonSelecionado, AppointmentFormData, ClientOption } from '../types'
 import { useAdminI18n } from '@/lib/admin-i18n/context'
 import { runRecurrencesNow } from '@/lib/actions/recurrences'
-import { NO_NEW_VISITS_STATUS } from '@/lib/services/recurrences'
+import { confirmPlanForStoppedClient } from '@/lib/archive-client'
 import { isServiceTypeRefused, readInactiveRecurrences, recurrenceActivation, type InactiveRecurrence } from '@/lib/recurrence-form'
 
 interface UseAppointmentFormProps {
@@ -323,17 +323,8 @@ export function useAppointmentForm({
                 }
                 // The generator creates no visit for a customer marked paused or cancelled: the series would be saved,
                 // the screen would say "created" and no second visit would ever appear. Asked before anything is
-                // written, so it cannot be missed. A one-time visit is never asked.
-                const { data: customer, error: customerError } = await supabase
-                    .from('clientes')
-                    .select('status')
-                    .eq('id', selectedClient.id)
-                    .single()
-                if (customerError) throw customerError
-                if (NO_NEW_VISITS_STATUS.includes(customer?.status ?? '')) {
-                    const status = t('clients').status[customer.status === 'pausado' ? 'paused' : 'cancelled']
-                    if (!confirm(agendaT.recurrenceCustomerStopped(status))) return
-                }
+                // written, so it cannot be missed (the same question as the edit-client form). A one-time visit is never asked.
+                if (!(await confirmPlanForStoppedClient(supabase, selectedClient.id, t))) return
                 const read = await readInactiveRecurrences(supabase, selectedClient.id)
                 if (read.error) throw read.error
                 inactiveRows = read.inactive
