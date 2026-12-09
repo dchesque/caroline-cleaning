@@ -13,7 +13,6 @@ import { useBusinessSettings } from '@/lib/context/business-settings-context'
 interface UseCarolChatReturn {
     messages: ChatMessage[]
     isLoading: boolean
-    isProcessing: boolean
     sessionId: string
     sendMessage: (content: string) => Promise<void>
     clearMessages: () => void
@@ -182,7 +181,6 @@ export function useCarolChat(): UseCarolChatReturn {
     return {
         messages,
         isLoading,
-        isProcessing: false, // nobody reads it; ChatHookReturn (types/carol.ts) still asks for the field
         sessionId,
         sendMessage,
         clearMessages,

@@ -62,13 +62,6 @@ export function phoneSearchTerm(search: string): string {
 }
 
 /**
- * Remove formatação do telefone, mantendo só números
- */
-export function unformatPhone(value: string): string {
-    return value.replace(/\D/g, '')
-}
-
-/**
  * Valida telefone americano (mesma regra de normalizePhone)
  */
 export function isValidPhoneUS(value: string): boolean {
@@ -130,21 +123,6 @@ export function parseCurrency(value: string): number {
  */
 export function formatZipCode(value: string): string {
     return value.replace(/\D/g, '').slice(0, 5)
-}
-
-/**
- * Valida ZIP Code americano
- */
-export function isValidZipCode(value: string): boolean {
-    const numbers = value.replace(/\D/g, '')
-    return numbers.length === 5
-}
-
-/**
- * Formata estado para maiúsculo (2 letras)
- */
-export function formatState(value: string): string {
-    return value.replace(/[^a-zA-Z]/g, '').toUpperCase().slice(0, 2)
 }
 
 /**

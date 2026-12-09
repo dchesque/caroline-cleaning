@@ -264,7 +264,6 @@ export function useLeadChat() {
   return {
     messages,
     isLoading,
-    isProcessing,
     sessionId,
     sendMessage,
     clearMessages,
