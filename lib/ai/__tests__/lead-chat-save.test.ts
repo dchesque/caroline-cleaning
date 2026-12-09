@@ -12,6 +12,8 @@ const mockDb = {
   existing: null as { id: string; status: string | null } | null,
   lookupError: null as { message: string } | null,
   zipError: null as { message: string } | null,
+  // what check_zip_code_coverage answers when the first query failed; null: it fails too
+  rpcRows: null as Array<{ atendido: boolean; area_id: string | null; area_nome: string | null; taxa_deslocamento: number | null }> | null,
   updateError: null as { message: string } | null,
   insertError: null as { message: string } | null,
   lookups: [] as unknown[],
@@ -23,8 +25,8 @@ const mockDb = {
 
 jest.mock('@/lib/supabase/server', () => ({
   createAdminClient: () => ({
-    // check_zip_code_coverage, the fallback of the ZIP check: fails together with it
-    rpc: async () => ({ data: null, error: mockDb.zipError }),
+    // check_zip_code_coverage, the fallback of the ZIP check: always one row when it answers
+    rpc: async () => (mockDb.rpcRows ? { data: mockDb.rpcRows, error: null } : { data: null, error: mockDb.zipError }),
     from: () => ({
       select: () => ({
         eq: (_col: string, val: unknown) => ({
@@ -111,6 +113,7 @@ beforeEach(() => {
   mockDb.existing = null
   mockDb.lookupError = null
   mockDb.zipError = null
+  mockDb.rpcRows = null
   mockDb.updateError = null
   mockDb.insertError = null
   mockDb.lookupShape = []
@@ -508,18 +511,48 @@ describe('lead writes per IP', () => {
 })
 
 describe('processLeadMessage when the ZIP check itself fails', () => {
-  it('asks to try again and counts no rejection (the area was not refused)', async () => {
+  const zipTurn = (context: LeadContext = complete({ zip: null, zipConfirmed: false, address: null, zipRejectedCount: 1 })) =>
+    processLeadMessage({ message: '28202', sessionId: 's1', history: [], context })
+
+  // An error is neither "we serve you" nor "we don't": the contact is kept and the team confirms the area.
+  it('keeps the contact and says the team will confirm the area, promising nothing', async () => {
     mockDb.zipError = { message: 'db down' }
-    const result = await processLeadMessage({
-      message: '28202',
-      sessionId: 's1',
-      history: [],
-      context: complete({ zip: null, zipConfirmed: false, address: null, zipRejectedCount: 1 }),
-    })
-    expect(result.message).toMatch(/technical issue|glitched/)
-    expect(result.message).not.toMatch(/service area|can't help/)
-    expect(result.context.zipRejectedCount).toBe(1)
-    expect(result.context.zipConfirmed).toBe(false)
+    const result = await zipTurn()
+    expect(mockDb.inserts).toEqual([expect.objectContaining({ telefone: '7045551234', status: 'lead_incomplete', zip_code: null })])
+    expect(result.message).toMatch(/someone from our team will reach out to confirm whether we serve your area/)
+    expect(result.message).not.toMatch(/we serve that|service area|can't help|technical issue|glitched/)
+    expect(result.context).toMatchObject({ leadId: 'new-1', leadSaved: true, zipConfirmed: false, zip: null, zipRejectedCount: 1 })
     expect(result.llmCalls).toHaveLength(0)
+    // the conversation log shows what happened
+    expect(result.toolCalls).toEqual([
+      expect.objectContaining({ tool: 'save_lead', success: true, result: { id: 'new-1', zipChecked: false } }),
+    ])
+  })
+
+  it('only asks to try again when the contact is not on file either', async () => {
+    mockDb.zipError = { message: 'db down' }
+    mockDb.lookupError = { message: 'db down' }
+    const result = await zipTurn()
+    expect(result.message).toMatch(/technical issue|glitched/)
+    expect(result.message).not.toMatch(/I have your|in touch|reach out/)
+    expect(result.context).toMatchObject({ leadId: null, leadSaved: false, zipConfirmed: false, zipRejectedCount: 1 })
+    expect(result.llmCalls).toHaveLength(0)
+  })
+
+  // The fallback function always answers one row: atendido says whether the ZIP is served.
+  it('the fallback answering "not served" rejects the ZIP', async () => {
+    mockDb.zipError = { message: 'first query failed' }
+    mockDb.rpcRows = [{ atendido: false, area_id: null, area_nome: null, taxa_deslocamento: null }]
+    const result = await zipTurn()
+    expect(result.message).toMatch(/can't help right now/)
+    expect(result.context).toMatchObject({ zipConfirmed: false, zip: null, zipRejectedCount: 2, leadSaved: false })
+  })
+
+  it('the fallback answering "served" confirms the ZIP', async () => {
+    mockDb.zipError = { message: 'first query failed' }
+    mockDb.rpcRows = [{ atendido: true, area_id: 'area-1', area_nome: 'Charlotte', taxa_deslocamento: 0 }]
+    mockDb.llm = [{ finish_reason: 'stop', message: { content: 'Great! What is the street address?' } }]
+    const result = await zipTurn()
+    expect(result.context).toMatchObject({ zipConfirmed: true, zip: '28202', zipRejectedCount: 1 })
   })
 })

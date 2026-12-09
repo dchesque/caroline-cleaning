@@ -91,9 +91,11 @@ async function isZipCovered(zip: string): Promise<boolean | null> {
       const { data: rpcData, error: rpcError } = await supabase
         .rpc('check_zip_code_coverage', { p_zip_code: zip })
 
+      // The function always answers one row; `atendido` is false when no active area has the ZIP.
       if (!rpcError && Array.isArray(rpcData)) {
-        logger.info('[lead-chat] isZipCovered RPC fallback success', { zip, found: rpcData.length })
-        return rpcData.length > 0
+        const covered = rpcData[0]?.atendido === true
+        logger.info('[lead-chat] isZipCovered RPC fallback success', { zip, covered })
+        return covered
       }
 
       // Both failed: no answer. The caller asks to try again; nobody is told "not in our area".
@@ -1008,10 +1010,30 @@ export async function processLeadMessage(req: LeadChatRequest): Promise<LeadChat
     if (saved) updatedContext.leadId = saved.id
   }
 
-  // The ZIP could not be checked (database error): ask to try again, count no rejection.
-  if (zipCheckFailed) {
-    return { message: pickRandom(TECHNICAL_ERROR_MESSAGES), context: updatedContext, timestamp, llmCalls, toolCalls }
+  // The area could not be checked (database error). That is neither "we serve you" nor "we don't",
+  // and no rejection is counted. With the phone on file (leadId) the chat ends here and the team
+  // confirms the area; with nothing on file the visitor is only asked to try again.
+  const zipUnchecked = (zip: string): LeadChatResponse => {
+    if (!updatedContext.leadId) {
+      return { message: pickRandom(TECHNICAL_ERROR_MESSAGES), context: updatedContext, timestamp, llmCalls, toolCalls }
+    }
+    updatedContext.leadSaved = true
+    toolCalls.push({
+      tool: 'save_lead',
+      args: { name: updatedContext.name, phone: updatedContext.phone, zip, address: '', incomplete: true },
+      result: { id: updatedContext.leadId, zipChecked: false },
+      success: true,
+      duration_ms: 0,
+    })
+    return {
+      message: "Thanks! I couldn't check that ZIP on my end just now. I have your phone number, and someone from our team will reach out to confirm whether we serve your area. 😊",
+      context: updatedContext,
+      timestamp,
+      llmCalls,
+      toolCalls,
+    }
   }
+  if (zipCheckFailed) return zipUnchecked(sanitized)
 
   // Server-side validation: Count ZIP rejections from message history
   // This prevents client stale state from bypassing the 2-rejection limit
@@ -1179,9 +1201,7 @@ export async function processLeadMessage(req: LeadChatRequest): Promise<LeadChat
         // (Normal flow already validated ZIP during extraction.)
         if (reconciled.zip && !updatedContext.zip) {
           const covered = await isZipCovered(reconciled.zip)
-          if (covered === null) {
-            return { message: pickRandom(TECHNICAL_ERROR_MESSAGES), context: updatedContext, timestamp, llmCalls, toolCalls }
-          }
+          if (covered === null) return zipUnchecked(reconciled.zip)
           if (!covered) {
             toolCalls.push({
               tool: 'save_lead',
