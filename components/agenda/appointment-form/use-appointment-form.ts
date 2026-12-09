@@ -28,7 +28,7 @@ export function useAppointmentForm({
     preSelectedClientId,
     onSuccess
 }: UseAppointmentFormProps) {
-    const { t, locale } = useAdminI18n()
+    const { t } = useAdminI18n()
     const agendaT = t('agenda')
 
     const [isLoading, setIsLoading] = useState(false)
@@ -331,11 +331,7 @@ export function useAppointmentForm({
                 if (customerError) throw customerError
                 if (NO_NEW_VISITS_STATUS.includes(customer?.status ?? '')) {
                     const status = t('clients').status[customer.status === 'pausado' ? 'paused' : 'cancelled']
-                    // shortcut: text kept here because lib/admin-i18n was not in this change; move it to agenda.recurrenceCustomerStopped there.
-                    const question = locale === 'pt-BR'
-                        ? `Este cliente está marcado como "${status}". Só esta visita será criada: as próximas visitas da recorrência NÃO serão geradas enquanto o status do cliente não mudar. Salvar mesmo assim?`
-                        : `This client is marked "${status}". Only this visit will be created: the next visits of the recurrence will NOT be generated until the client's status changes. Save anyway?`
-                    if (!confirm(question)) return
+                    if (!confirm(agendaT.recurrenceCustomerStopped(status))) return
                 }
                 const read = await readInactiveRecurrences(supabase, selectedClient.id)
                 if (read.error) throw read.error
@@ -360,11 +356,7 @@ export function useAppointmentForm({
                 const clash = overlapping(others ?? [], payload.horario_inicio, payload.duracao_minutos)
                     .map(v => `${(v.cliente as { nome?: string } | null)?.nome ?? '?'} ${v.horario_inicio.substring(0, 5)}`)
                     .join(', ')
-                // shortcut: text kept here because lib/admin-i18n was not in this change; move it to agenda.conflict there.
-                const question = locale === 'pt-BR'
-                    ? `Já existe visita neste horário: ${clash}. Salvar mesmo assim?`
-                    : `There is already a visit at this time: ${clash}. Save anyway?`
-                if (clash && !confirm(question)) return
+                if (clash && !confirm(agendaT.conflict(clash))) return
             }
 
             if (appointmentId) {

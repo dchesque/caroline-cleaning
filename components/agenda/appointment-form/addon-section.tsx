@@ -20,7 +20,7 @@ export function AddonSection({
     toggleAddon,
     updateAddonQuantidade
 }: AddonSectionProps) {
-    const { t, locale } = useAdminI18n()
+    const { t } = useAdminI18n()
     const agendaT = t('agenda')
 
     if (addonsDisponiveis.length === 0) return null
@@ -63,10 +63,9 @@ export function AddonSection({
                                     <p className="text-sm font-medium leading-none">{addon.nome}</p>
                                     <div className="flex items-center gap-2 mt-2">
                                         {/* a plan add-on is already paid by the visit value: only the extra units are charged */}
-                                        {/* shortcut: text kept here because lib/admin-i18n was not in this change; move it to agenda.form there. */}
                                         {included > 0 ? (
                                             <span className="text-xs text-[#8B5A4E] font-medium">
-                                                {included} {locale === 'pt-BR' ? 'já no valor da visita' : 'already in the visit value'}
+                                                {included} {agendaT.form.addonIncluded}
                                                 {selecionado && selecionado.quantidade > included &&
                                                     ` · +${formatCurrencyUSD(selecionado.preco * (selecionado.quantidade - included))}`}
                                             </span>

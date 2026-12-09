@@ -16,7 +16,7 @@ interface DateTimeSectionProps {
 }
 
 export function DateTimeSection({ formData, onChange, isEdit, isRecurring }: DateTimeSectionProps) {
-    const { t, locale } = useAdminI18n()
+    const { t } = useAdminI18n()
     const agendaT = t('agenda')
 
     return (
@@ -49,14 +49,11 @@ export function DateTimeSection({ formData, onChange, isEdit, isRecurring }: Dat
                 </Select>
             </div>
             
-            {/* shortcut: text kept here because lib/admin-i18n was not in this change; move it to agenda.form there. */}
             {isEdit && isRecurring && (
                 <div className="space-y-2">
-                    <Badge variant="secondary">{locale === 'pt-BR' ? 'Recorrente' : 'Recurring'}</Badge>
+                    <Badge variant="secondary">{agendaT.form.recurring}</Badge>
                     <p className="text-xs text-muted-foreground">
-                        {locale === 'pt-BR'
-                            ? 'Mudar esta visita não muda as outras da série.'
-                            : 'Changing this visit does not change the others in the series.'}
+                        {agendaT.form.recurringNote}
                     </p>
                 </div>
             )}
