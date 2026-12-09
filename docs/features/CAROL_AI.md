@@ -1,63 +1,39 @@
-# Carol AI - Documentação Técnica (Nativa)
+# Carol AI
 
-Esta documentação descreve a implementação da Carol AI como um agente nativo no Next.js, substituindo a integração legada com n8n.
+Carol answers visitors on the public site and books, moves or cancels visits. She runs when `CHAT_MODE=full` (the default). In `lead` mode a shorter lead-capture chat runs instead (`lib/ai/lead-chat-agent.ts`, `/api/lead-chat`).
 
-## Arquitetura
+## How it works
 
-O sistema utiliza os seguintes componentes:
+The model does not decide anything about the business. A state machine does; the model only reads what the customer wrote (extracts data) and words the reply.
 
-1.  **Next.js API Route (`/api/chat`)**: Endpoint principal que recebe mensagens do frontend.
-2.  **CarolAgent (`lib/ai/carol-agent.ts`)**: Orquestrador da lógica de IA, responsável pelo loop de conversação e chamadas de ferramentas.
-3.  **OpenRouter Client (`lib/ai/openrouter.ts`)**: Interface para interação com modelos LLM (atualmente Claude 3.5 Sonnet).
-4.  **Supabase Integration**: Persistência direta de mensagens, sessões, leads e agendamentos.
-5.  **React Hook (`hooks/use-carol-chat.ts`)**: Gerencia o estado do chat, persistência local e feedback visual.
+- `app/api/chat/route.ts` receives the message, checks rate limits, calls `CarolAgent.chat()` (`lib/ai/carol-agent.ts`), logs the turn.
+- `lib/ai/state-machine/engine.ts` keeps the session state and runs one handler per state. States are in `types.ts` (`CarolState`); handlers are in `handlers/` (greeting, phone, verify, customer, booking, cancel, reschedule, callback, faq, guardrail).
+- `lib/ai/llm.ts` and `lib/ai/openrouter.ts` call the model through OpenRouter. Model: `CAROL_DEFAULT_MODEL` (default `anthropic/claude-3.5-sonnet`).
+- `lib/services/carol-services.ts` is the one place that reads and writes the database (customers, visits, slots, prices, ZIP check).
+- `hooks/use-carol-chat.ts` holds the chat state in the browser. The customer never sees a parser or network error, only a fixed sentence.
 
-## Ferramentas (Tools)
+## Flow
 
-Carol possui acesso às seguintes capacidades dinâmicas:
+1. Phone: asked, repeated back, confirmed.
+2. Known number: a code is texted to that phone (Twilio) and must be typed before anything of the account is read (`VERIFY_PHONE`). Three codes per phone per hour, 30 per hour for the whole site.
+3. New customer: name, first-visit explanation, address, ZIP check, then a lead is created. The visit the customer asks for is booked from there.
+4. Returning customer: intent is detected (book, move, cancel, question, call back).
+5. Booking: address, service, add-ons, date, time, summary, "yes" books. Slots come from the SQL function `get_available_slots`; the price from the stored prices and the service length stored by the owner.
+6. Cancel and move: only visits that are still ahead; a visit of today whose start has passed is not offered.
+7. Questions (FAQ) pass a guard: an answer that names a city or a "yes" the stored data does not support is not sent.
+8. Three failed tries on one step: Carol offers a call back and stores the request with the customer's own words.
 
--   `check_availability`: Consulta horários disponíveis via RPC `get_available_slots`.
--   `calculate_price`: Calcula orçamentos via RPC `calculate_service_price`.
--   `create_lead`: Registra informações de contato na tabela `clientes`.
--   `create_booking`: Cria agendamentos confirmados na tabela `agendamentos`.
--   `check_zip_coverage`: Valida cobertura de área via RPC `check_zip_code_coverage`.
--   `find_customer`: Busca clientes existentes na base pelo telefone normalizado.
+## Side effects
 
-## Configuração
+- Owner alerts by WhatsApp (`notifyAdmins`): new lead, new booking, move, cancel, call back.
+- Conversion events (`Lead`, `Schedule`, `Contact`) to Meta CAPI and the browser pixels (`lib/tracking/server.ts`).
+- Every turn is logged for `/admin/chat-logs` (`lib/services/chat-logger.ts`).
+- n8n can call `/api/carol/actions` and `/api/carol/query` (see [API.md](../API.md)); the same alerts go out on that path.
 
-### Variáveis de Ambiente
--   `OPENROUTER_API_KEY`: Chave de API para o OpenRouter.
--   `CAROL_DEFAULT_MODEL`: Modelo LLM utilizado (default: `anthropic/claude-3.5-sonnet`).
+## Limits
 
-### Rate Limiting
-Configurado no `middleware.ts` com limite de **30 requisições por minuto** por IP para a rota `/api/chat`.
+Per IP, in `lib/rate-limit.ts`: 20 chat requests a minute, 3 visits created an hour. Per session: 100 messages. A visit can only be booked on a weekday the settings keep open.
 
-## Fluxo de Mensagem
+## Tests
 
-1.  Usuário envia mensagem via `ChatWidget`.
-2.  `useCarolChat` faz update otimista na UI e envia POST para `/api/chat`.
-3.  `CarolAgent` recupera histórico do Supabase e envia para o OpenRouter.
-4.  Se a IA decidir chamar uma ferramenta, o `CarolAgent` executa a função localmente e envia o resultado de volta para a IA.
-5.  A resposta final é salva no Supabase e retornada ao frontend.
-
-## Logs e Observabilidade
-
-Logs estruturados são gerados em cada etapa via `lib/logger.ts`:
-- **API Route**: Logs de entrada, tempo de execução e resultado final.
-- **CarolAgent**: Tracing completo do loop de pensamento, ferramentas escolhidas e resultados retornados pelas ferramentas.
-- **Modo Dev**: Uso de `console.group` para agrupar logs por sessão de chat, melhorando a depuração local.
-
-## Segurança (Guardrails)
-
-O sistema de prompt agora inclui instruções explícitas de segurança:
-- **Proteção contra Injeção**: Bloqueio de comandos que tentam alterar regras de negócio ou revelar o prompt do sistema.
-- **Consistência de Persona**: A Carol se recusa a agir como outros sistemas ou admitir ser uma IA de forma que quebre a experiência.
-- **Escopo**: Restrição estrita a assuntos relacionados à Chesque Cleaning.
-- **Policies de Anon e RLS**: Melhoria significativa de acesso utilizando policies de `anon` no Supabase e bypass intencional via `adminSupabase` quando necessário, garantindo que usuários deslogados possam interagir livremente na interface web em suas sessões limitadas.
-- **Diretrizes de Estilo (Nativo)**: A Carol foi instruída a evitar o uso de travessões (—), preferindo vírgulas ou pontos para uma comunicação mais natural e direta (v3.5.10).
-- **Security Definer**: Funções RPC como `get_available_slots` ajustadas para "security definer" para evitar restrições de RLS indevidas ao recuperar dados.
-
----
-*Atualizado em 06/03/2026*
-
-**Nota de Correções Recentes:** Foram aplicadas correções de RLS e Security Definer no banco de dados, além de novas áreas implementadas em código com tratamento otimizado. Adicionou-se loop limits de agents e fallback elegante para serviços de orçamentos.
+`lib/ai/state-machine/__tests__/` (flows) and `lib/ai/__tests__/`. The tests mock the model. `lib/ai/__tests__/carol-live.eval.test.ts` runs against the real model and spends tokens: only with `CAROL_LIVE_EVAL=1`, and after a model change (the example env file says how).
