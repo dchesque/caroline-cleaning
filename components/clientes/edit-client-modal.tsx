@@ -27,7 +27,7 @@ import {
 import { useAdminI18n } from '@/lib/admin-i18n/context'
 import { formatCurrencyInput } from '@/lib/formatters'
 import { HORARIOS } from '@/components/agenda/appointment-form/constants'
-import { isServiceTypeRefused, readInactiveRecurrences, recurrenceActivation, recurrenceChange, recurrenceFormFromRow, recurrenceInputError, type RecurrenceForm, type RecurrenceWrite } from '@/lib/recurrence-form'
+import { isServiceTypeRefused, readInactiveRecurrences, recurrenceActivation, recurrenceChange, recurrenceFormFromRow, recurrenceInputError, toggleAddonCode, type RecurrenceForm, type RecurrenceWrite } from '@/lib/recurrence-form'
 import { runRecurrencesNow } from '@/lib/actions/recurrences'
 import { todayNY } from '@/lib/utils'
 import { editedClientColumns } from './client-columns'
@@ -283,9 +283,7 @@ export function EditClientModal({ open, onOpenChange, clientId, onSuccess }: Edi
     const toggleAddon = (codigo: string) => {
         setFormData(prev => ({
             ...prev,
-            addonsSelecionados: prev.addonsSelecionados.includes(codigo)
-                ? prev.addonsSelecionados.filter(c => c !== codigo)
-                : [...prev.addonsSelecionados, codigo]
+            addonsSelecionados: toggleAddonCode(prev.addonsSelecionados, codigo, loadedRecurrence?.form.addonsSelecionados)
         }))
     }
 

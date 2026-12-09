@@ -205,3 +205,14 @@ export async function readInactiveRecurrences(
 export function isServiceTypeRefused(error: { code?: string; message?: string } | null | undefined): boolean {
   return error?.code === '23514' && /tipo/.test(error.message ?? '')
 }
+
+/**
+ * Ticks or unticks an add-on of the plan. The same code can be in the list more than once (its quantity, set in the
+ * Agenda) and the client form has no quantity field: unticking takes every unit out, and ticking again brings back
+ * the units the plan had when it was opened (`stored`), so a tick by mistake does not turn 2 into 1.
+ */
+export function toggleAddonCode(selected: string[], codigo: string, stored: string[] = []): string[] {
+  if (selected.includes(codigo)) return selected.filter((c) => c !== codigo)
+  const units = stored.filter((c) => c === codigo)
+  return [...selected, ...(units.length > 0 ? units : [codigo])]
+}

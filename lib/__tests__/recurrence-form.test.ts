@@ -1,4 +1,4 @@
-import { isServiceTypeRefused, readInactiveRecurrences, recurrenceActivation, recurrenceChange, recurrenceFormFromRow, recurrenceInputError, type RecurrenceForm } from '../recurrence-form'
+import { isServiceTypeRefused, readInactiveRecurrences, recurrenceActivation, recurrenceChange, recurrenceFormFromRow, recurrenceInputError, toggleAddonCode, type RecurrenceForm } from '../recurrence-form'
 
 const base: RecurrenceForm = {
   frequencia: 'weekly',
@@ -247,5 +247,30 @@ describe('recurrenceChange: duracao_minutos', () => {
   it('a service with no known duration writes none (the column default stays)', () => {
     expect(recurrenceChange(null, { ...base, diasServicos: [{ dia: 'monday', servico: 'new_code' }] }, '2026-12-07', minutes)).not.toHaveProperty('duracao_minutos')
     expect(recurrenceChange(null, deep, '2026-12-07')).not.toHaveProperty('duracao_minutos')
+  })
+})
+
+// A plan made in the Agenda can hold the same add-on twice (quantity 2). The client form has no quantity field.
+describe('toggleAddonCode', () => {
+  const plan = ['janelas', 'janelas', 'forno']
+
+  it('ticking or unticking another add-on keeps the quantity of the ones not touched', () => {
+    expect(toggleAddonCode(plan, 'geladeira', plan)).toEqual(['janelas', 'janelas', 'forno', 'geladeira'])
+    expect(toggleAddonCode(plan, 'forno', plan)).toEqual(['janelas', 'janelas'])
+  })
+
+  it('unticking an add-on takes every unit of it out', () => {
+    expect(toggleAddonCode(plan, 'janelas', plan)).toEqual(['forno'])
+  })
+
+  it('ticking it again brings back the quantity the plan had, not 1', () => {
+    const again = toggleAddonCode(toggleAddonCode(plan, 'janelas', plan), 'janelas', plan)
+    expect(again.filter((c) => c === 'janelas')).toHaveLength(2)
+    expect([...again].sort()).toEqual([...plan].sort())
+  })
+
+  it('an add-on the plan did not have is ticked once', () => {
+    expect(toggleAddonCode([], 'forno')).toEqual(['forno'])
+    expect(toggleAddonCode(['forno'], 'geladeira', plan)).toEqual(['forno', 'geladeira'])
   })
 })
