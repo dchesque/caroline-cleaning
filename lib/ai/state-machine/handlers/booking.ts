@@ -2,6 +2,8 @@
 
 import type { StateHandler, SessionContext, HandlerResult } from '../types'
 import type { CarolLLM } from '../../llm'
+import type { AddonInfo } from '@/lib/services/carol-services'
+import { SERVICE_NAMES } from '../../replies'
 import { getDurationForService } from '../validators'
 import {
   MAX_DAYS_AHEAD, type DateProblem, dateProblem, mentionedWeekday, normalizeClock, parseClockTime, parseConfirmation, parseDate, parseDecline,
@@ -478,6 +480,23 @@ const namesWhen = (message: string): boolean =>
   WHEN_WORD.test(message) || /\d\s*[ap]\.?m\b|\b\d{1,2}:\d{2}\b/i.test(message) ||
   mentionedWeekday(message) !== null || parseDate(message, todayNY()) !== null
 
+const ADDON_WORD = /\b(?:add-?ons?|add ons|extras?)\b/i
+const nameWords = (name: string): string[] => name.toLowerCase().match(/[a-z]{4,}/g) ?? []
+// "cleaning", "visit", "deep": words Carol uses for the visit itself, so never what names an add-on
+const SERVICE_NAME_WORDS = new Set(Object.values(SERVICE_NAMES).flatMap(nameWords))
+
+/**
+ * The message is about the add-ons: it says "add-ons" or "extras", or it has a word that only ONE add-on's name has
+ * ("oven" for "Inside the oven"; not "inside", which the fridge has too). Read by code from the names Carol shows.
+ */
+function namesAddon(message: string, addons: AddonInfo[]): boolean {
+  if (ADDON_WORD.test(message)) return true
+  const said = new Set(nameWords(message))
+  const names = addons.map(addon => nameWords(addon.nome ?? '')) // a moved visit's stored add-on may have no name
+  return names.some((name, i) => name.some(word =>
+    said.has(word) && !SERVICE_NAME_WORDS.has(word) && !names.some((other, j) => j !== i && other.includes(word))))
+}
+
 const NAMING_FILLER = new Set(['the', 'my', 'a', 'new', 'just', 'only', 'and', 'please'])
 /**
  * "the date", "the address please": the WHOLE message is the name of what to change (the answer to "what would you
@@ -490,8 +509,8 @@ function namesOnlyWhatToChange(message: string): boolean {
 
 /**
  * CONFIRM_SUMMARY: Show what Carol is about to book and ask. NOTHING is written here.
- * yes -> CREATE_BOOKING; correction -> the step it names (a new date, the address, the service), or the question
- * "what would you like to change?" when it names none; no -> nothing is booked; not understood -> the summary again.
+ * yes -> CREATE_BOOKING; correction -> the step it names (the service, the add-ons, a new date, the address), or the
+ * question "what would you like to change?" when it names none; no -> nothing is booked; not understood -> the summary again.
  */
 export const handleConfirmSummary: StateHandler = async (message, context, services, llm) => {
   const visit = pendingVisit(context)
@@ -517,6 +536,14 @@ export const handleConfirmSummary: StateHandler = async (message, context, servi
   // "can we do wednesday instead", "3pm please": a correction phrased as a request. A correction writes nothing.
   if (intent === null && asksForChange(message, visit)) intent = 'correction'
   if (intent === null && namesOnlyWhatToChange(message)) intent = 'correction'
+
+  // "remove the oven", "no add-ons", "can you take the oven off?": anything but a yes that names the add-ons is about
+  // them, whatever else it says. The names are the ones the summary shows and the ones the menu offers (by code, once).
+  const move = !!context.reschedule_from_id
+  const offered = intent === 'yes' || move ? [] : await services.getAddons().catch((): AddonInfo[] => [])
+  const addons = [...new Map([...offered, ...(context.selected_addons ?? [])].map(addon => [addon.codigo, addon])).values()]
+  const aboutAddons = intent !== 'yes' && namesAddon(message, addons)
+  if (aboutAddons) intent = 'correction'
 
   // Not understood: ask again. Nothing is booked on a guess.
   if (intent === null) {
@@ -549,7 +576,6 @@ export const handleConfirmSummary: StateHandler = async (message, context, servi
   const cleared: Partial<SessionContext> = { ...kept, selected_date: null, selected_time: null, available_slots: null }
 
   if (intent === 'correction') {
-    const move = !!context.reschedule_from_id
     // A day, a date or a time in the message is what changes: "the time of the cleaning" and "the 15th, same address"
     // ask for neither a new service nor a new address
     const when = namesWhen(message)
@@ -557,6 +583,17 @@ export const handleConfirmSummary: StateHandler = async (message, context, servi
     // Not on a move, which keeps the service of the visit it replaces.
     if (!move && !when && SERVICE_WORD.test(message)) {
       return { nextState: 'ASK_SERVICE_TYPE', response: await llm.generate('ask_service_type', {}), contextUpdates: cleared }
+    }
+    // The add-on step asks them again from nothing, and the date and time after it (the length changes). None of the
+    // summary's add-ons is kept on a guess: what the next summary shows is what the customer picks there.
+    // Not on a move, which keeps the add-ons of the visit it replaces.
+    if (aboutAddons && !move) {
+      return {
+        nextState: 'ASK_ADDONS',
+        response: await llm.generate('summary_change_addons', {}),
+        silent: true,
+        contextUpdates: { ...cleared, selected_addons: [], duration_minutes: await services.getServiceDuration(visit.service) },
+      }
     }
     // A date or time inside the correction is not applied in the same turn: clear and ask
     if (when) return { nextState: 'ASK_DATE', response: await llm.generate('booking_correction', {}), contextUpdates: cleared }
@@ -570,7 +607,7 @@ export const handleConfirmSummary: StateHandler = async (message, context, servi
       }
     }
     // "that's wrong", "can I change it": no step is guessed. Asked, and counted like any answer not understood.
-    const again = askAgain(context, 'CONFIRM_SUMMARY', await llm.generate('summary_what_change', { move }))
+    const again = askAgain(context, 'CONFIRM_SUMMARY', await llm.generate('summary_what_change', { move, addons: addons.length > 0 }))
     return { ...again, contextUpdates: { ...kept, ...again.contextUpdates } }
   }
 

@@ -19,6 +19,7 @@ const services = () => ({
   checkZipCoverage: jest.fn(async () => ({ covered: true, area_name: 'Charlotte', additional_fee: 0 })),
   getClosedWeekdays: jest.fn(async () => [0]),
   getServiceDuration: jest.fn(async () => 120),
+  getAddons: jest.fn(async () => []),
 })
 // The handlers only touch the methods these fakes have: a partial fake stands in for the whole service / model class
 const asServices = (fake: object) => fake as unknown as Parameters<StateHandler>[2]

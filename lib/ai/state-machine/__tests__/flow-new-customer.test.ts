@@ -660,6 +660,83 @@ describe('booking handlers: guards', () => {
   })
 })
 
+// The add-on codes come from the model ("what does the oven one include?" can come back as the oven). The summary
+// shows them, so the customer must be able to refuse or change them there, in plain words.
+describe('add-ons at the summary', () => {
+  const oven = { codigo: 'oven', nome: 'Inside the oven', descricao: null, minutos_adicionais: 30, preco: 30 }
+  const fridge = { codigo: 'fridge', nome: 'Inside the fridge', descricao: null, minutos_adicionais: 30, preco: 25 }
+  const MENU = REPLIES.ask_addons({ addons: [{ name: oven.nome, description: null }, { name: fridge.nome, description: null }], service_type: 'regular' })
+  const AGAIN = `${REPLIES.summary_change_addons({})}\n\n${MENU}`
+
+  /** A chat at the summary of a regular cleaning with the oven, 2026-12-14 at 2pm. */
+  function atSummary(overrides: Record<string, unknown> = {}, catalogue = [oven, fridge]) {
+    const services = buildMockServices(makeContext({
+      state: 'CONFIRM_SUMMARY', cliente_id: 'client-001', cliente_nome: 'John Smith', cliente_telefone: '7045551234', cliente_endereco: ADDRESS,
+      service_type: 'regular', selected_addons: [oven], duration_minutes: 150, selected_date: '2026-12-14', selected_time: '14:00', ...overrides,
+    }))
+    services.getAddons.mockResolvedValue(catalogue)
+    services.getAvailableSlots.mockResolvedValue({ date: '2026-12-14', slots: [{ time: '14:00', end_time: '16:00' }], total: 1 })
+    services.createAppointment.mockResolvedValue({ status: 'created', appointment_id: 'appt-001' })
+    const llm = buildMockLlm({ addons_selection: { selected_codigos: ['oven'] } }) // a model that always answers "the oven"
+    return { services, llm, ...startConversation(services, llm, `addons-${Math.random()}`) }
+  }
+
+  it.each([
+    'remove the oven', 'no oven', "I didn't ask for the oven", 'can you take the oven off?', "that's wrong, I don't want the oven",
+    'change the add-ons', 'no add-ons', 'no extras please', 'actually add the fridge too', 'no, just the fridge',
+  ])('"%s" drops the add-ons of the summary and asks them again, without the model', async text => {
+    const { services, llm, say, context } = atSummary()
+
+    expect(await say(text)).toBe(AGAIN)
+    expect(context()).toMatchObject({ state: 'ASK_ADDONS', selected_addons: [], duration_minutes: 120, selected_date: null, selected_time: null })
+    expect(llm.extract).not.toHaveBeenCalled()
+    expect(llm.classifyIntent).not.toHaveBeenCalled()
+    expect(services.createAppointment).not.toHaveBeenCalled()
+  })
+
+  it('the visit is written without the add-on the customer removed: only what the last summary showed', async () => {
+    const { services, say } = atSummary()
+
+    await say('remove the oven')
+    expect(await say('skip')).toBe(REPLIES.ask_date({}))
+    await say('december 14')
+    expect(services.getAvailableSlots).toHaveBeenLastCalledWith('2026-12-14', 120)
+    const summary = await say('2pm')
+    expect(summary).toContain('• Service: Regular cleaning (about 2 hours)\n• Date:')
+    expect(summary).not.toContain('Add-ons')
+    await say('yes')
+    expect(services.createAppointment).toHaveBeenCalledTimes(1)
+    expect(services.createAppointment).toHaveBeenCalledWith(expect.objectContaining({ addons: [], duration: 120 }))
+  })
+
+  it('"what would you like to change?" offers the add-ons, and "the add-ons" opens them', async () => {
+    const { say, context } = atSummary()
+
+    expect(await say("that's wrong")).toBe('No problem. What would you like to change: the service, the add-ons, the date, the time or the address?')
+    expect(context()).toMatchObject({ state: 'CONFIRM_SUMMARY', selected_addons: [oven] })
+    expect(await say('the add-ons')).toBe(AGAIN)
+  })
+
+  it('a "yes" still books the add-ons the summary shows', async () => {
+    const { services, say } = atSummary()
+    await say('yes')
+    expect(services.createAppointment).toHaveBeenCalledWith(expect.objectContaining({ addons: [oven], duration: 150 }))
+  })
+
+  // "cleaning" is in the add-on's name, and it is also how Carol calls the visit
+  it('a word of the service names is not an add-on name: "the time of the cleaning" asks the date', async () => {
+    const { say, context } = atSummary({}, [{ ...oven, nome: 'Oven cleaning' }])
+    expect(await say('can we change the time of the cleaning?')).toBe(REPLIES.booking_correction({}))
+    expect(context()).toMatchObject({ state: 'ASK_DATE', selected_addons: [oven] })
+  })
+
+  it('a move keeps the add-ons of the visit it replaces: Carol says what can change instead of repeating the summary', async () => {
+    const { say, context } = atSummary({ reschedule_from_id: 'appt-9', appointments: [{ id: 'appt-9', date: '2026-12-10', time: '10:00' }] })
+    expect(await say('remove the oven')).toBe(REPLIES.summary_what_change({ move: true }))
+    expect(context()).toMatchObject({ state: 'CONFIRM_SUMMARY', selected_addons: [oven], selected_date: '2026-12-14' })
+  })
+})
+
 describe('returning customer whose address is not on file (or is wrong)', () => {
   const NEW_ADDRESS = '9 Oak Ave, Charlotte, NC 28202'
   const customer = (address: string | null, zip: string | null) => ({
