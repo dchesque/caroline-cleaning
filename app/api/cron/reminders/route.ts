@@ -19,7 +19,8 @@ export async function GET(request: NextRequest) {
         const supabase = createAdminClient();
 
         // 1. Janela de tempo (daqui a 50min até 75min) no fuso do negócio
-        const { date: today, from: timeStartStr, to: timeEndStr } = reminderWindow(new Date());
+        const now = new Date();
+        const { date: today, from: timeStartStr, to: timeEndStr } = reminderWindow(now);
 
         logger.info(`[CRON] Buscando agendamentos para ${today} entre ${timeStartStr} e ${timeEndStr}`);
 
@@ -46,27 +47,34 @@ export async function GET(request: NextRequest) {
 
         const stats = { sent_to_owner: 0, sent_to_client: 0, skipped: 0, lookup_failed: 0, claim_failed: 0, claim_release_failed: 0 };
 
-        // Claim-before-send: the notificacoes row is the lock. One reminder per visit and recipient.
+        // A claim written before starts_at existed was for a visit 50-75 min after it was written, so it can only
+        // be about a visit in this window if it is under 25 min old. Dead code once the deploy is 30 min old.
+        const legacyClaimSince = now.getTime() - 30 * 60000;
+
+        // Claim-before-send: the notificacoes row is the lock. One reminder per visit, recipient and moment the
+        // visit is scheduled for: a visit moved to another day or hour is reminded again, the same moment never twice.
         const deliver = async (
-            appt: { id: unknown },
+            appt: { id: unknown; data: string; horario_inicio: string },
             template: 'owner_reminder' | 'visit_reminder',
             canal: 'whatsapp' | 'sms',
             destinatario: string,
             send: () => Promise<{ success?: boolean }>
         ): Promise<boolean> => {
-            // limit(1), not maybeSingle(): two rows for one visit must read as "already sent", not as an error
+            const startsAt = `${appt.data}T${appt.horario_inicio}`; // business wall clock, as stored: '2026-12-10T14:00:00'
+            // A handful of rows per visit (one per moment it was reminded for); several for one moment still read as "already sent"
             const { data: existing, error: lookupError } = await supabase
                 .from('notificacoes')
-                .select('id')
+                .select('dados, created_at')
                 .eq('template', template)
-                .filter('dados->>appointment_id', 'eq', String(appt.id))
-                .limit(1);
+                .filter('dados->>appointment_id', 'eq', String(appt.id));
             if (lookupError) {
                 stats.lookup_failed++;
                 logger.error('[cron/reminders] Duplicate lookup failed', { appointmentId: appt.id, template, error: lookupError.message });
                 return false;
             }
-            if (existing?.[0]) {
+            if (existing?.some((n) => n.dados?.starts_at
+                ? n.dados.starts_at === startsAt
+                : Date.parse(n.created_at) >= legacyClaimSince)) {
                 stats.skipped++;
                 return false;
             }
@@ -77,12 +85,17 @@ export async function GET(request: NextRequest) {
                     canal,
                     destinatario,
                     template,
-                    dados: { appointment_id: appt.id, channel: canal },
+                    dados: { appointment_id: appt.id, starts_at: startsAt, channel: canal },
                     status: 'sent',
                     enviado_em: new Date().toISOString()
                 })
                 .select('id')
                 .single();
+            if (claimError?.code === '23505') {
+                // The unique index of migration 46 refused it: another run claimed this reminder a moment ago.
+                stats.skipped++;
+                return false;
+            }
             if (claimError || !claim) {
                 stats.claim_failed++;
                 logger.error('[cron/reminders] Could not claim reminder, not sending', { appointmentId: appt.id, template, error: claimError?.message });
