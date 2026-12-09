@@ -1,6 +1,6 @@
 'use client';
 
-import React, { createContext, useContext, useEffect, useRef, useState, useCallback, ReactNode, Suspense } from 'react';
+import React, { createContext, useContext, useEffect, useRef, useCallback, ReactNode, Suspense } from 'react';
 import { usePathname, useSearchParams } from 'next/navigation';
 import {
     TrackingConfig,
@@ -12,7 +12,6 @@ import {
     EVENT_MAPPING
 } from '@/lib/tracking/types';
 import {
-    mapSupabaseConfigToTracking,
     generateEventId,
     getFacebookCookies,
     getUtmParams
@@ -110,37 +109,16 @@ function PageViewTracker() {
 interface TrackingProviderProps {
     children: ReactNode;
     /**
-     * Optional server-side hydrated config. When present, pixel scripts
-     * mount on first render (before hydration fetch), so Meta Pixel Helper
-     * and other extensions detect events immediately on initial paint.
+     * The config built on the server (app/(public)/layout.tsx): pixel scripts
+     * mount on first render, so Meta Pixel Helper and other extensions detect
+     * events immediately on initial paint. Nothing is fetched in the browser.
      */
     initialConfig?: TrackingConfig | null;
 }
 
 export function TrackingProvider({ children, initialConfig }: TrackingProviderProps) {
-    const [config, setConfig] = useState<TrackingConfig | null>(initialConfig ?? null);
-    const [isLoaded, setIsLoaded] = useState<boolean>(!!initialConfig);
-    // Carregar configurações apenas se não veio do SSR
-    useEffect(() => {
-        if (initialConfig) return;
-        async function loadConfig() {
-            try {
-                const response = await fetch('/api/tracking/config');
-                const result = await response.json();
-
-                if (result.success && result.data) {
-                    const trackingConfig = mapSupabaseConfigToTracking(result.data);
-                    setConfig(trackingConfig);
-                }
-            } catch (error) {
-                console.error('Failed to load tracking config:', error);
-            } finally {
-                setIsLoaded(true);
-            }
-        }
-
-        loadConfig();
-    }, [initialConfig]);
+    const config = initialConfig ?? null;
+    const isLoaded = !!config;
 
     // Função principal de tracking
     const trackEvent = useCallback((

@@ -1,7 +1,5 @@
 // lib/tracking/utils.ts
 
-import { TrackingConfig } from './types';
-
 /**
  * Gera um event_id único para deduplicação.
  * Funciona tanto no Node.js quanto no browser.
@@ -84,58 +82,4 @@ export function getUtmParams(): Record<string, string> {
     });
 
     return utmParams;
-}
-
-/**
- * Mapeia configurações do Supabase para TrackingConfig
- */
-export function mapSupabaseConfigToTracking(configs: Array<{ chave: string; valor: unknown }>): TrackingConfig {
-    const getValue = (key: string): string => {
-        const config = configs.find(c => c.chave === key);
-        if (!config || config.valor == null) return '';
-        const raw = config.valor;
-        if (typeof raw === 'string') return raw.replace(/^"|"$/g, '');
-        if (typeof raw === 'number' || typeof raw === 'boolean') return String(raw);
-        return '';
-    };
-
-    const getBool = (key: string): boolean => {
-        const config = configs.find(c => c.chave === key);
-        if (!config) return false;
-        const raw = config.valor;
-        if (typeof raw === 'boolean') return raw;
-        if (typeof raw === 'number') return raw === 1;
-        if (typeof raw === 'string') {
-            const v = raw.replace(/^"|"$/g, '').toLowerCase();
-            return v === 'true' || v === '1';
-        }
-        return false;
-    };
-
-    return {
-        meta_enabled: getBool('tracking_meta_enabled'),
-        meta_pixel_id: getValue('tracking_meta_pixel_id'),
-        meta_access_token: getValue('tracking_meta_access_token'),
-        meta_capi_enabled: getBool('tracking_meta_capi_enabled'),
-        meta_test_event_code: getValue('tracking_meta_test_event_code'),
-
-        google_ads_enabled: getBool('tracking_google_ads_enabled'),
-        google_ads_id: getValue('tracking_google_ads_id'),
-        google_ads_label: getValue('tracking_google_ads_label'),
-
-        ga4_enabled: getBool('tracking_ga4_enabled'),
-        ga4_measurement_id: getValue('tracking_ga4_measurement_id'),
-
-        gtm_enabled: getBool('tracking_gtm_enabled'),
-        gtm_id: getValue('tracking_gtm_id'),
-
-        tiktok_enabled: getBool('tracking_tiktok_enabled'),
-        tiktok_pixel_id: getValue('tracking_tiktok_pixel_id'),
-
-        utmify_enabled: getBool('tracking_utmify_enabled'),
-        utmify_pixel_id: getValue('tracking_utmify_pixel_id'),
-
-        custom_head_scripts: getValue('tracking_custom_head_scripts'),
-        custom_body_scripts: getValue('tracking_custom_body_scripts'),
-    };
 }
