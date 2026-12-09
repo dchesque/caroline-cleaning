@@ -58,6 +58,17 @@ services:
         secret: true
       - name: TWILIO_PHONE_NUMBER
         secret: true
+      # WhatsApp alerts to the owners (new bookings, leads, 1-hour reminder). Unset = no alert is sent.
+      - name: EVOLUTION_API_URL
+        secret: true
+      - name: EVOLUTION_API_KEY
+        secret: true
+      - name: EVOLUTION_INSTANCE_NAME
+        secret: true
+      - name: EVOLUTION_ADMIN_PHONE
+        secret: true
+      # Optional: OpenRouter model id for Carol; unset = the default in lib/env.ts.
+      - name: CAROL_DEFAULT_MODEL
       # "lead" (lead capture only) or "full" (Carol books visits). Read at request time.
       - name: CHAT_MODE
         value: full
