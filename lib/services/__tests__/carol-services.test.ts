@@ -833,6 +833,17 @@ describe('getServiceDuration: the length the owner set on the Servicos screen, t
     db({ tableErrors: { servicos_tipos: { code: '57014', message: 'timeout' } } })
     expect(await new CarolServices().getServiceDuration('deep')).toBe(180)
   })
+
+  // 1800 typed for 180: no time of the day would fit it, and Carol would say every day is full
+  it('a stored length longer than the working day (08:00 to 18:00) is a typo: the fixed table, and a warning', async () => {
+    db({ serviceTypes: [{ codigo: 'regular', duracao_base_minutos: 1800 }, { codigo: 'deep', duracao_base_minutos: 601 }, { codigo: 'move_in_out', duracao_base_minutos: 600 }] })
+    ;(logger.warn as jest.Mock).mockClear()
+    expect(await new CarolServices().getServiceDuration('regular')).toBe(120)
+    expect(await new CarolServices().getServiceDuration('deep')).toBe(180)
+    expect(logger.warn).toHaveBeenCalledTimes(2)
+    expect(await new CarolServices().getServiceDuration('move_in_out')).toBe(600) // the whole day still fits
+    expect(logger.warn).toHaveBeenCalledTimes(2)
+  })
 })
 
 describe('sendVerificationCode', () => {

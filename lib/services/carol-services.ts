@@ -13,6 +13,7 @@ import { getServiceAreaCities } from '@/lib/ai/coverage'
 import { formatTime12 } from '@/lib/ai/replies'
 import { formatPhoneUS, normalizePhone } from '@/lib/formatters'
 import { todayNY } from '@/lib/utils'
+import { DEFAULT_SETTINGS } from '@/lib/business-config'
 import type { CarolState } from '@/lib/ai/state-machine/types'
 import type { BrowserContext } from '@/lib/tracking/browser-context'
 
@@ -357,6 +358,11 @@ function stillAhead(today: string): string {
     return `data.gt.${today},horario_inicio.gt.${getNowNY().toTimeString().slice(0, 8)}`
 }
 
+const minutesOf = (hhmm: string): number => { const [h, m] = hhmm.split(':').map(Number); return h * 60 + m }
+// The length of the default working day (08:00 to 18:00): a visit longer than this fits in no day.
+// shortcut: the default hours, not the stored ones; read `horario_inicio`/`horario_fim` here if the company ever works a longer day
+const WORKING_DAY_MINUTES = minutesOf(DEFAULT_SETTINGS.operating_end) - minutesOf(DEFAULT_SETTINGS.operating_start)
+
 const WEEKDAY_CODES = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday']
 
 /** The `operating_days` setting as business-config stores it: ['monday', ...], or that as JSON text. Missing or unreadable: []. */
@@ -526,7 +532,8 @@ export class CarolServices {
     /**
      * Minutes of a service: what the owner set on the Serviços screen (`servicos_tipos.duracao_base_minutos`), the
      * value the admin's own form uses, so the chat and the admin block the same time. No row for that code, no
-     * usable number or a failed read: the fixed table.
+     * usable number, a failed read, or a number longer than the working day (1800 typed for 180, which would leave
+     * no open time on any day): the fixed table.
      */
     async getServiceDuration(serviceType: string): Promise<number> {
         const { data, error } = await this.supabase
@@ -536,6 +543,10 @@ export class CarolServices {
             .limit(1)
         if (error) logger.warn('getServiceDuration: read failed, using the fixed table', { code: error.code })
         const minutes = Number(data?.[0]?.duracao_base_minutos)
+        if (minutes > WORKING_DAY_MINUTES) {
+            logger.warn('getServiceDuration: stored length is longer than the working day, using the fixed table', { serviceType, minutes })
+            return getDurationForService(serviceType)
+        }
         return Number.isFinite(minutes) && minutes > 0 ? minutes : getDurationForService(serviceType)
     }
 
